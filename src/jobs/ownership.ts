@@ -21,7 +21,7 @@
  *
  * **Copies with one key.** Copies put in by one request share a date, and
  * nothing tells them apart; Spotify also re-adds the copies that stay of a
- * song one of whose copies is taken out (./../services/spotify/playlists.ts),
+ * song one of whose copies is taken out (../services/spotify/playlists.ts),
  * all at once, under a new date. The job therefore owns a key only while every
  * copy holding it is its own: after its own writes, a song whose copies came
  * back under a new date stays the job's only if every copy that came back was
