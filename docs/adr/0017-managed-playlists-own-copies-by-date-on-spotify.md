@@ -38,8 +38,14 @@ tells the two cases apart, except when each copy was added.
   way. A finding keeps its entry as `<song>#<copy>`: later that is still a copy
   of the same song, existing only while there are as many copies, which is all
   a tidy-up needs; whose copy it was is read afresh.
-- **Qobuz and TIDAL are unchanged**: their entry ids last, and stay the
-  identity. Sharing the date path would make them depend on dates for nothing.
+- **A duplicate the user put in makes the copy kept theirs, on every
+  service.** When a dedupe takes out a copy the job did not own, the copy it
+  keeps stands for the user's song, and the job gives it up (without
+  dismissing it), whichever copy the keep rule chose. Otherwise the job would
+  take it out once the recipe dropped the song.
+- **Otherwise, Qobuz and TIDAL are unchanged**: their entry ids last, and stay
+  the identity. Sharing the date path would make them depend on dates for
+  nothing.
 - **State format.** An owned entry gains an optional `addedAt`; the version
   stays 3. An entry without one (written before) is found by its id once more,
   and kept by its date from then on.

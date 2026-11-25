@@ -711,6 +711,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each read, so your copy took the id the job's had. On Spotify a job now knows
   its copies by song and the date each was added, and a copy it cannot tell
   apart from yours is left to you. Job state written before still loads.
+- A managed playlist with the duplicates tidy-up could take out a song you had
+  added, on every service: if you added a song the job had already put in, the
+  tidy-up removed one copy and kept the job's, which the job then removed once
+  the song left the recipe. The copy a tidy-up keeps after taking out yours is
+  now treated as yours.
 
 ### Security
 
