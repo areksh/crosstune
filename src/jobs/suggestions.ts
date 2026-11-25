@@ -8,7 +8,9 @@
  * lock.
  */
 
+import { hasPositionalEntries } from "../services/service.js";
 import { capList, playlistIdOf, STATE_LIST_CAP, type Job, type JobState } from "./model.js";
+import { entriesOf, findOwned } from "./ownership.js";
 import { bookOf, withBook, type RefreshClient } from "./refresh.js";
 import { applyFindings, stillApplies, type TidyTarget } from "./tidy.js";
 
@@ -64,6 +66,10 @@ export async function acceptSuggestions(
 
   let next: JobState = {
     ...state,
+    // Where entries have no ids of their own, the job's copies are found in
+    // this read by their dates (./ownership.ts); the kept names are a pass old.
+    ...(target.type === "playlist" &&
+      hasPositionalEntries(client, target.playlistId) && { owned: findOwned(state.owned, entriesOf(tracks)) }),
     suggestions: state.suggestions.filter((suggestion) => !chosen.has(suggestion.key)),
   };
   if (applicable.length === 0) {
