@@ -11,8 +11,10 @@ exposed through a CLI and a local web UI. TypeScript, Node >=18, ESM. It was
 called `qobuz-helper` until ADR-0014; nothing of that name is kept in the code
 or user docs (the CHANGELOG history and the immutable ADRs keep it). The README
 is the user-facing manual; the architectural reasoning is in `docs/adr/` (read
-0001-0003 before structural work, and 0010-0013 before touching services,
-accounts, matching or sync).
+0001-0003 before structural work, 0010-0013 before touching services,
+accounts, matching or sync, and 0016-0017 before touching undo, History or
+managed playlists: Spotify's entry ids are positional, so neither may treat a
+stored entry id as identifying a copy over time).
 
 ## Commands
 
@@ -78,7 +80,9 @@ Layers, dependencies pointing downwards only:
   or only writes with `--apply`. Matching across services is `match.ts`
   (ISRC, then name; remembered choices; ADR-0012). Resolve fan-out goes through
   `mapWithConcurrency` (`concurrency.ts`), which preserves input order.
-- `src/jobs/` -- managed playlists and tidy-ups run on a schedule (ADR-0007).
+- `src/jobs/` -- managed playlists and tidy-ups run on a schedule (ADR-0007);
+  which copies a job owns on Spotify is `ownership.ts` (by song and added date,
+  ADR-0017).
 - `src/sync/` -- linked playlists: a three-way merge per run that writes
   nothing on a conflict (ADR-0013).
 - `src/cli/` + `src/cli.ts` -- `args.ts` parses each command's flags (pure,
