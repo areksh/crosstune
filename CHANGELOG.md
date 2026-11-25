@@ -704,6 +704,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   line this version could not read (written by a newer crosstune, or with an
   unknown operation), and anything a newer version had added to an entry it
   could read. Those lines are now kept as written.
+- Managed playlists on Spotify could take out your own copy of a song, even
+  with `--edits respect`: if you added a copy of a song the job had put in and
+  then removed the job's, yours was removed once the song left the recipe. The
+  job remembered its copies by entry id, and Spotify's are counted afresh at
+  each read, so your copy took the id the job's had. On Spotify a job now knows
+  its copies by song and the date each was added, and a copy it cannot tell
+  apart from yours is left to you. Job state written before still loads.
 
 ### Security
 

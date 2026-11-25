@@ -18,6 +18,7 @@
 import type { EntryId, PlaylistId, TrackId } from "../services/ids.js";
 import { isNotFound } from "../services/errors.js";
 import { ServiceError, type Playlist, type Track } from "../services/model.js";
+import { hasPositionalEntries, type Capabilities, type NamesEntries } from "../services/service.js";
 import type { UpgradeResolverClient } from "../features/upgrade.js";
 import {
   capList,
@@ -33,6 +34,7 @@ import {
   type TidyMode,
   type TidyState,
 } from "./model.js";
+import { carryOwned, entriesOf, findOwned } from "./ownership.js";
 import { planMoves, reconcile, settlePending, type PresentEntry } from "./reconcile.js";
 import { resolveSource, type SourceClient } from "./recipes/index.js";
 import { findReverts, mapDesired } from "./substitutions.js";
@@ -49,6 +51,8 @@ import {
 
 export type RefreshClient = SourceClient &
   TidyWriteClient &
+  NamesEntries &
+  { readonly capabilities?: Pick<Capabilities, "entryIds" | "playability"> } &
   Pick<UpgradeResolverClient, "searchTracks"> & {
     getPlaylist(playlistId: PlaylistId): Promise<Playlist>;
     getPlaylistTracks(playlistId: PlaylistId): Promise<Track[]>;
@@ -148,12 +152,6 @@ function deletedNote(job: Job): string {
   return job.target.type === "adopted"
     ? "Paused: the playlist was deleted or cannot be read. Resume to try again, or remove the job."
     : "Paused: the playlist was deleted. Resume to create a new one, or remove the job.";
-}
-
-function entriesOf(tracks: readonly Track[]): PresentEntry[] {
-  return tracks.flatMap((track) =>
-    track.playlistTrackId === undefined ? [] : [{ playlistTrackId: track.playlistTrackId, trackId: track.id }],
-  );
 }
 
 export async function runPass(
@@ -307,8 +305,14 @@ async function sourceStep(
   });
   const desired = mapDesired(recipe.tracks, state.substitutions);
   const present = entriesOf(tracks0);
-  const owned0 =
-    state.pending === undefined ? state.owned : settlePending(state.owned, present, state.pending);
+  // Where entries have no ids of their own, the job's copies are found by
+  // their dates first (./ownership.ts); elsewhere the kept ids are the copies.
+  const positional = playlistId0 !== undefined && hasPositionalEntries(client, playlistId0);
+  const owned0 = positional
+    ? findOwned(state.owned, present, state.pending)
+    : state.pending === undefined
+      ? state.owned
+      : settlePending(state.owned, present, state.pending);
   const plan = reconcile({
     mode: job.edits,
     desired,
@@ -328,7 +332,9 @@ async function sourceStep(
     ...EMPTY_PREVIEW,
     createsPlaylist: playlistId0 === undefined,
     add: plan.add.map((trackId) => ({ trackId, source: sourceOf.get(trackId) ?? "" })),
-    remove: present.filter((entry) => removing.has(entry.playlistTrackId)),
+    remove: present
+      .filter((entry) => removing.has(entry.playlistTrackId))
+      .map(({ playlistTrackId, trackId }) => ({ playlistTrackId, trackId })),
     newlyDismissed: plan.newlyDismissed,
     withheldRemovals: plan.withheldRemovals,
     complete: recipe.complete,
@@ -355,12 +361,26 @@ async function sourceStep(
     }
     if (plan.add.length > 0) {
       await client.addTracksToPlaylist(playlistId, plan.add);
+    }
+    if (hasPositionalEntries(client, playlistId)) {
+      // Read again after any write: taking out one copy of a song re-dates
+      // the copies that stay, and the job keeps its copies by their dates.
+      if (plan.add.length > 0 || plan.remove.length > 0) {
+        tracks = await client.getPlaylistTracks(playlistId);
+      }
+      owned = carryOwned(plan.keptOwned, present, entriesOf(tracks), {
+        removed: plan.remove,
+        added: plan.add.map((trackId) => ({ trackId, owned: true })),
+      });
+    } else if (plan.add.length > 0) {
       const before = new Set(present.map((entry) => entry.playlistTrackId));
       const adding = new Set(plan.add);
       tracks = await client.getPlaylistTracks(playlistId);
       owned = [
         ...owned,
-        ...entriesOf(tracks).filter((entry) => !before.has(entry.playlistTrackId) && adding.has(entry.trackId)),
+        ...entriesOf(tracks)
+          .filter((entry) => !before.has(entry.playlistTrackId) && adding.has(entry.trackId))
+          .map(({ playlistTrackId, trackId }) => ({ playlistTrackId, trackId })),
       ];
     }
     // New tracks go into place; a mirrored playlist is kept in order even when

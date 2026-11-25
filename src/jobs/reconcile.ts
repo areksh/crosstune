@@ -8,6 +8,10 @@
  * *mirror* mode the playlist is made to equal the desired list. A resolve that
  * was not complete (some source failed) never removes anything, so a Qobuz
  * hiccup cannot empty a playlist.
+ *
+ * Everything here is within one read of the playlist: the owned entries are
+ * named as that read names them. Where entry ids do not last from one read to
+ * the next (Spotify), ./ownership.ts finds the job's copies in the read first.
  */
 
 import type { EntryId, TrackId } from "../services/ids.js";
@@ -23,6 +27,8 @@ export interface DesiredTrack {
 export interface PresentEntry {
   playlistTrackId: EntryId;
   trackId: TrackId;
+  /** When the service says it was put in (what tells copies apart on Spotify). */
+  addedAt?: string;
 }
 
 export interface ReconcileInput {

@@ -833,7 +833,9 @@ npm run dev -- jobs pause <id>           # and: resume, show, remove [--delete-p
 
 **Your edits.** By default (`--edits respect`) a refresh only touches the tracks
 it added: a track you remove from the playlist is remembered and never added
-again, and a track you add yourself is never removed. With `--edits mirror`
+again, and a track you add yourself is never removed. (Spotify has no ids for
+a playlist's entries, so there a refresh knows its own copies by when each was
+added; a copy it cannot tell from one of yours counts as yours.) With `--edits mirror`
 every refresh resets the playlist to exactly the recipe. Each refresh is one
 [history](#history-and-undo) entry; undoing one counts as removing its tracks.
 

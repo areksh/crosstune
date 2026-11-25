@@ -12,7 +12,7 @@
 
 import { compareIds, shortId, type EntryId, type PlaylistId, type TrackId } from "../services/ids.js";
 import type { Track } from "../services/model.js";
-import type { Capabilities } from "../services/service.js";
+import { hasPositionalEntries, type Capabilities, type NamesEntries } from "../services/service.js";
 import {
   findDuplicateGroups,
   keptIndex,
@@ -44,6 +44,7 @@ import {
   type TidySet,
   type TidyState,
 } from "./model.js";
+import { carryOwned, entriesOf, type OwnWrites } from "./ownership.js";
 import { addSubstitutions } from "./substitutions.js";
 
 export type TidyTarget = { type: "favourites" } | { type: "playlist"; playlistId: PlaylistId };
@@ -280,9 +281,10 @@ export interface ApplyResult {
   after?: Track[];
 }
 
-export type TidyWriteClient = UpgradeCommitClient & {
-  getPlaylistTracks(playlistId: PlaylistId): Promise<Track[]>;
-};
+export type TidyWriteClient = UpgradeCommitClient &
+  NamesEntries & {
+    getPlaylistTracks(playlistId: PlaylistId): Promise<Track[]>;
+  };
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -408,7 +410,9 @@ export async function applyFindings(
   let after: Track[] | undefined;
   if (target.type === "playlist" && succeeded.length > 0) {
     after = await client.getPlaylistTracks(target.playlistId);
-    next.owned = carryOwnership(book.owned, before, after, succeeded);
+    next.owned = hasPositionalEntries(client, target.playlistId)
+      ? carryOwned(book.owned, entriesOf(before), entriesOf(after), ownWrites(book.owned, succeeded))
+      : carryOwnership(book.owned, before, after, succeeded);
   }
   return {
     book: next,
@@ -456,7 +460,41 @@ export function carryOwnership(
   return kept;
 }
 
-/** Is a finding's change still possible on these tracks (for accepting a suggestion later)? */
+/**
+ * What applied findings wrote, for {@link carryOwned} (playlists whose entries
+ * have no ids of their own): the entries they took out, and the replacements
+ * they put in -- the job's where the entry replaced was.
+ */
+export function ownWrites(owned: readonly OwnedEntry[], applied: readonly Finding[]): OwnWrites {
+  const ownedIds = new Set(owned.map((entry) => entry.playlistTrackId));
+  const removed: EntryId[] = [];
+  const added: OwnWrites["added"][number][] = [];
+  for (const { change } of applied) {
+    if (change.type === "dedupe") {
+      removed.push(...change.remove.flatMap((copy) => (copy.playlistTrackId === undefined ? [] : [copy.playlistTrackId])));
+    } else if (change.playlistTrackId !== undefined) {
+      removed.push(change.playlistTrackId);
+      if (change.type === "replace") {
+        added.push({ trackId: change.newTrackId, owned: ownedIds.has(change.playlistTrackId) });
+      }
+    }
+  }
+  return { removed, added };
+}
+
+/**
+ * Is a finding's change still possible on these tracks (for accepting a
+ * suggestion later)?
+ *
+ * Where entries have no ids of their own (Spotify), a finding names an entry
+ * as the read that found it did, `<song>#<copy>`: later, that name is whichever
+ * copy of the same song is then the n-th, and exists only while there are n
+ * copies. Accepting therefore still changes a copy of the song the finding was
+ * about, and as many of them, which is all a tidy-up asks: duplicates leave as
+ * many copies as were found, and a replacement or repair takes the place of a
+ * copy of that song. Which copy it is decides only whose it is, and that is
+ * read afresh at the time (`findOwned` in ./ownership.ts).
+ */
 export function stillApplies(finding: Finding, target: TidyTarget, tracks: readonly Track[]): boolean {
   const has = (trackId: TrackId, playlistTrackId: EntryId | undefined) =>
     tracks.some(

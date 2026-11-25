@@ -261,9 +261,21 @@ export interface InvalidJob {
 
 // --- state -------------------------------------------------------------------
 
+/**
+ * A copy of a song the job put in its playlist.
+ *
+ * Where the playlist's entries have ids of their own (Qobuz, TIDAL), the entry
+ * id is the copy. Where they do not (Spotify: `<song>#<copy>`, counted afresh
+ * at each read), the id is only what the copy was called when the job last
+ * read the playlist, and the copy is known by its song and `addedAt`, the
+ * moment Spotify says it was put in (see ./ownership.ts, ADR-0017). Copies the
+ * job owned before that was kept have no `addedAt`; they are known by their id
+ * once more, and by their date from then on.
+ */
 export interface OwnedEntry {
   playlistTrackId: EntryId;
   trackId: TrackId;
+  addedAt?: string;
 }
 
 export interface RunResultSummary {
@@ -1012,9 +1024,11 @@ function lenient<T>(raw: unknown, parse: (item: unknown) => T): T[] {
 
 function ownedEntry(raw: unknown): OwnedEntry {
   const value = record(raw, "owned entry");
+  const addedAt = optionalString(value["addedAt"], "addedAt");
   return {
     playlistTrackId: idOf<EntryId>(value["playlistTrackId"], "playlistTrackId"),
     trackId: idOf<TrackId>(value["trackId"], "trackId"),
+    ...(addedAt !== undefined && { addedAt }),
   };
 }
 

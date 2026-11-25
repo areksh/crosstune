@@ -40,7 +40,7 @@ export interface FakeAlbum {
   upc?: string;
 }
 
-interface Entry {
+export interface Entry {
   key: number;
   /** Undefined: an item Spotify gives as null. */
   uri: string | undefined;
@@ -183,6 +183,19 @@ export class FakeSpotify {
   /** Change a playlist as somebody else would. */
   edit(id: string, change: (uris: (string | undefined)[]) => (string | undefined)[]): void {
     this.#commit(id, change(this.uris(id)).map((uri) => this.#entry(uri)));
+  }
+
+  /**
+   * Change a playlist as its owner would in Spotify's own app, which takes out
+   * or moves one item without touching the others: an item `change` returns
+   * stays the same item, with its added date; a URI is a new item, added now.
+   * (Unlike {@link edit}, which makes every item afresh.)
+   */
+  editItems(id: string, change: (items: readonly Entry[]) => readonly (Entry | string)[]): void {
+    this.#commit(
+      id,
+      change(this.current(id)).map((item) => (typeof item === "string" ? this.#entry(item) : item)),
+    );
   }
 
   get requests(): number {
