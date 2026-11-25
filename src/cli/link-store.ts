@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { emptyLinkState, type LinkState } from "../sync/model.js";
 import { parseLinksFile, type Link } from "../sync/runner.js";
 import { configDir } from "./config-dir.js";
+import { withLockSync, type SyncLockOptions } from "./file-lock.js";
 
 function readText(path: string): string | undefined {
   try {
@@ -25,7 +26,7 @@ function writeAtomically(path: string, value: unknown): void {
   renameSync(temporary, path);
 }
 
-export function fileLinkStore(dir: string = configDir()) {
+export function fileLinkStore(dir: string = configDir(), lockOptions: SyncLockOptions = {}) {
   const path = join(dir, "links.json");
   const read = () => {
     const text = readText(path);
@@ -49,8 +50,12 @@ export function fileLinkStore(dir: string = configDir()) {
     load: () => read().parsed,
     save: (links: Link[]) => {
       // Never overwrite what cannot be read; keep invalid links for a hand fix.
-      const { raw, parsed } = read();
-      writeAtomically(path, { version: 1, links: [...links, ...parsed.invalid.map(({ index }) => raw[index])] });
+      // Under a lock, so the invalid ones are those of the file as it is now.
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+      withLockSync(`${path}.lock`, () => {
+        const { raw, parsed } = read();
+        writeAtomically(path, { version: 1, links: [...links, ...parsed.invalid.map(({ index }) => raw[index])] });
+      }, lockOptions);
     },
   };
 }

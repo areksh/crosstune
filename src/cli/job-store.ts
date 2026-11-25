@@ -33,6 +33,7 @@ import {
   type RunRecord,
 } from "../jobs/stores.js";
 import { configDir } from "./config-dir.js";
+import { withLockSync, type SyncLockOptions } from "./file-lock.js";
 
 export {
   JobsFileError,
@@ -63,7 +64,7 @@ function readText(path: string): string | undefined {
   }
 }
 
-export function fileJobStore(dir: string = configDir()): JobStore {
+export function fileJobStore(dir: string = configDir(), lockOptions: SyncLockOptions = {}): JobStore {
   const path = join(dir, "jobs.json");
   const read = (): { raw: unknown; parsed: ReturnType<JobStore["load"]> } | undefined => {
     const text = readText(path);
@@ -84,10 +85,13 @@ export function fileJobStore(dir: string = configDir()): JobStore {
     save: (file: JobsFile) => {
       // Refuse to overwrite a file we cannot read, and keep the jobs that
       // failed validation as they were (a hand edit to fix, not to lose).
-      const current = read();
-      const entries = (current?.raw as { jobs?: unknown[] } | undefined)?.jobs ?? [];
-      const invalid = (current?.parsed.invalid ?? []).map(({ index }) => entries[index]);
-      writeAtomically(path, `${JSON.stringify({ ...file, jobs: [...file.jobs, ...invalid] }, null, 2)}\n`);
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+      withLockSync(`${path}.lock`, () => {
+        const current = read();
+        const entries = (current?.raw as { jobs?: unknown[] } | undefined)?.jobs ?? [];
+        const invalid = (current?.parsed.invalid ?? []).map(({ index }) => entries[index]);
+        writeAtomically(path, `${JSON.stringify({ ...file, jobs: [...file.jobs, ...invalid] }, null, 2)}\n`);
+      }, lockOptions);
     },
   };
 }
@@ -134,20 +138,24 @@ function parseRunRecords(text: string): RunRecord[] {
   return records;
 }
 
-export function fileRunLog(dir: string = configDir()): RunLog {
+export function fileRunLog(dir: string = configDir(), lockOptions: SyncLockOptions = {}): RunLog {
   const path = join(dir, "jobs-runs.jsonl");
   const readAll = (): RunRecord[] => parseRunRecords(readText(path) ?? "");
   return {
     append: (record, now = new Date()) => {
-      const all = [...readAll(), record];
-      const cutoff = now.getTime() - RUN_LOG_LIMITS.days * 86_400_000;
-      const kept = all.filter((r) => Date.parse(r.at) >= cutoff).slice(-RUN_LOG_LIMITS.lines);
-      if (kept.length < all.length) {
-        writeAtomically(path, kept.map((r) => `${JSON.stringify(r)}\n`).join(""));
-      } else {
-        mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-        appendFileSync(path, `${JSON.stringify(record)}\n`, { mode: 0o600 });
-      }
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+      // A compaction rewrites the file from what it read: under a lock, so an
+      // append by another process cannot fall between that read and the rename.
+      withLockSync(`${path}.lock`, () => {
+        const all = [...readAll(), record];
+        const cutoff = now.getTime() - RUN_LOG_LIMITS.days * 86_400_000;
+        const kept = all.filter((r) => Date.parse(r.at) >= cutoff).slice(-RUN_LOG_LIMITS.lines);
+        if (kept.length < all.length) {
+          writeAtomically(path, kept.map((r) => `${JSON.stringify(r)}\n`).join(""));
+        } else {
+          appendFileSync(path, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+        }
+      }, lockOptions);
     },
     read: (jobId, limit = Infinity) =>
       readAll()

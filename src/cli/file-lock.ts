@@ -240,3 +240,41 @@ function isStale(
   const age = now.getTime() - Date.parse(holder.startedAt);
   return !Number.isFinite(age) || age > (options.staleMs ?? DEFAULT_STALE_MS);
 }
+
+export interface SyncLockOptions extends LockOptions {
+  /** How long to wait for another holder (default 5 seconds). */
+  waitMs?: number;
+  /** How to wait between tries (default blocks the thread for 25 ms). */
+  pause?: (ms: number) => void;
+}
+
+/** Block the thread for `ms`: for the stores, whose writes are synchronous. */
+export function pauseSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Run `fn` holding the lock at `path`, waiting up to `waitMs` for another
+ * holder, and throw rather than run unlocked if it never comes free. The
+ * stores' reads and writes are synchronous (their callers are), so this waits
+ * by blocking the thread, for the milliseconds another process holds the lock
+ * over a read-modify-write.
+ */
+export function withLockSync<T>(path: string, fn: () => T, options: SyncLockOptions = {}): T {
+  const { waitMs = 5_000, pause = pauseSync } = options;
+  let lock = tryAcquireLock(path, options);
+  for (let waited = 0; lock === undefined && waited < waitMs; waited += SYNC_POLL_MS) {
+    pause(SYNC_POLL_MS);
+    lock = tryAcquireLock(path, options);
+  }
+  if (lock === undefined) {
+    throw new Error(`${path.replace(/\.lock$/, "")} is being written by another crosstune process; try again`);
+  }
+  try {
+    return fn();
+  } finally {
+    lock.release();
+  }
+}
+
+const SYNC_POLL_MS = 25;

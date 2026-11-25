@@ -16,7 +16,7 @@ import { parseId, SERVICES, type ServiceName, type UserId } from "../services/id
 import type { Tokens } from "../services/oauth.js";
 import type { TokenVault } from "../services/tokens.js";
 import { configDir } from "./config-dir.js";
-import { tryAcquireLock } from "./file-lock.js";
+import { tryAcquireLock, withLockSync, type SyncLockOptions } from "./file-lock.js";
 
 interface AccountsFile {
   accounts: Partial<Record<ServiceName, AccountRecord>>;
@@ -58,7 +58,7 @@ function readAccount(service: ServiceName, value: unknown): AccountRecord | unde
     : undefined;
 }
 
-export function fileAccountStore(dir: string = configDir()): AccountStore {
+export function fileAccountStore(dir: string = configDir(), lockOptions: SyncLockOptions = {}): AccountStore {
   const path = join(dir, "accounts.json");
   const load = (): AccountsFile => {
     const raw = readJson(path);
@@ -78,9 +78,13 @@ export function fileAccountStore(dir: string = configDir()): AccountStore {
     return file;
   };
   const update = (change: (file: AccountsFile) => void): void => {
-    const file = load();
-    change(file);
-    writeJson(path, { version: 1, ...file });
+    // Read inside the lock: another process may have written since we began.
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    withLockSync(`${path}.lock`, () => {
+      const file = load();
+      change(file);
+      writeJson(path, { version: 1, ...file });
+    }, lockOptions);
   };
   return {
     account: (service) => load().accounts[service],
