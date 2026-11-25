@@ -469,6 +469,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the service gives for when each copy was added, and by position where either
   date is missing or they are equal. Plans made before this still apply, keeping
   the first copy of the track.
+- Two crosstune processes writing at once (a command and `serve`, or the
+  scheduled runner and the web page) could lose one of the writes: remembered
+  matches, accounts and client ids, links, jobs and the run log were each read,
+  changed and written back with nothing to stop another process doing the same
+  between the read and the write, so the second write replaced the first. Each
+  is now written under a lock file (`<file>.lock`) and read again inside it; a
+  process that cannot get the lock within five seconds stops with an error and
+  writes nothing.
 - The Deduplicator (and Combine, and scheduled tidy-ups) could take a live or
   remixed version for a duplicate of the original and remove it: matching by
   artist and title ignored the version label Qobuz keeps apart from the title.

@@ -11,6 +11,7 @@ import type { MatchMemory } from "../features/match.js";
 import { parseId, type TrackId } from "../services/ids.js";
 import { isServiceName, type ServiceName } from "../services/names.js";
 import { configDir } from "./config-dir.js";
+import { withLockSync, type SyncLockOptions } from "./file-lock.js";
 
 type Matches = Partial<Record<ServiceName, Record<string, TrackId | null>>>;
 
@@ -18,7 +19,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function fileMatches(dir: string = configDir()): MatchMemory {
+export function fileMatches(dir: string = configDir(), lockOptions: SyncLockOptions = {}): MatchMemory {
   const path = join(dir, "matches.json");
 
   /** The file as last read: asked about each song of a long list. */
@@ -58,13 +59,16 @@ export function fileMatches(dir: string = configDir()): MatchMemory {
     return out;
   };
 
+  /** Read-modify-write under a lock, reading inside it: another process may write meanwhile. */
   const update = (change: (matches: Matches) => void): void => {
-    const matches = structuredClone(load());
-    change(matches);
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    const temporary = `${path}.${process.pid}.tmp`;
-    writeFileSync(temporary, `${JSON.stringify({ version: 1, matches }, null, 2)}\n`, { mode: 0o600 });
-    renameSync(temporary, path);
+    withLockSync(`${path}.lock`, () => {
+      const matches = structuredClone(load());
+      change(matches);
+      const temporary = `${path}.${process.pid}.tmp`;
+      writeFileSync(temporary, `${JSON.stringify({ version: 1, matches }, null, 2)}\n`, { mode: 0o600 });
+      renameSync(temporary, path);
+    }, lockOptions);
   };
 
   return {

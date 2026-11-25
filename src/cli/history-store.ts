@@ -12,7 +12,7 @@ import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } fr
 import { dirname, join } from "node:path";
 
 import type { HistoryStore } from "../features/journal.js";
-import { tryAcquireLock } from "./file-lock.js";
+import { pauseSync as pause, tryAcquireLock } from "./file-lock.js";
 import { configDir } from "./config-dir.js";
 
 /** A compaction takes well under this; an older history lock is a leftover. */
@@ -24,11 +24,6 @@ export function defaultHistoryPath(env: NodeJS.ProcessEnv = process.env): string
 }
 
 /** A history store backed by the local history file. */
-/** Block the thread for `ms` (the history writes are synchronous). */
-function pause(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
 export function fileHistoryStore(
   filePath: string = defaultHistoryPath(),
   options: { lockWaitMs?: number } = {},
