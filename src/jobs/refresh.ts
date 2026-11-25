@@ -332,7 +332,9 @@ async function sourceStep(
     ...EMPTY_PREVIEW,
     createsPlaylist: playlistId0 === undefined,
     add: plan.add.map((trackId) => ({ trackId, source: sourceOf.get(trackId) ?? "" })),
-    remove: present.filter((entry) => removing.has(entry.playlistTrackId)),
+    remove: present
+      .filter((entry) => removing.has(entry.playlistTrackId))
+      .map(({ playlistTrackId, trackId }) => ({ playlistTrackId, trackId })),
     newlyDismissed: plan.newlyDismissed,
     withheldRemovals: plan.withheldRemovals,
     complete: recipe.complete,
