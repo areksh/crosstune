@@ -7,6 +7,7 @@
  * them (./hub.ts), satisfies it.
  */
 
+import { serviceOf } from "./ids.js";
 import type { ServiceName } from "./names.js";
 import type {
   Album,
@@ -52,6 +53,32 @@ export interface Capabilities {
   quality: "exact" | "tier" | "none";
   /** Whether an entry's id survives other edits of its playlist. */
   entryIds: "stable" | "positional";
+}
+
+/** A client that may say how its playlists' entries are named. */
+export interface NamesEntries {
+  readonly capabilities?: Pick<Capabilities, "entryIds">;
+  /**
+   * Of the hub of services: the service named. A playlist's entries are named
+   * as its own service names them, whichever service the hub is used as.
+   */
+  service?(name: ServiceName): { readonly capabilities?: Pick<Capabilities, "entryIds"> };
+}
+
+/**
+ * Whether the entries of a playlist have no ids of their own (Spotify): an
+ * entry is then named by its song and which copy of it, counted afresh at each
+ * read, so a name kept from one read says nothing certain about the next
+ * (ADR-0016, ADR-0017). False where it cannot be told: the playlist's service
+ * is not connected, and reading the playlist fails and says so.
+ */
+export function hasPositionalEntries(client: NamesEntries, playlistId: PlaylistId): boolean {
+  try {
+    const own = client.service === undefined ? client : client.service(serviceOf(playlistId));
+    return own.capabilities?.entryIds === "positional";
+  } catch {
+    return false;
+  }
 }
 
 /** The capabilities that are yes or no. */

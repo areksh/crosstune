@@ -60,7 +60,6 @@
 import { isNotFound, labelOf } from "../services/errors.js";
 import {
   checkAllOn,
-  serviceOf,
   shortId,
   type AlbumId,
   type AnyId,
@@ -71,7 +70,7 @@ import {
   type TrackId,
 } from "../services/ids.js";
 import type { Playlist, Track } from "../services/model.js";
-import type { Capabilities } from "../services/service.js";
+import { hasPositionalEntries, type NamesEntries } from "../services/service.js";
 import {
   laterConflicts,
   type FavouriteType,
@@ -85,31 +84,13 @@ import type { Journal } from "./journal.js";
 import { addInOrder, missingFrom } from "./playlist-add.js";
 import { mergeOrder, planOrder } from "./playlist-order.js";
 
-/** How a service names playlist entries; stable when it does not say. */
-interface NamesEntries {
-  readonly capabilities?: Pick<Capabilities, "entryIds">;
-}
-
-/** The read planning needs. */
+/** The read planning needs; entries are taken to be stable when it does not say. */
 export interface UndoPlanClient extends NamesEntries {
   getPlaylistTracks(playlistId: PlaylistId): Promise<Track[]>;
-  /**
-   * Of the hub of services: the service named. A playlist's entries are named
-   * as its own service names them, whichever service the hub is used as.
-   */
-  service?(name: ServiceName): NamesEntries;
 }
 
 /** Whether the entries of a playlist have no ids of their own (see the top of this file). */
-function isPositional(client: UndoPlanClient, playlistId: PlaylistId): boolean {
-  try {
-    const own: NamesEntries = client.service === undefined ? client : client.service(serviceOf(playlistId));
-    return own.capabilities?.entryIds === "positional";
-  } catch {
-    // Its service is not connected: reading the playlist fails, and says so.
-    return false;
-  }
-}
+const isPositional = hasPositionalEntries;
 
 /** Everything undoing can call; QobuzClient (recorded) satisfies it. */
 export interface UndoClient extends UndoPlanClient {
