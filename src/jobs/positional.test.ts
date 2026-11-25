@@ -268,38 +268,43 @@ describe("a managed playlist on Spotify, whatever the user does between passes",
 describe("a managed playlist on Spotify with duplicates tidied", () => {
   const tidied = (mode: "apply" | "suggest") => job({ tidy: { dedupe: { mode, keep: ["first-added"] } } });
 
-  it("keeps owning its copy once the user's duplicate is taken out, under the date Spotify gives it", async () => {
+  // Whichever copy dedupe keeps, one of them was the user's: the one that
+  // stays stands for their song from then on, and the job owns nothing of it.
+  it.each([
+    ["before", "aab"],
+    ["after", "aba"],
+  ] as const)("owns nothing of a song the user put in again %s the job's copy", async (_, edited) => {
     const { fake, client, uri, now, native, source } = spotifyWorld({ src: "ab" });
     const j = tidied("apply");
     const first = await pass(client, j, emptyJobState());
     const p = first.state.playlistId!;
-    fake.editItems(native(p), (items) => [...items, uri("a")]);
-    expect(now(p)).toBe("aba");
-
-    // Taking out the user's copy makes Spotify add the job's again.
-    const second = await pass(client, j, first.state, at(1));
-    expect(now(p)).toBe("ab");
-    expect(second.state.owned.map((entry) => entry.addedAt)).toEqual(fake.dates(native(p)).map(([, date]) => date));
-
-    source("b");
-    const third = await pass(client, j, second.state, at(2));
-    expect(now(p)).toBe("b");
-    expect(third.result).toMatchObject({ removed: 1, dismissed: 0 });
-  });
-
-  it("owns nothing of a song whose copy that stays is the user's", async () => {
-    const { fake, client, uri, now, native, source } = spotifyWorld({ src: "ab" });
-    const j = tidied("apply");
-    const first = await pass(client, j, emptyJobState());
-    const p = first.state.playlistId!;
-    fake.editItems(native(p), (items) => [uri("a"), ...items]);
+    fake.editItems(native(p), (items) => (edited === "aab" ? [uri("a"), ...items] : [...items, uri("a")]));
+    expect(now(p)).toBe(edited);
 
     const second = await pass(client, j, first.state, at(1));
     expect(now(p)).toBe("ab");
     expect(second.state.owned.map((entry) => entry.trackId)).toEqual([tagId("spotify", "b")]);
 
     source("b");
-    await pass(client, j, second.state, at(2));
+    const third = await pass(client, j, second.state, at(2));
+    expect(now(p)).toBe("ab");
+    expect(third.result).toMatchObject({ removed: 0, dismissed: 0 });
+  });
+
+  it("owns nothing of a song whose duplicate it took out when a suggestion is accepted", async () => {
+    const { fake, client, uri, now, native, source } = spotifyWorld({ src: "ab" });
+    const j = tidied("suggest");
+    const first = await pass(client, j, emptyJobState());
+    const p = first.state.playlistId!;
+    fake.editItems(native(p), (items) => [...items, uri("a")]);
+    const second = await pass(client, j, first.state, at(1));
+
+    const accepted = await acceptSuggestions(client, j, second.state, "all", at(2));
+    expect(now(p)).toBe("ab");
+    expect(accepted.state.owned.map((entry) => entry.trackId)).toEqual([tagId("spotify", "b")]);
+
+    source("b");
+    await pass(client, j, accepted.state, at(3));
     expect(now(p)).toBe("ab");
   });
 

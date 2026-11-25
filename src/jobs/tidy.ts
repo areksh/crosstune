@@ -410,9 +410,10 @@ export async function applyFindings(
   let after: Track[] | undefined;
   if (target.type === "playlist" && succeeded.length > 0) {
     after = await client.getPlaylistTracks(target.playlistId);
+    const owned = withoutStandIns(book.owned, before, succeeded);
     next.owned = hasPositionalEntries(client, target.playlistId)
-      ? carryOwned(book.owned, entriesOf(before), entriesOf(after), ownWrites(book.owned, succeeded))
-      : carryOwnership(book.owned, before, after, succeeded);
+      ? carryOwned(owned, entriesOf(before), entriesOf(after), ownWrites(owned, succeeded))
+      : carryOwnership(owned, before, after, succeeded);
   }
   return {
     book: next,
@@ -458,6 +459,50 @@ export function carryOwnership(
     }
   }
   return kept;
+}
+
+/**
+ * The owned entries less those that now stand in for a song of the user's.
+ *
+ * Deduplicating keeps one copy of a song and takes out the others. When one
+ * it takes out is not the job's, the user had put that song in themselves, and
+ * the copy kept is now their song: were the job to go on owning it, it would
+ * take it out once the recipe dropped the song, and the user would lose a song
+ * they added -- whichever copy the keep rule chose (the earliest added is
+ * usually the job's). So the job gives up every copy of the kept song that the
+ * finding leaves in place (not dismissing it). Copies are told by song here,
+ * not by entry: a suggestion accepted later names its entries as an older read
+ * did, which on Spotify is a copy of the same song but not always the same one.
+ *
+ * Other findings need nothing: a replacement of the user's copy is already
+ * not the job's ({@link ownWrites}, {@link carryOwnership}), and a removal
+ * keeps nothing.
+ */
+export function withoutStandIns(
+  owned: readonly OwnedEntry[],
+  before: readonly Track[],
+  applied: readonly Finding[],
+): OwnedEntry[] {
+  const ownedIds = new Set(owned.map((entry) => entry.playlistTrackId));
+  const given = new Set<EntryId>();
+  for (const { change } of applied) {
+    if (change.type !== "dedupe") {
+      continue;
+    }
+    const taken = new Set(change.remove.map((copy) => copy.playlistTrackId));
+    const theirs = change.remove.some(
+      (copy) => copy.playlistTrackId === undefined || !ownedIds.has(copy.playlistTrackId),
+    );
+    if (!theirs) {
+      continue;
+    }
+    for (const track of before) {
+      if (track.id === change.keepTrackId && track.playlistTrackId !== undefined && !taken.has(track.playlistTrackId)) {
+        given.add(track.playlistTrackId);
+      }
+    }
+  }
+  return given.size === 0 ? [...owned] : owned.filter((entry) => !given.has(entry.playlistTrackId));
 }
 
 /**

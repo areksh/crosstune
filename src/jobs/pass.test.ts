@@ -208,6 +208,56 @@ describe("suggest mode", () => {
   });
 });
 
+describe("a duplicate of the job's song put in by the user", () => {
+  /** 7 and 8 come from the source; the user puts 7 in again, before or after the job's. */
+  async function setUp(where: "before" | "after", mode: "apply" | "suggest") {
+    const { account, client } = world();
+    const a = account.seedPlaylist("A", [qid(7)]);
+    const b = account.seedPlaylist("B", [qid(8)]);
+    const j = job({
+      target: { type: "created" },
+      source: combinedOf(a, b),
+      tidy: { dedupe: { mode, keep: ["first-added"] } },
+    });
+    const state = await pass(client, j, emptyJobState());
+    const mine = state.playlistId!;
+    await account.addTracksToPlaylist(mine, [qid(7)]);
+    if (where === "before") {
+      await account.movePlaylistTracks(mine, [account.entryIds(mine).at(-1)!], 1);
+    }
+    expect(account.trackIds(mine)).toEqual(where === "before" ? [qid(7), qid(7), qid(8)] : [qid(7), qid(8), qid(7)]);
+    /** The source no longer has 7. */
+    const drop = () => account.removeTracksFromPlaylist(a, account.entryIds(a));
+    return { account, client, j, state, mine, drop };
+  }
+
+  // Whichever copy dedupe keeps, one of them was the user's: the one that
+  // stays stands for their song from then on, and the job owns nothing of it.
+  it.each(["before", "after"] as const)("leaves the copy that stays to the user (put in %s)", async (where) => {
+    const { account, client, j, state: first, mine, drop } = await setUp(where, "apply");
+    const state = await pass(client, j, first, at(1));
+    expect(account.trackIds(mine)).toEqual([qid(7), qid(8)]);
+    expect(state.owned.map((entry) => entry.trackId)).toEqual([qid(8)]);
+
+    await drop();
+    const after = await pass(client, j, state, at(2));
+    expect(account.trackIds(mine)).toEqual([qid(7), qid(8)]);
+    expect(after.dismissed).toEqual([]);
+  });
+
+  it.each(["before", "after"] as const)("leaves it to the user when a suggestion is accepted (put in %s)", async (where) => {
+    const { account, client, j, state: first, mine, drop } = await setUp(where, "suggest");
+    const state = await pass(client, j, first, at(1));
+    const accepted = await acceptSuggestions(client, j, state, "all", at(1));
+    expect(accepted.applied).toBe(1);
+    expect(accepted.state.owned.map((entry) => entry.trackId)).toEqual([qid(8)]);
+
+    await drop();
+    await pass(client, j, accepted.state, at(2));
+    expect(account.trackIds(mine)).toEqual([qid(7), qid(8)]);
+  });
+});
+
 describe("the favourites", () => {
   it("are de-duplicated on their cadence", async () => {
     const { account, client } = world();
