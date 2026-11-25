@@ -52,7 +52,7 @@ function setup(connectors: Connector[] = [connector("qobuz"), connector("tidal")
     const { url } = await accounts.start(service);
     const state = new URL(url).searchParams.get("state");
     return accounts.complete(
-      service === "qobuz" ? "/callback/qobuz?code_autorisation=c" : `/callback/${service}?code=c&state=${state}`,
+      service === "qobuz" ? `/q/${state}?code_autorisation=c` : `/callback/${service}?code=c&state=${state}`,
     );
   };
   return { hub, accounts, saved, onChange, signIn };
@@ -236,8 +236,8 @@ describe("Accounts", () => {
       onChange: () => {},
       now: () => now,
     });
-    await accounts.start("qobuz");
-    await accounts.complete("/callback/qobuz?code_autorisation=c");
+    const started = new URL((await accounts.start("qobuz")).url).searchParams.get("state");
+    await accounts.complete(`/q/${started}?code_autorisation=c`);
     expect(accounts.view()[0]).toMatchObject({ endsAt: ends, endsSoon: false });
     now = ends - 13 * DAY;
     expect(accounts.view()[0]).toMatchObject({ endsSoon: true });
@@ -247,8 +247,8 @@ describe("Accounts", () => {
     const hub = new ServiceHub();
     const wrapped = music("qobuz", 1);
     const accounts = new Accounts({ hub, store: store(), connectors: [connector("qobuz")], wrap: () => wrapped, onChange: () => {} });
-    await accounts.start("qobuz");
-    await accounts.complete("/callback/qobuz?code_autorisation=c");
+    const started = new URL((await accounts.start("qobuz")).url).searchParams.get("state");
+    await accounts.complete(`/q/${started}?code_autorisation=c`);
     expect(hub.service("qobuz")).toBe(wrapped);
   });
 

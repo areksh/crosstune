@@ -5,6 +5,7 @@
  */
 
 import type { Connector } from "../accounts/accounts.js";
+import { qobuzRedirectPath } from "../accounts/sign-in.js";
 import { ServiceError } from "../services/errors.js";
 import { QobuzClient } from "../services/qobuz/index.js";
 import { buildOAuthUrl } from "../services/qobuz/oauth.js";
@@ -34,7 +35,10 @@ export function qobuzConnector(options: QobuzConnectorOptions): Connector {
   return {
     service: "qobuz",
     needsClientId: false,
-    startUrl: async () => buildOAuthUrl((await ready()).appId, `http://localhost:${options.port}`),
+    // Qobuz sends no state back, so the sign-in's state is in the address it
+    // returns to; the listener takes the redirect only there.
+    startUrl: async ({ state }) =>
+      buildOAuthUrl((await ready()).appId, `http://localhost:${options.port}${qobuzRedirectPath(state)}`),
     finish: async ({ code }) => {
       const client = await ready();
       const session = await client.loginWithOAuthCode(code);

@@ -101,26 +101,31 @@ describe("SignIns", () => {
   });
 
   describe("Qobuz, which carries no state", () => {
-    it("takes the code its redirect calls code_autorisation", () => {
+    // Qobuz's redirect has no `state`, so the sign-in's own state goes in the
+    // address it is sent back to: a page cannot know it, so cannot complete
+    // (or use up) the sign-in with a code of its own.
+    it("takes the code its redirect calls code_autorisation, on the address it was sent", () => {
       const { signIns: s } = signIns();
-      s.start("qobuz");
-      expect(s.complete("/callback/qobuz?code_autorisation=q1")).toMatchObject({ service: "qobuz", code: "q1" });
+      const { state } = s.start("qobuz");
+      expect(s.complete(`/q/${state}?code_autorisation=q1`)).toMatchObject({ service: "qobuz", code: "q1" });
     });
 
     it("is taken only while a Qobuz sign-in is waiting, and once", () => {
       const { signIns: s } = signIns();
-      expect(() => s.complete("/callback/qobuz?code_autorisation=q1")).toThrow(/not expected/);
-      s.start("qobuz");
-      s.complete("/callback/qobuz?code_autorisation=q1");
-      expect(() => s.complete("/callback/qobuz?code_autorisation=q1")).toThrow(/not expected/);
+      expect(() => s.complete("/q/anything?code_autorisation=q1")).toThrow(/not expected/);
+      const { state } = s.start("qobuz");
+      s.complete(`/q/${state}?code_autorisation=q1`);
+      expect(() => s.complete(`/q/${state}?code_autorisation=q1`)).toThrow(/not expected/);
     });
 
-    it("comes back to the bare address, as Qobuz has always been sent", () => {
+    it("refuses an address without the sign-in's own part, and keeps waiting", () => {
       const { signIns: s } = signIns();
-      s.start("qobuz");
-      expect(s.complete("/?code_autorisation=q1")).toMatchObject({ service: "qobuz", code: "q1" });
-      s.start("qobuz");
-      expect(s.complete("http://localhost:53683/?code_autorisation=q2").code).toBe("q2");
+      const { state } = s.start("qobuz");
+      expect(() => s.complete("/q/guessed?code_autorisation=junk")).toThrow(/not expected/);
+      expect(() => s.complete("/?code_autorisation=junk")).toThrow(/not expected/);
+      expect(() => s.complete("/callback/qobuz?code_autorisation=junk")).toThrow(/not expected/);
+      // The real redirect still completes it.
+      expect(s.complete(`http://localhost:53683/q/${state}?code_autorisation=q2`).code).toBe("q2");
     });
 
     it("is never taken for another service", () => {

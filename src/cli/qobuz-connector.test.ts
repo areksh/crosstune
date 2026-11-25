@@ -22,9 +22,9 @@ function setup(client: Record<string, unknown> = {}, saved?: string) {
 }
 
 describe("qobuzConnector", () => {
-  it("opens Qobuz's page, to come back to localhost", async () => {
+  it("opens Qobuz's page, to come back to localhost on an address holding the sign-in's state", async () => {
     const url = new URL(await setup().connector.startUrl({ state: "s", challenge: "c" }));
-    expect(url.searchParams.get("redirect_url")).toBe("http://localhost:53683");
+    expect(url.searchParams.get("redirect_url")).toBe("http://localhost:53683/q/s");
   });
 
   it("saves the token only when the sign-in is kept", async () => {

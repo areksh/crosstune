@@ -70,7 +70,7 @@ function setup(overrides: Partial<Record<ServiceName, Partial<MusicService>>> = 
     const state = new URL(started.url).searchParams.get("state");
     return call("POST", "/api/accounts/paste", {
       address:
-        service === "qobuz" ? "http://localhost/?code_autorisation=c" : `http://127.0.0.1/callback/${service}?code=c&state=${state}`,
+        service === "qobuz" ? `http://localhost/q/${state}?code_autorisation=c` : `http://127.0.0.1/callback/${service}?code=c&state=${state}`,
     });
   };
   return { call, connect, hub, accounts, listen, forget, ids };

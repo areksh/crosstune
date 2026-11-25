@@ -9,6 +9,7 @@
  * pure parts (URL building, code parsing) are tested in the `oauth` module.
  */
 
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import * as http from "node:http";
 
 import type { UserSession } from "../services/qobuz/index.js";
@@ -67,9 +68,12 @@ function captureAuthorizationCode(
       }
     }, OAUTH_TIMEOUT_MS);
 
+    // Qobuz's redirect carries no state: a random part of the address it is
+    // sent back to stands in for one, so another page cannot end this wait.
+    const secret = randomBytes(24).toString("base64url");
     server.on("request", (req, res) => {
       // A page's <img> or fetch must not use up the sign-in that waits.
-      if (isSubresourceRequest(req.headers)) {
+      if (isSubresourceRequest(req.headers) || !isOwnPath(req.url ?? "", secret)) {
         res.writeHead(403, { "Content-Type": "text/plain" });
         res.end("Forbidden");
         return;
@@ -96,7 +100,7 @@ function captureAuthorizationCode(
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
       const port = typeof address === "object" && address ? address.port : 0;
-      const url = buildOAuthUrl(appId, `http://localhost:${port}`);
+      const url = buildOAuthUrl(appId, `http://localhost:${port}/q/${secret}`);
       options.log("Opening your browser to sign in to Qobuz...");
       options.log(`If it does not open, visit this URL manually:\n  ${url}`);
       if (options.openBrowser) {
@@ -104,6 +108,14 @@ function captureAuthorizationCode(
       }
     });
   });
+}
+
+/** Whether a request is for the address this sign-in sent Qobuz back to. */
+export function isOwnPath(target: string, secret: string): boolean {
+  const path = target.split("?")[0] ?? "";
+  const given = Buffer.from(path);
+  const wanted = Buffer.from(`/q/${secret}`);
+  return given.length === wanted.length && timingSafeEqual(given, wanted);
 }
 
 /** Where Qobuz sends the browser after a pasted sign-in (nothing listens there). */
