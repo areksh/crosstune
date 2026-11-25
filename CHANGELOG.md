@@ -460,6 +460,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `--keep last-added` (and `first-added`) could not choose between two copies
+  of the same track in a playlist: the plan named the keeper by track id, which
+  both copies share, so the first copy was always kept (a playlist of Roads,
+  Teardrop, Roads, Karma Police kept the first Roads under `last-added`). The
+  plan now also names the entry kept (`keepEntryId`), and the Deduplicator's
+  review and the CLI report show which copy that is. "Added" goes by the date
+  the service gives for when each copy was added, and by position where either
+  date is missing or they are equal. Plans made before this still apply, keeping
+  the first copy of the track.
 - The Deduplicator (and Combine, and scheduled tidy-ups) could take a live or
   remixed version for a duplicate of the original and remove it: matching by
   artist and title ignored the version label Qobuz keeps apart from the title.

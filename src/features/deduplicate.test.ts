@@ -660,3 +660,75 @@ describe("scanAllPlaylists with versions", () => {
     expect(scan.within[0]!.versions.map((g) => g.map((t) => t.id))).toEqual([[1, 2]]);
   });
 });
+
+describe("keeping one of several copies of the very same track", () => {
+  // The live case: [Roads, Teardrop, Roads, Karma Police] with --keep last-added.
+  const roads = (entry: number, addedAt?: string): DedupTrack => ({
+    id: 10,
+    title: "Roads",
+    artist: "Portishead",
+    playlistTrackId: entry,
+    ...(addedAt !== undefined && { addedAt }),
+  });
+
+  it("last-added keeps the later copy and removes the earlier one", () => {
+    const [resolved] = resolveDuplicateGroups([[roads(1), roads(3)]], "last-added");
+    expect(resolved?.keepEntryId).toBe(3);
+    expect(removedTracks(resolved!).map((t) => t.playlistTrackId)).toEqual([1]);
+  });
+
+  it("first-added keeps the earlier copy and removes the later one", () => {
+    const [resolved] = resolveDuplicateGroups([[roads(1), roads(3)]], "first-added");
+    expect(resolved?.keepEntryId).toBe(1);
+    expect(removedTracks(resolved!).map((t) => t.playlistTrackId)).toEqual([3]);
+  });
+
+  it("goes by the added date when both copies have one, not by position", () => {
+    const group = [roads(1, "2024-05-01T00:00:00Z"), roads(3, "2023-01-01T00:00:00Z")];
+    expect(resolveDuplicateGroups([group], "last-added")[0]?.keepEntryId).toBe(1);
+    expect(resolveDuplicateGroups([group], "first-added")[0]?.keepEntryId).toBe(3);
+  });
+
+  it("falls back to position when a date is missing or the dates tie", () => {
+    const missing = [roads(1, "2024-05-01T00:00:00Z"), roads(3)];
+    expect(resolveDuplicateGroups([missing], "last-added")[0]?.keepEntryId).toBe(3);
+    const tied = [roads(1, "2024-05-01T00:00:00Z"), roads(3, "2024-05-01T00:00:00Z")];
+    expect(resolveDuplicateGroups([tied], "last-added")[0]?.keepEntryId).toBe(3);
+    expect(resolveDuplicateGroups([tied], "first-added")[0]?.keepEntryId).toBe(1);
+  });
+
+  it("an old plan with only keepId still keeps the first copy of that track", () => {
+    const resolved = { keepId: 10, tracks: [roads(1), roads(3)] };
+    expect(removedTracks(resolved).map((t) => t.playlistTrackId)).toEqual([3]);
+  });
+
+  it("a keepEntryId that is not in the group falls back to keepId", () => {
+    const resolved = { keepId: 10, keepEntryId: 99, tracks: [roads(1), roads(3)] };
+    expect(removedTracks(resolved).map((t) => t.playlistTrackId)).toEqual([3]);
+  });
+
+  it("has no entry id where the tracks have none (favourites)", () => {
+    const [resolved] = resolveDuplicateGroups(
+      [[{ id: 1, title: "A", artist: "X" }, { id: 2, title: "A", artist: "X" }]],
+      "last-added",
+    );
+    expect(resolved?.keepEntryId).toBeUndefined();
+    expect(resolved?.keepId).toBe(2);
+  });
+
+  it("the report says which copy is which, by position and added date", () => {
+    const [resolved] = resolveDuplicateGroups(
+      [[roads(1, "2023-01-01T00:00:00Z"), roads(3, "2024-05-01T00:00:00Z")]],
+      "last-added",
+    );
+    const lines = formatResolutionReport([resolved!]).split("\n");
+    expect(lines.find((l) => l.includes("   drop"))).toContain("added 2023-01-01");
+    expect(lines.find((l) => l.includes("   keep"))).toContain("added 2024-05-01");
+  });
+
+  it("toDedupTrack carries the added date", () => {
+    expect(toDedupTrack({ id: 1, title: "A", addedAt: "2024-05-01T00:00:00Z" } as Track).addedAt).toBe(
+      "2024-05-01T00:00:00Z",
+    );
+  });
+});

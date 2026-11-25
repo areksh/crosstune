@@ -34,6 +34,8 @@ interface ResolvedGroup {
   tracks: DedupTrack[];
   /** The copy kept; absent for a song in several versions, all kept by default. */
   keepId?: TrackId;
+  /** The entry kept, which tells apart copies of one track; absent on older plans. */
+  keepEntryId?: EntryId;
 }
 
 interface PlaylistRef {
@@ -354,9 +356,14 @@ function renderGroup(group: ResolvedGroup, index: number): HTMLElement {
   keepAllLabel.appendChild(keepAll);
   keepAllLabel.appendChild(document.createTextNode(" Keep all"));
 
-  // The same track can sit in a playlist twice: only the first entry with
-  // the kept id is the keeper (as the server's plan counts it).
-  const keep = group.tracks.findIndex((track) => track.id === group.keepId);
+  // The same track can sit in a playlist twice: the keeper is the entry the
+  // plan names, or on an older plan the first entry with the kept id (as the
+  // server counts it). Each row is its own checkbox, so any copy can be ticked.
+  const byEntry =
+    group.keepEntryId === undefined
+      ? -1
+      : group.tracks.findIndex((track) => track.playlistTrackId === group.keepEntryId);
+  const keep = byEntry >= 0 ? byEntry : group.tracks.findIndex((track) => track.id === group.keepId);
   group.tracks.forEach((track, position) => {
     wrapper.appendChild(
       renderGroupTrack(
