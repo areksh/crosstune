@@ -795,6 +795,22 @@ describe("POST /api/deduplicate/scan", () => {
     expect(svc.getPlaylistTracks).toHaveBeenCalledWith(qid(55));
   });
 
+  it("names the kept entry, so last-added can choose between copies of one track", async () => {
+    const copy = (entry: number): Track =>
+      ({ id: qid(7), title: "Roads", artist: "Portishead", playlistTrackId: qid(entry) }) as Track;
+    const svc = service({ getPlaylistTracks: vi.fn(async () => [copy(1), copy(3)]) });
+    const res = await handleApi(
+      request("POST", "/api/deduplicate/scan", {
+        source: { type: "playlist", playlistId: qid(55) },
+        keep: "last-added",
+      }),
+      deps({ service: svc }),
+    );
+    const body = res.body as { groups: Array<{ keepId: number; keepEntryId: number }> };
+    expect(body.groups[0]?.keepId).toBe(qid(7));
+    expect(body.groups[0]?.keepEntryId).toBe(qid(3));
+  });
+
   it("scans favourites when the source is favourites", async () => {
     const svc = service({ getFavoriteTracks: vi.fn(async () => dupes) });
     const res = await handleApi(

@@ -473,8 +473,8 @@ Which copy is kept is chosen by `--keep <strategy>`:
 
 | Strategy          | Keeps                                             |
 | ----------------- | ------------------------------------------------- |
-| `first-added`     | the first copy in the source (default)            |
-| `last-added`      | the last copy in the source                       |
+| `first-added`     | the copy added first (default)                    |
+| `last-added`      | the copy added last                               |
 | `highest-quality` | the highest bit-depth / sample-rate copy          |
 | `oldest`          | the earliest release (looks up album dates)       |
 | `newest`          | the latest release (looks up album dates)         |
@@ -483,6 +483,9 @@ Give several strategies separated by commas to break ties: each later one only
 decides between the copies the earlier ones rank equal
 (`--keep highest-quality,oldest` keeps the oldest of the highest-quality
 copies). Remaining ties keep the first-added copy, as before.
+"Added" goes by the date the service records for each copy, and by position in
+the playlist where a date is missing or two are equal. This also holds for two
+copies of the very same track: `last-added` keeps the later one.
 
 `--all-playlists` deduplicates each of your playlists on its own, as
 `--playlist` would, and also lists the songs (matched the same way) saved in

@@ -36,6 +36,8 @@ export interface DedupTrack {
   samplingRate?: number;
   hires?: boolean;
   releaseDate?: string;
+  /** When the track was added to the playlist (ISO), where the service says. */
+  addedAt?: string;
   /** Album cover URL, for the web UI's optional artwork. */
   image?: string;
 }
@@ -348,6 +350,7 @@ export function toDedupTrack(track: Track): DedupTrack {
     ...(track.samplingRate !== undefined && { samplingRate: track.samplingRate }),
     ...(track.hires !== undefined && { hires: track.hires }),
     ...(track.releaseDate !== undefined && { releaseDate: track.releaseDate }),
+    ...(track.addedAt !== undefined && { addedAt: track.addedAt }),
     ...(track.image !== undefined && { image: track.image }),
   };
 }
@@ -416,18 +419,28 @@ export function strategyNeedsReleaseDates(strategy: KeepStrategy | KeepChain): b
  * A resolved duplicate group: its members plus which one is kept.
  *
  * This is the plan the deduplicator produces and a removal step (later) will
- * consume. A UI can edit `keepId` between the two -- letting the user override
- * the automatic choice -- without re-running detection.
+ * consume. A UI can edit the keeper between the two -- letting the user
+ * override the automatic choice -- without re-running detection.
+ *
+ * The keeper is named by `keepId`, the track's id, and -- where the members
+ * are playlist entries -- by `keepEntryId`, the entry's id. The second is what
+ * tells apart several copies of the very same track (same `keepId`, different
+ * entries), so that "keep the last added" can mean the later copy. It is
+ * absent for favourites, which have no entries (a track is there once), and on
+ * plans made before it existed; those still apply by `keepId`, keeping the
+ * first entry of that track.
  */
 export interface ResolvedGroup {
   tracks: DedupTrack[];
   keepId: TrackId;
+  keepEntryId?: EntryId;
 }
 
 /**
  * Choose the id of the track to keep from a group, per the given strategy or
  * chain of strategies (later ones break the earlier ones' ties). Ties left at
  * the end keep the earlier member, so the result is stable and predictable.
+ * Copies of one track share its id; {@link selectKeeperIndex} says which.
  *
  * @throws {Error} if the group or the chain is empty.
  */
@@ -435,6 +448,19 @@ export function selectKeeper(
   group: readonly DedupTrack[],
   strategy: KeepStrategy | KeepChain,
 ): TrackId {
+  return group[selectKeeperIndex(group, strategy)]!.id;
+}
+
+/**
+ * The index in the group of the member to keep (see {@link selectKeeper}):
+ * unlike the track id, it tells apart copies of the very same track.
+ *
+ * @throws {Error} if the group or the chain is empty.
+ */
+export function selectKeeperIndex(
+  group: readonly DedupTrack[],
+  strategy: KeepStrategy | KeepChain,
+): number {
   if (group.length === 0) {
     throw new Error("Cannot select a keeper from an empty group");
   }
@@ -442,7 +468,8 @@ export function selectKeeper(
   if (chain.length === 0) {
     throw new Error("At least one keep strategy is required");
   }
-  // Groups preserve fetch order, so a member's index is when it was added.
+  // Groups preserve fetch order, so a member's index is its position; the
+  // added date, where both have one, is what "added" really means.
   const members = group.map((track, index) => ({ track, index }));
   const compare = (a: Member, b: Member): number => {
     for (const step of chain) {
@@ -459,7 +486,7 @@ export function selectKeeper(
       best = member;
     }
   }
-  return best.track.id;
+  return best.index;
 }
 
 interface Member {
@@ -471,9 +498,9 @@ interface Member {
 function compareBy(strategy: KeepStrategy, a: Member, b: Member): number {
   switch (strategy) {
     case "first-added":
-      return b.index - a.index;
+      return compareAdded(b, a);
     case "last-added":
-      return a.index - b.index;
+      return compareAdded(a, b);
     case "highest-quality":
       return compareQuality(a.track, b.track);
     case "oldest":
@@ -481,6 +508,19 @@ function compareBy(strategy: KeepStrategy, a: Member, b: Member): number {
     case "newest":
       return compareByDate(a.track, b.track, false);
   }
+}
+
+/**
+ * Positive when `a` was added after `b`: by the added date when both have one
+ * and they differ, otherwise by position in the playlist.
+ */
+function compareAdded(a: Member, b: Member): number {
+  const da = a.track.addedAt === undefined ? Number.NaN : Date.parse(a.track.addedAt);
+  const db = b.track.addedAt === undefined ? Number.NaN : Date.parse(b.track.addedAt);
+  if (!Number.isNaN(da) && !Number.isNaN(db) && da !== db) {
+    return da - db;
+  }
+  return a.index - b.index;
 }
 
 /** Higher bit depth wins, then higher sampling rate. */
@@ -540,18 +580,29 @@ export function resolveDuplicateGroups(
   groups: readonly DedupTrack[][],
   strategy: KeepStrategy | KeepChain,
 ): ResolvedGroup[] {
-  return groups.map((tracks) => ({
-    tracks: [...tracks],
-    keepId: selectKeeper(tracks, strategy),
-  }));
+  return groups.map((tracks) => {
+    const keeper = tracks[selectKeeperIndex(tracks, strategy)]!;
+    return {
+      tracks: [...tracks],
+      keepId: keeper.id,
+      ...(keeper.playlistTrackId !== undefined && { keepEntryId: keeper.playlistTrackId }),
+    };
+  });
 }
 
 /**
- * The index of the kept entry in a resolved group: the first one carrying
- * `keepId`. A playlist can hold the very same track more than once, so later
- * entries with that id are duplicates to remove, not further keepers.
+ * The index of the kept entry in a resolved group: the one named by
+ * `keepEntryId`, else (an older plan, or no entries) the first carrying
+ * `keepId`. A playlist can hold the very same track more than once, so the
+ * other entries with that id are duplicates to remove, not further keepers.
  */
 export function keptIndex(group: ResolvedGroup): number {
+  if (group.keepEntryId !== undefined) {
+    const entry = group.tracks.findIndex((track) => track.playlistTrackId === group.keepEntryId);
+    if (entry >= 0) {
+      return entry;
+    }
+  }
   return group.tracks.findIndex((track) => track.id === group.keepId);
 }
 
@@ -591,11 +642,23 @@ export function formatResolutionReport(
     for (const [position, track] of group.tracks.entries()) {
       const marker = position === keep ? "keep" : "drop";
       const album = track.album === undefined ? "" : `  [${track.album}]`;
-      lines.push(`   ${marker}  id ${shortId(track.id)}: ${displayTitle(track)}${album}`);
+      lines.push(`   ${marker}  id ${shortId(track.id)}: ${displayTitle(track)}${album}${copyNote(group, track, position)}`);
     }
     lines.push("");
   });
   return lines.join("\n").trimEnd();
+}
+
+/**
+ * Which copy a line is, when the group holds several of the very same track
+ * (so the id alone cannot say): its position in the group and added date.
+ */
+function copyNote(group: ResolvedGroup, track: DedupTrack, position: number): string {
+  if (group.tracks.filter((other) => other.id === track.id).length < 2) {
+    return "";
+  }
+  const added = track.addedAt === undefined ? "" : `, added ${track.addedAt.slice(0, 10)}`;
+  return `  (copy ${position + 1} of ${group.tracks.length}${added})`;
 }
 
 /** The songs held in several versions, for the CLI; empty text when there are none. */
