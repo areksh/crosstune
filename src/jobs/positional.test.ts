@@ -201,6 +201,70 @@ describe("a managed playlist on Spotify, respecting the user's edits", () => {
   });
 });
 
+describe("a managed playlist on Spotify, whatever the user does between passes", () => {
+  it("never leaves fewer copies of a song than the user put in and kept", async () => {
+    let seed = 7;
+    const random = (n: number): number => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return Math.floor((seed / 4294967296) * n);
+    };
+    const letters = "abcdef";
+    const some = () => [...letters].filter(() => random(2) === 0).join("");
+    let removedByJob = 0;
+    for (let round = 0; round < 40; round += 1) {
+      const { fake, client, uri, source } = spotifyWorld({ src: some() });
+      const j = job();
+      let state = (await pass(client, j, emptyJobState())).state;
+      const p = String(state.playlistId).replace("spotify:", "");
+      /** The items the user put in, by the fake's own key for each. */
+      const mine = new Set<number>();
+      for (let step = 1; step <= 6; step += 1) {
+        for (let edit = random(4); edit > 0; edit -= 1) {
+          const items = fake.current(p);
+          const choice = items.length === 0 ? 0 : random(3);
+          if (choice === 0) {
+            const place = random(items.length + 1);
+            const had = new Set(items.map((item) => item.key));
+            fake.editItems(p, (all) => [...all.slice(0, place), uri(letters[random(letters.length)]!), ...all.slice(place)]);
+            fake.current(p).forEach((item) => had.has(item.key) || mine.add(item.key));
+          } else if (choice === 1) {
+            const place = random(items.length);
+            mine.delete(items[place]!.key);
+            fake.editItems(p, (all) => all.filter((_, i) => i !== place));
+          } else {
+            const from = random(items.length);
+            const to = random(items.length);
+            fake.editItems(p, (all) => {
+              const rest = all.filter((_, i) => i !== from);
+              rest.splice(to, 0, all[from]!);
+              return rest;
+            });
+          }
+        }
+        source(some());
+        const before = fake.current(p);
+        const outcome = await pass(client, j, state, at(step));
+        state = outcome.state;
+        removedByJob += outcome.result.removed;
+        const after = fake.current(p);
+        const stayed = new Set(after.map((item) => item.key));
+        const was = new Set(before.map((item) => item.key));
+        for (const song of new Set(before.map((item) => item.uri))) {
+          const theirs = before.filter((item) => item.uri === song && mine.has(item.key));
+          const copies = after.filter((item) => item.uri === song);
+          expect(copies.length, `round ${round}, pass ${step}: ${song}`).toBeGreaterThanOrEqual(theirs.length);
+          // Spotify adds the copies that stay of a song one of whose copies
+          // is taken out again, as new items: the user's are among them.
+          const lost = theirs.filter((item) => !stayed.has(item.key));
+          lost.forEach((item) => mine.delete(item.key));
+          copies.filter((item) => !was.has(item.key)).slice(0, lost.length).forEach((item) => mine.add(item.key));
+        }
+      }
+    }
+    expect(removedByJob).toBeGreaterThan(20);
+  });
+});
+
 describe("a managed playlist on Spotify with duplicates tidied", () => {
   const tidied = (mode: "apply" | "suggest") => job({ tidy: { dedupe: { mode, keep: ["first-added"] } } });
 
