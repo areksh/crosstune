@@ -310,6 +310,12 @@ describe("removing artists", () => {
     expect(removedArtists(plan, removalsOf(plan, false))).toEqual({ names: ["Air"], patterns: ["/^the /"] });
   });
 
+  it("hands on a typed line that starts with / but is no pattern as a name", async () => {
+    const c = client({ 1: [track(1, "/foo"), track(2, "/")] });
+    const plan = await resolveRemoveArtists(c, [{ id: qid(1), name: "A" }], ["/foo", "/"]);
+    expect(removedArtists(plan, removalsOf(plan, false))).toEqual({ names: ["/foo", "/"], patterns: [] });
+  });
+
   it("keeps an artist literally named like a pattern, reached through a link, a name", async () => {
     const c = client({ 1: [track(1, "/x/", { artistId: qid(7) as never })] });
     c.getArtist.mockResolvedValue({ id: qid(7), name: "/x/" } as never);

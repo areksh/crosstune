@@ -1171,12 +1171,12 @@ them, or delete them together.
 albums, similar artists, word play, combining playlists, or importing a file.
 *Jobs* holds managed playlists, tidy-ups and linked playlists; *History* every
 change, with undo; *Settings* the accounts, album covers, the never-list, and
-import, export and backup. Multi-step tools show the step you are on at the
-top, and while you review a selection the destination and save button stay
-docked at the bottom of the window. Track rows show a quality badge such as "24/96" (bit depth /
-sampling rate in kHz), in gold for hi-res. When the page has to load afresh
-(a tool on another service, or on another playlist than it last showed), it
-asks first if a tool has a preview you have not saved.
+import, export and backup. Multi-step tools show the step you are on at the top,
+and while you review a selection the destination and save button stay docked at
+the bottom of the window. Track rows show a quality badge such as "24/96" (bit
+depth / sampling rate in kHz), in gold for hi-res. When the page has to load
+afresh (a tool on another service, or on another playlist than it last showed),
+it asks first if a tool has a preview you have not saved.
 
 The **ask box** at the top (Ctrl+K, or `/`) takes anything: paste links
 (Qobuz, Spotify or TIDAL), artist names or "Artist - Album" lines, one per line

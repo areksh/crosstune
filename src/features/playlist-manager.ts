@@ -19,7 +19,7 @@ import {
   parseArtistTerms,
   type ParsedArtistTerms,
 } from "./artist-match.js";
-import type { RemovedArtists } from "./never-list.js";
+import { isPattern, type RemovedArtists } from "./never-list.js";
 import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
 import { lookUpArtist, type ArtistLookupClient } from "./playlist-from-artists.js";
 import { addConfirmed, addInOrder, missingFrom, type ConfirmedAdd, type ConfirmedAddClient } from "./playlist-add.js";
@@ -344,8 +344,10 @@ export async function resolveRemoveArtists(
 function hitsIn(entries: readonly Entry[], terms: ParsedArtistTerms["terms"]): ArtistHit[] {
   const hits = new Map<number, ArtistHit>();
   matchArtists(entries, terms).forEach((result, i) => {
-    // A pattern line names nobody: it is handed on as the pattern itself.
-    const pattern = terms[i]!.name === undefined;
+    // A pattern line names nobody: it is handed on as the pattern itself. A
+    // typed line that only starts with "/" ("/foo") was matched as a name.
+    const term = terms[i]!;
+    const pattern = term.name === undefined && isPattern(term.line);
     for (const as of ["main", "guest"] as const) {
       for (const index of result[as]) {
         const hit = hits.get(index) ?? { entry: entries[index]!, as, names: [] };

@@ -73,6 +73,16 @@ describe("settings routes", () => {
     expect(store.read().settings.never.artists).toEqual(["/^a /", "Drake", "/^the /"]);
   });
 
+  it("POST never takes a name that starts with / as a name matching only that artist", async () => {
+    const store = new MemorySettings();
+    const res = await settingsRoutes(post("/api/settings/never", { artists: ["/foo", "Air"] }), store);
+    expect(res.status).toBe(200);
+    const filter = compileTrackFilter(neverSpec(store.read().settings.never));
+    expect(artistExclusion("/foo", filter)).toBeDefined();
+    expect(artistExclusion("/foobar", filter)).toBeUndefined();
+    expect(artistExclusion("foo", filter)).toBeUndefined();
+  });
+
   it("POST never takes patterns alone", async () => {
     const store = new MemorySettings();
     const res = await settingsRoutes(post("/api/settings/never", { patterns: ["/^the /"] }), store);

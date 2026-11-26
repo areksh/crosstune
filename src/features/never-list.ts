@@ -49,7 +49,8 @@ export function artistTerm(name: string): string {
   return trimmed;
 }
 
-function isPattern(term: string): boolean {
+/** Whether a trimmed term is a `/pattern/` (as compileArtistTerm reads it: two characters at least, slashes at both ends). */
+export function isPattern(term: string): boolean {
   return term.length >= 2 && term.startsWith("/") && term.endsWith("/");
 }
 
