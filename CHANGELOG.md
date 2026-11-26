@@ -22,10 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   where one does, the songs crosstune itself added go at the next pass and the
   songs you added stay, except in a strict mirror, which always equals its
   source. After *Remove artists* the page offers to add the artists to the list
-  (`remove-artists --never` does it on the command line). Kept in the new
-  `settings.json`, edited in *Settings* or with `settings`, `settings never
+  (`remove-artists --never` does it on the command line), a `/pattern/` line as
+  that pattern. Kept in the new `settings.json`, edited in *Settings* (a save
+  keeps what was added elsewhere meanwhile) or with `settings`, `settings never
   add|remove|clear [--artist|--track|--album]`, `settings never-in-managed
-  on|off` and `settings offer-never on|off` (ADR-0018).
+  on|off` and `settings offer-never on|off`. A `settings.json` that cannot be
+  read is never overwritten, and stops only what would have used it; a managed
+  playlist that does not follow the list runs as usual (ADR-0018).
 - **Import offers a choice for title-only lines**: a line with a title but no
   artist (and no ISRC that finds it) is no longer just unmatched. The preview
   lists it under "to check" with up to five songs of that title, showing each

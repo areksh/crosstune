@@ -80,11 +80,11 @@ Layers, dependencies pointing downwards only:
   or only writes with `--apply`. Matching across services is `match.ts`
   (ISRC, then name; remembered choices; ADR-0012). Resolve fan-out goes through
   `mapWithConcurrency` (`concurrency.ts`), which preserves input order.
+- `src/settings/` -- the pure settings model (the never-list and two
+  switches; ADR-0018); the file is `src/cli/settings-store.ts`.
 - `src/jobs/` -- managed playlists and tidy-ups run on a schedule (ADR-0007);
   which copies a job owns on Spotify is `ownership.ts` (by song and added date,
   ADR-0017).
-- `src/settings/` -- the pure settings model (the never-list and two
-  switches; ADR-0018); the file is `src/cli/settings-store.ts`.
 - `src/sync/` -- linked playlists: a three-way merge per run that writes
   nothing on a conflict (ADR-0013).
 - `src/cli/` + `src/cli.ts` -- `args.ts` parses each command's flags (pure,

@@ -6,10 +6,11 @@
 ## Context
 
 The tools that choose music (playlists from artists or albums, similar
-artists, word play, new releases) all take exclusion terms (`--exclude-track`,
-`--exclude-album`, `--exclude-artist`), but only for one run. Someone who never wants an artist, or songs
-called "karaoke", had to type the same terms every time, and a managed
-playlist (ADR-0007) chose music with nobody there to type them. The only
+artists, word play, new releases) all take exclusion terms
+(`--exclude-track`, `--exclude-album`, `--exclude-artist`), but only for one
+run. Someone who never wants an artist, or songs called "karaoke", had to type
+the same terms every time, and a managed playlist (ADR-0007) chose music with
+nobody there to type them. The only
 preference kept so far, album covers, lives in the browser (ADR-0004), so the
 server, the CLI and a scheduled run cannot see it.
 
@@ -25,10 +26,21 @@ server, the CLI and a scheduled run cannot see it.
   store is `src/cli/settings-store.ts`.
 - **The file is read leniently, written strictly.** A bad value is dropped and
   reported while everything else is kept; a change the user makes is refused
-  whole if anything in it is wrong. A file that cannot be read at all (not
-  JSON, not an object, from a newer version) is never overwritten: what would
-  have used it stops with a message naming the file, so a hand edit is not
-  lost to a default.
+  whole if anything in it is wrong, and every write, however it was made, is
+  checked against the limits before anything is written. A write keeps only
+  what the read kept, so it says what it dropped (the command line warns, the
+  Settings page lists it). A file that cannot be read at all (not JSON, not an
+  object, from a newer version) is never overwritten: what would have used it
+  stops with a message naming the file, so a hand edit is not lost to a
+  default. That is a tool that chooses music (unless the run ignores the
+  list), and a managed playlist whose source may follow the list: the file is
+  read once per run, only when such a playlist is due, and its failure fails
+  those playlists' passes while the other jobs run.
+- **A save from the Settings page merges.** The page sends the lists as it
+  loaded them beside the edited ones, and the server applies only the
+  difference to the lists as they are then, so an artist added meanwhile
+  elsewhere (the offer in another tab, the command line) is kept, and a term
+  removed elsewhere stays removed.
 - **The never-list is merged into each tool's own filter, not applied
   afterwards.** `withStanding` adds its terms to the filter the tool already
   builds and marks them, so an exclusion says it came from the never-list. A
@@ -54,8 +66,11 @@ server, the CLI and a scheduled run cannot see it.
   stay. A strict mirror equals its source, as it always has, so there a
   hand-added copy goes too, never-list or not.
 - **A removal can offer to add the artists.** After Remove artists, the web UI
-  (and `--never` on the command) puts the artists whose songs went on the list;
-  the offer is a setting, `offerNeverAfterRemove`, on by default.
+  offers to put the artists whose songs went on the list (from the playlists
+  where the removal went through), and `--never` with `--apply` on the command
+  does it; the offer is a setting, `offerNeverAfterRemove`, on by default. A
+  name goes on as a term matching only that name; a `/pattern/` line, which
+  names nobody, goes on as that pattern.
 - **Album covers stay a browser preference** (ADR-0004). The page asks about
   them before it has talked to the server, and they are per browser.
 
@@ -70,6 +85,6 @@ server, the CLI and a scheduled run cannot see it.
   long to come back among the similar artists.
 - `forget <service>` leaves the never-list alone: it holds names and terms, not
   ids of one service.
-- A bad term in a hand-edited file is reported on every read until fixed, and
-  the rest of the file still works.
+- A bad term in a hand-edited file is reported on every read until the next
+  write, which drops it and says so; the rest of the file still works.
 - The lists are capped (2000 terms of each kind, 200 characters a term).

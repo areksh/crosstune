@@ -519,9 +519,11 @@ artist's when they are its main artist or a joint one; songs where they are only
 a guest are listed and kept unless `--include-guests` is given. An artist found
 nowhere is reported, with a suggestion when one is spelled like it. Without
 `--apply` it only reports. With `--never` (and `--apply`) the artists whose
-songs were removed also go on your [never-list](#settings-and-the-never-list);
-a dry run says which would be added, and without `--never` a run that removed
-songs ends by showing the `settings never add` command for them.
+songs were removed also go on your [never-list](#settings-and-the-never-list),
+each name as a term matching only that name and a `/pattern/` line as that
+pattern; a dry run says which would be added. Without `--never`, a run that
+removed songs ends by showing the `settings never add` command for the
+artists not already on the list.
 
 ```sh
 # Merge two playlists into a new one, each song once (dry run, then --apply)
@@ -1009,7 +1011,16 @@ apply|ignore` for the new-releases, smart and discovery sources, and a
 job's line in `jobs` says so when it has one.
 
 `offer-never` (on by default) is the offer that follows Remove artists in the
-web UI. `forget <service>` leaves the never-list alone.
+web UI. `forget <service>` leaves the never-list alone. The lists hold at most
+2000 terms of each kind, of up to 200 characters, however they are added.
+
+A `settings.json` that cannot be read at all (not JSON, say, after a hand edit)
+is never overwritten. What would have used it stops with a message naming the
+file: a tool that chooses music (unless the run ignores the never-list), and a
+managed playlist whose source may follow the list, which fails that run while
+the other jobs run as usual. A single bad value is left out and reported
+(`settings` and the Settings page list it); the next change saved drops it
+from the file, and says so.
 
 #### Services, accounts and copying
 
@@ -1160,9 +1171,9 @@ them, or delete them together.
 albums, similar artists, word play, combining playlists, or importing a file.
 *Jobs* holds managed playlists, tidy-ups and linked playlists; *History* every
 change, with undo; *Settings* the accounts, album covers, the never-list, and
-import, export and backup. Multi-step tools show the step you are on at the top, and while you
-review a selection the destination and save button stay docked at the bottom of
-the window. Track rows show a quality badge such as "24/96" (bit depth /
+import, export and backup. Multi-step tools show the step you are on at the
+top, and while you review a selection the destination and save button stay
+docked at the bottom of the window. Track rows show a quality badge such as "24/96" (bit depth /
 sampling rate in kHz), in gold for hi-res. When the page has to load afresh
 (a tool on another service, or on another playlist than it last showed), it
 asks first if a tool has a preview you have not saved.
@@ -1187,9 +1198,12 @@ holds something, each tool that chooses music (playlist from artists and from
 albums, similar artists, word play, new releases) shows *Ignore my never-list
 this time*, and the songs it left out are listed unticked with the reason.
 When *Remove artists* has removed songs, the page offers to add those artists to
-the list (*Don't ask again* turns the offer off). A managed playlist's form has
-*My never-list* for the new-releases, smart and discovery sources: as in
-Settings, apply to this playlist, or ignore for it.
+the list, a `/pattern/` line as that pattern (*Don't ask again* turns the offer
+off). Saving the Settings page applies your edit to the list as it is by then,
+so artists added meanwhile elsewhere (that offer in another tab, or the command
+line) are kept. A managed playlist's form has *My never-list* for the
+new-releases, smart and discovery sources: as in Settings, apply to this
+playlist, or ignore for it.
 
 Album covers are off by default; until you turn them on, each cover is drawn
 from the album's or playlist's name. The first time a service is connected, the
