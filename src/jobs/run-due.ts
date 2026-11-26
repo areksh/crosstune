@@ -10,7 +10,6 @@
 
 import type { ServiceName, TrackId } from "../services/ids.js";
 import { ServiceError } from "../services/model.js";
-import { SettingsFileError } from "../settings/model.js";
 import { runOrder } from "./dependencies.js";
 import { homeService, jobServices, type InvalidJob, type Job, type JobState, type RunResultSummary } from "./model.js";
 import type { ManagedNever } from "./recipes/common.js";
@@ -53,7 +52,11 @@ export interface RunDueDeps {
   journalRun: <T>(label: string, fn: () => Promise<T>) => Promise<T>;
   /** The pass itself (injectable for tests). */
   refresh?: typeof runPass;
-  /** The never-list and the setting; read once per run. Throws SettingsFileError when settings.json cannot be read. */
+  /**
+   * The never-list and the setting. Read at most once per run, and only when a
+   * job's source may follow it; a throw (SettingsFileError when settings.json
+   * cannot be read) fails each job that needed it, and no other.
+   */
   never?: () => ManagedNever;
 }
 
@@ -102,12 +105,10 @@ export async function runDue(
 
 async function runLocked(deps: RunDueDeps, now: Date, options: RunDueOptions): Promise<RunSummary> {
   let loaded: ReturnType<JobStore["load"]>;
-  let never: ManagedNever | undefined;
   try {
     loaded = deps.jobs.load();
-    never = deps.never?.();
   } catch (error) {
-    if (error instanceof JobsFileError || error instanceof SettingsFileError) {
+    if (error instanceof JobsFileError) {
       return { status: "jobs-file-error", reports: [], invalid: [], message: error.message };
     }
     throw error;
@@ -183,6 +184,7 @@ async function runLocked(deps: RunDueDeps, now: Date, options: RunDueOptions): P
   };
 
   const refresh = deps.refresh ?? runPass;
+  const never = deps.never === undefined ? undefined : once(deps.never);
   const reports: JobRunReport[] = [];
   for (const { job, state } of due) {
     const services = jobServices(job);
@@ -256,6 +258,24 @@ async function runLocked(deps: RunDueDeps, now: Date, options: RunDueOptions): P
   return blocked === undefined
     ? { status: "ran", reports, invalid }
     : { status: blocked.reason, reports, invalid, message: blocked.message };
+}
+
+/** `read`, called at most once: later calls answer what the first did, or throw what it threw. */
+function once<T>(read: () => T): () => T {
+  let outcome: { value: T } | { error: unknown } | undefined;
+  return () => {
+    if (outcome === undefined) {
+      try {
+        outcome = { value: read() };
+      } catch (error) {
+        outcome = { error };
+      }
+    }
+    if ("error" in outcome) {
+      throw outcome.error;
+    }
+    return outcome.value;
+  };
 }
 
 /**

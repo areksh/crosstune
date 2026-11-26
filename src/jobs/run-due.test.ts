@@ -21,6 +21,7 @@ import { RefreshWriteError, type RefreshClient, type RefreshOutcome } from "./re
 import { SettingsFileError } from "../settings/model.js";
 import { acceptNow, runDue, type RunDueDeps } from "./run-due.js";
 import { JobsFileError, JobStateError, type GlobalFlags, type RunRecord } from "./stores.js";
+import { richAccount } from "./world.test-support.js";
 
 const NOW = new Date("2026-11-02T06:00:00.000Z");
 
@@ -218,45 +219,101 @@ describe("runDue", () => {
 
   describe("the never-list", () => {
     const managed = { list: { artists: ["X"], tracks: [], albums: [] }, byDefault: true };
+    const unreadable = "/x/settings.json cannot be read; fix or remove it";
 
-    it("hands the never-list and the setting to each pass", async () => {
+    /** Deps whose passes are real ones, against a fake account holding playlists 1 to 3. */
+    function realPasses(jobs: (ids: { a: string; b: string; mine: string }) => Job[]) {
+      const account = richAccount();
+      const ids = {
+        a: account.seedPlaylist("A", [qid(7)]),
+        b: account.seedPlaylist("B", [qid(8)]),
+        mine: account.seedPlaylist("Mine", [qid(5), qid(5)]),
+      };
+      const client = Object.assign(account, {
+        getFavoriteArtists: async () => [],
+        getFavoriteAlbums: async () => [],
+        getSimilarArtists: async () => [],
+        getArtistTopTracks: async () => [],
+        getArtistReleases: async () => ({ releases: [], truncated: false }),
+        getAlbumTracks: async () => [],
+      }) as unknown as RefreshClient;
+      const made = setup(jobs(ids));
+      const { refresh: _mocked, ...deps } = made.deps;
+      return { ...made, deps: { ...deps, connect: vi.fn(async () => ({ ok: true as const, client })) } };
+    }
+    const playlistJob = (id: string, raw: Record<string, unknown>): Job =>
+      validateJob({ id, name: `Job ${id}`, createdAt: "2026-11-01T00:00:00.000Z", kind: "playlist", schedule: { every: "hour" }, ...raw });
+    const smart = (id: string, from: string, never?: "ignore") =>
+      playlistJob(id, {
+        target: { type: "created" },
+        source: {
+          type: "smart",
+          from: [{ type: "playlist", playlistId: from }],
+          rules: [{ type: "duration", minSeconds: 0 }],
+          ...(never !== undefined && { never }),
+        },
+      });
+    const combined = (id: string, a: string, b: string) =>
+      playlistJob(id, {
+        target: { type: "created" },
+        source: { type: "combined", inputs: [{ type: "playlist", playlistId: a }, { type: "playlist", playlistId: b }] },
+      });
+
+    it("hands the never-list to each pass that uses it", async () => {
       const { deps } = setup([job("aaaaaaaa")]);
       await runDue({ ...deps, never: () => managed }, NOW);
       expect(deps.refresh).toHaveBeenCalledTimes(1);
-      expect(deps.refresh.mock.calls[0]?.[3]).toMatchObject({ never: managed });
+      expect(deps.refresh.mock.calls[0]?.[3].never?.()).toEqual(managed);
     });
 
-    it("reads them once per run", async () => {
-      const { deps } = setup([job("aaaaaaaa"), job("bbbbbbbb")]);
+    it("reads it once per run", async () => {
+      const { deps } = realPasses(({ a, b }) => [smart("aaaaaaaa", a), smart("bbbbbbbb", b)]);
       const never = vi.fn(() => managed);
-      await runDue({ ...deps, never }, NOW);
-      expect(deps.refresh).toHaveBeenCalledTimes(2);
+      const summary = await runDue({ ...deps, never }, NOW);
+      expect(summary.reports.map((report) => report.result.status)).toEqual(["ok", "ok"]);
       expect(never).toHaveBeenCalledTimes(1);
     });
 
-    it("runs nothing when settings.json cannot be read", async () => {
-      const { deps, runs, states } = setup([job("aaaaaaaa")]);
-      const never = () => {
-        throw new SettingsFileError("/x/settings.json cannot be read; fix or remove it");
-      };
-      const summary = await runDue({ ...deps, never }, NOW);
-      expect(summary).toEqual({
-        status: "jobs-file-error",
-        reports: [],
-        invalid: [],
-        message: "/x/settings.json cannot be read; fix or remove it",
+    it("fails only the jobs that would use it when settings.json cannot be read, reading it once", async () => {
+      const { deps, states, runs } = realPasses(({ a, b }) => [
+        smart("aaaaaaaa", a),
+        combined("bbbbbbbb", a, b),
+        smart("cccccccc", b),
+      ]);
+      const never = vi.fn((): typeof managed => {
+        throw new SettingsFileError(unreadable);
       });
-      expect(deps.refresh).not.toHaveBeenCalled();
-      expect(runs).toEqual([]);
-      expect(states.size).toBe(0);
+      const summary = await runDue({ ...deps, never }, NOW);
+      expect(summary.status).toBe("ran");
+      expect(summary.reports.map(({ jobId, result }) => [jobId, result.status, result.error])).toEqual([
+        ["aaaaaaaa", "failed", unreadable],
+        ["bbbbbbbb", "ok", undefined],
+        ["cccccccc", "failed", unreadable],
+      ]);
+      expect(never).toHaveBeenCalledTimes(1);
+      expect(states.get("bbbbbbbb")?.playlistId).toBeDefined();
+      expect(states.get("aaaaaaaa")).toMatchObject({ consecutiveFailures: 1, lastResult: { error: unreadable } });
+      expect(runs).toHaveLength(3);
     });
 
-    it("lets any other error from reading them propagate", async () => {
-      const { deps } = setup([job("aaaaaaaa")]);
-      const never = () => {
-        throw new Error("boom");
-      };
-      await expect(runDue({ ...deps, never }, NOW)).rejects.toThrow("boom");
+    it("does not read it when no due job uses it", async () => {
+      const { deps } = realPasses(({ a, b, mine }) => [
+        combined("aaaaaaaa", a, b),
+        playlistJob("bbbbbbbb", { target: { type: "created" }, source: { type: "follow", playlistId: a } }),
+        playlistJob("cccccccc", { target: { type: "adopted", playlistId: mine }, tidy: { dedupe: {} } }),
+      ]);
+      const never = vi.fn(() => managed);
+      const summary = await runDue({ ...deps, never }, NOW);
+      expect(summary.reports.map((report) => report.result.status)).toEqual(["ok", "ok", "ok"]);
+      expect(never).not.toHaveBeenCalled();
+    });
+
+    it("does not read it for a source that ignores it", async () => {
+      const { deps } = realPasses(({ a }) => [smart("aaaaaaaa", a, "ignore")]);
+      const never = vi.fn(() => managed);
+      const summary = await runDue({ ...deps, never }, NOW);
+      expect(summary.reports[0]?.result.status).toBe("ok");
+      expect(never).not.toHaveBeenCalled();
     });
   });
 

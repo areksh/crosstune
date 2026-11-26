@@ -296,7 +296,7 @@ describe("resolveSource and the never-list", () => {
     }) as never;
   const client = () => inputs({ p1: [tr(1, { artist: "Air", duration: 9 }), tr(2, { artist: "X", duration: 9 })] });
   const run = async (job: ReturnType<typeof smart>, byDefault: boolean) =>
-    ids(await resolveSource(client() as never, job, {}, { now: NOW, never: { list, byDefault } }));
+    ids(await resolveSource(client() as never, job, {}, { now: NOW, never: () => ({ list, byDefault }) }));
 
   it("applies the list to a source that says apply, though Settings says no", async () => {
     expect(await run(smart("apply"), false)).toEqual([1]);
@@ -325,7 +325,17 @@ describe("resolveSource and the never-list", () => {
       },
     }) as never;
     const c = inputs({ p1: [tr(1, { artist: "Air" })], p2: [tr(2, { artist: "X" })] });
-    const result = await resolveSource(c as never, job, {}, { now: NOW, never: { list, byDefault: true } });
+    const never = vi.fn(() => ({ list, byDefault: true }));
+    const result = await resolveSource(c as never, job, {}, { now: NOW, never });
     expect(ids(result)).toEqual([1, 2]);
+    expect(never).not.toHaveBeenCalled();
+  });
+
+  it("reads the never-list only for a source that may follow it", async () => {
+    const never = vi.fn(() => ({ list, byDefault: true }));
+    await resolveSource(client() as never, smart("ignore"), {}, { now: NOW, never });
+    expect(never).not.toHaveBeenCalled();
+    await resolveSource(client() as never, smart(), {}, { now: NOW, never });
+    expect(never).toHaveBeenCalledTimes(1);
   });
 });

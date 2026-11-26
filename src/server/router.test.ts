@@ -314,6 +314,14 @@ describe("the never-list in the tools that choose music", () => {
     expect((await handleApi(request("GET", "/api/settings"), deps())).status).toBe(404);
   });
 
+  it("does not read settings.json for a request that ignores the never-list", async () => {
+    const settings = new MemorySettings();
+    settings.failWith = new SettingsFileError("settings.json is not valid JSON");
+    const res = await resolveWith(settings, { ignoreNever: true });
+    expect(res.status).toBe(200);
+    expect((res.body as Body).resolvedArtists[0]?.tracks).toHaveLength(2);
+  });
+
   it("answers 409 on a chooser route when settings.json cannot be read", async () => {
     const settings = new MemorySettings();
     settings.failWith = new SettingsFileError("settings.json is not valid JSON");
@@ -2490,6 +2498,19 @@ describe("job routes", () => {
     const res = await handleApi(request("POST", "/api/jobs/00000001/run", {}), d);
     expect(res.status).toBe(409);
     expect(res.body).toMatchObject({ error: "busy" });
+  });
+
+  it("answers 409 when a preview cannot read settings.json", async () => {
+    const { d } = jobDeps({
+      preview: vi.fn(async () => {
+        throw new SettingsFileError("/x/settings.json cannot be read; fix or remove it");
+      }),
+    });
+    const res = await handleApi(request("POST", "/api/jobs/preview", { job: input }), d);
+    expect(res).toEqual({
+      status: 409,
+      body: { error: "/x/settings.json cannot be read; fix or remove it", kind: "settings-file" },
+    });
   });
 
   it("previews a definition that is not saved yet", async () => {

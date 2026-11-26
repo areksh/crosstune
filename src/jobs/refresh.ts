@@ -102,8 +102,11 @@ export interface PassOptions {
   dryRun?: boolean;
   /** Original dates of favourites the favourites job's tidy-ups replaced. */
   favouriteDates?: ReadonlyMap<TrackId, string>;
-  /** The never-list, and whether managed playlists follow it by default. */
-  never?: ManagedNever;
+  /**
+   * The never-list, and whether managed playlists follow it by default; asked
+   * for only by a source that may follow it. A throw fails the pass.
+   */
+  never?: () => ManagedNever;
 }
 
 export const MANAGED_DESCRIPTION = "Managed by crosstune";

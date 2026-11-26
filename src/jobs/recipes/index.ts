@@ -18,8 +18,12 @@ export interface SourceContext {
   now: Date;
   /** Original dates of favourites a tidy-up replaced. */
   favouriteDates?: ReadonlyMap<TrackId, string>;
-  /** The never-list and whether managed playlists follow it by default. */
-  never?: ManagedNever;
+  /**
+   * The never-list and whether managed playlists follow it by default: called
+   * only for a source that may follow it (it reads settings.json, which may
+   * throw).
+   */
+  never?: () => ManagedNever;
 }
 
 export async function resolveSource(
@@ -29,7 +33,10 @@ export async function resolveSource(
   ctx: SourceContext,
 ): Promise<SourceResult> {
   const { source } = job;
-  const never = source.type === "combined" || source.type === "follow" ? undefined : neverFor(source, ctx.never);
+  const never =
+    source.type === "combined" || source.type === "follow" || source.never === "ignore" || ctx.never === undefined
+      ? undefined
+      : neverFor(source, ctx.never());
   switch (source.type) {
     case "new-releases": {
       const result = await resolveNewReleasesFeed(client, source, job.shape, {

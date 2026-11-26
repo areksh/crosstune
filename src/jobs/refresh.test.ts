@@ -70,7 +70,7 @@ async function run(
   return refreshManagedPlaylist(client, options.job ?? job(), state, {
     now: options.now ?? DAY1,
     ...(options.dryRun !== undefined && { dryRun: options.dryRun }),
-    ...(options.never !== undefined && { never: options.never }),
+    ...(options.never !== undefined && { never: () => options.never! }),
   });
 }
 
