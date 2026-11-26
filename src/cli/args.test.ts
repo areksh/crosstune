@@ -18,6 +18,7 @@ import {
   parseImportArgs,
   parseNewReleasesArgs,
   parsePlaylistArgs,
+  parseSettingsArgs,
   parseSimilarArgs,
   parseStatsArgs,
   parseUndoArgs,
@@ -69,6 +70,7 @@ describe("parsePlaylistArgs", () => {
       "Massive Attack",
     ]);
     expect(parsed).toEqual({
+      ignoreNever: false,
       playlistName: "Trip Hop",
       tracksPerArtist: 5,
       isPublic: true,
@@ -169,6 +171,7 @@ describe("parseAlbumArgs", () => {
       "Daft Punk - Discovery",
     ]);
     expect(parsed).toEqual({
+      ignoreNever: false,
       playlistName: "Classics",
       preference: "oldest",
       isPublic: true,
@@ -226,6 +229,7 @@ describe("parseAlbumArgs", () => {
   it("parses a discography with its defaults (studio albums, one version each)", () => {
     const parsed = parseAlbumArgs(["--name", "All", "--discography", "Portishead"]);
     expect(parsed).toEqual({
+      ignoreNever: false,
       playlistName: "All",
       preference: "highest-quality",
       isPublic: false,
@@ -471,6 +475,7 @@ describe("parseImportArgs", () => {
 describe("parseSimilarArgs", () => {
   it("parses an artists source with defaults", () => {
     expect(parseSimilarArgs(["--name", "Grunge", "Nirvana", "Hole"])).toEqual({
+      ignoreNever: false,
       source: {
         type: "artists",
         playlistName: "Grunge",
@@ -509,6 +514,7 @@ describe("parseSimilarArgs", () => {
       "Metallica",
     ]);
     expect(parsed).toEqual({
+      ignoreNever: false,
       source: {
         type: "artists",
         playlistName: "Metal",
@@ -528,6 +534,7 @@ describe("parseSimilarArgs", () => {
 
   it("parses a playlist source", () => {
     expect(parseSimilarArgs(["--playlist", "42", "--seeds", "8", "--apply"])).toEqual({
+      ignoreNever: false,
       source: { type: "playlist", playlistId: qid(42), maxSeeds: 8, apply: true },
       similarPerArtist: 3,
       depth: 1,
@@ -751,6 +758,7 @@ describe("parseWordPlayArgs", () => {
 
   it("parses a sentence with defaults (report only)", () => {
     expect(parseWordPlayArgs(["--sentence", "a quick brown fox"])).toEqual({
+      ignoreNever: false,
       request: { mode: "sentence", text: "a quick brown fox" },
       match: defaults,
       isPublic: false,
@@ -852,6 +860,7 @@ describe("parseWordPlayArgs", () => {
 describe("parseNewReleasesArgs", () => {
   it("defaults to favourite artists, the default window, albums and EPs, report only", () => {
     expect(parseNewReleasesArgs([])).toEqual({
+      ignoreNever: false,
       source: { type: "favourites" },
       include: ["album", "ep-single"],
       apply: false,
@@ -871,6 +880,7 @@ describe("parseNewReleasesArgs", () => {
         "Drake",
       ]),
     ).toEqual({
+      ignoreNever: false,
       source: { type: "playlist", playlistId: qid(123) },
       since: "2026-10-01",
       include: ["album", "live"],
@@ -1302,12 +1312,14 @@ describe("parseRemoveArtistsArgs", () => {
       artists: ["Portishead", "/^the /"],
       includeGuests: true,
       apply: true,
+      never: false,
     });
     expect(parseRemoveArtistsArgs(["--all-playlists"])).toEqual({
       playlists: { type: "all" },
       artists: [],
       includeGuests: false,
       apply: false,
+      never: false,
     });
   });
 
@@ -1403,5 +1415,61 @@ describe("global flags stop at --", () => {
       rest: ["x", "--", "--loglevel=debug"],
     });
     expect(extractLogLevel(["--loglevel=debug", "--", "a"]).level).toBe("debug");
+  });
+});
+
+describe("parseSettingsArgs", () => {
+  it.each([
+    [[], { action: "show" }],
+    [["never", "add", "Drake", "Nick Cave"], { action: "never-add", kind: "artists", terms: ["Drake", "Nick Cave"] }],
+    [["never", "add", "--track", "karaoke"], { action: "never-add", kind: "tracks", terms: ["karaoke"] }],
+    [["never", "remove", "--album", "Greatest Hits"], { action: "never-remove", kind: "albums", terms: ["Greatest Hits"] }],
+    [["never", "add", "--artist", "/weird/"], { action: "never-add", kind: "artists", terms: ["/weird/"] }],
+    [["never", "clear"], { action: "never-clear" }],
+    [["offer-never", "off"], { action: "offer-never", on: false }],
+    [["never-in-managed", "on"], { action: "never-in-managed", on: true }],
+  ])("parseSettingsArgs(%j)", (argv, expected) => expect(parseSettingsArgs(argv)).toEqual(expected));
+
+  it.each([
+    [["never", "add"], /at least one term/],
+    [["never", "add", "--track", "--album", "x"], /only one of --artist, --track and --album/],
+    [["never", "add", "--track", "/(/"], /Invalid exclude pattern/],
+    [["never", "frob"], /settings never add, remove or clear/],
+    [["offer-never", "maybe"], /on or off/],
+    [["never-in-managed"], /on or off/],
+    [["colour", "blue"], /Unknown settings action: colour/],
+  ])("parseSettingsArgs(%j) throws", (argv, message) => expect(() => parseSettingsArgs(argv)).toThrow(message));
+});
+
+describe("--no-never-list", () => {
+  const parsers: Array<[string, (argv: string[]) => { ignoreNever: boolean; filter?: unknown }, string[]]> = [
+    ["playlist-from-artists", parsePlaylistArgs, ["--name", "x", "A"]],
+    ["playlist-from-albums", parseAlbumArgs, ["--name", "x", "A - B"]],
+    ["similar-artists", parseSimilarArgs, ["--name", "x", "A"]],
+    ["word-play", parseWordPlayArgs, ["--sentence", "a b"]],
+    ["new-releases", parseNewReleasesArgs, []],
+  ];
+
+  it.each(parsers)("%s takes it without counting it as a filter", (_name, parse, base) => {
+    const parsed = parse([...base, "--no-never-list"]);
+    expect(parsed.ignoreNever).toBe(true);
+    expect(parsed.filter).toBeUndefined();
+  });
+
+  it.each(parsers)("%s defaults ignoreNever to false", (_name, parse, base) => {
+    expect(parse(base).ignoreNever).toBe(false);
+  });
+
+  it("is not a flag of jobs create", () => {
+    expect(() => parseJobsArgs(["create", "new-releases", "--name", "x", "--no-never-list"])).toThrow(
+      /Unknown argument: --no-never-list/,
+    );
+  });
+});
+
+describe("parseRemoveArtistsArgs --never", () => {
+  it("is false by default and true when given", () => {
+    expect(parseRemoveArtistsArgs(["--all-playlists", "A"]).never).toBe(false);
+    expect(parseRemoveArtistsArgs(["--all-playlists", "A", "--never"]).never).toBe(true);
   });
 });

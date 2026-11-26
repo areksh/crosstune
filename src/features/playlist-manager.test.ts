@@ -12,11 +12,14 @@ import {
   formatRemoveArtists,
   openPlaylist,
   removalsOf,
+  removedArtistNames,
   resolveArtistLinks,
   resolveRemoveArtists,
   savePlaylist,
   saveProblem,
   type SaveOutcome,
+  type ArtistHit,
+  type RemoveArtistsPlan,
 } from "./playlist-manager.js";
 import { applyUndo, planUndo } from "./undo.js";
 
@@ -283,6 +286,20 @@ describe("removing artists", () => {
       removeTracksFromPlaylist: vi.fn(async (_id: number, _entries: readonly number[]) => {}),
     };
   }
+
+  it("names the artists whose songs are being removed, once each, in order", () => {
+    const hit = (n: number, names: string[]) =>
+      ({ entry: { id: qid(n), playlistTrackId: qid(100 + n) }, as: "main", names }) as unknown as ArtistHit;
+    const plan = {
+      artists: [],
+      problems: [],
+      playlists: [
+        { playlist: { id: qid(1), name: "A" }, trackCount: 2, hits: [hit(1, ["B"]), hit(2, ["A", "B"])] },
+        { playlist: { id: qid(2), name: "B" }, trackCount: 1, hits: [hit(3, ["C"])] },
+      ],
+    } as RemoveArtistsPlan;
+    expect(removedArtistNames(plan, [{ playlistId: qid(1), entries: [qid(101), qid(102)] }])).toEqual(["B", "A"]);
+  });
 
   it("finds the artists' songs in each playlist, guests apart", async () => {
     const c = client({

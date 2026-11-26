@@ -65,11 +65,24 @@
  *       "drop".
  *
  *   crosstune remove-artists (--playlist <id>... | --all-playlists)
- *                               [--include-guests] [--apply] <artist>...
+ *                               [--include-guests] [--never] [--apply] <artist>...
  *       Report the songs by these artists (names, artist links or
  *       /patterns/, also on stdin) in your playlists; with --apply, remove
  *       them. Songs where they are only a guest are kept unless
- *       --include-guests is given.
+ *       --include-guests is given. With --never (and --apply) the artists
+ *       whose songs were removed also go on your never-list.
+ *
+ *   crosstune settings
+ *   crosstune settings never add|remove [--artist | --track | --album] <term>...
+ *   crosstune settings never clear
+ *   crosstune settings offer-never on|off
+ *   crosstune settings never-in-managed on|off
+ *       Show or change the never-list (artists, and song or album terms you
+ *       never want added; plain terms or /patterns/) and the two switches
+ *       around it. The never-list applies to the playlist builders,
+ *       similar-artists, word-play and new-releases, unless --no-never-list
+ *       is given to that command; managed playlists follow it only when
+ *       never-in-managed is on.
  *
  *   crosstune upgrade (--favourites | --playlist <id> | --all-playlists)
  *                        [--allow-signature-match] [--remove-unplayable] [--apply]
@@ -204,6 +217,7 @@ import {
   parseServeArgs,
   parseNewReleasesArgs,
   parsePlaylistArgs,
+  parseSettingsArgs,
   parseSimilarArgs,
   parseStatsArgs,
   parseUndoArgs,
@@ -217,6 +231,7 @@ import {
   type ImportTargetArg,
   type UndoArgs,
   type JobsArgs,
+  type SettingsArgs,
 } from "./cli/args.js";
 import { clearCredentials } from "./cli/bundle-store.js";
 import { fileHistoryStore } from "./cli/history-store.js";
@@ -292,7 +307,17 @@ import {
   similarTrackGroups,
   type SimilarPlan,
 } from "./features/similar-artists.js";
-import { compileTrackFilter } from "./features/track-filter.js";
+import { compileTrackFilter, withStanding, type TrackFilter, type TrackFilterSpec } from "./features/track-filter.js";
+import {
+  addToNever,
+  artistsNotOnNever,
+  artistTerm,
+  EMPTY_NEVER,
+  neverCount,
+  neverSpec,
+  removeFromNever,
+} from "./features/never-list.js";
+import { SettingsFileError, type Settings } from "./settings/model.js";
 import {
   commitUpgrades,
   formatUpgradeReport,
@@ -360,6 +385,7 @@ import {
   commitRemovals,
   formatRemoveArtists,
   removalsOf,
+  removedArtistNames,
   resolveRemoveArtists,
 } from "./features/playlist-manager.js";
 import {
@@ -547,6 +573,13 @@ async function main(): Promise<void> {
   // `accounts` only reads what is saved.
   if (command === "accounts") {
     showAccounts();
+    output.flush();
+    return;
+  }
+
+  // `settings` only reads and writes the settings file.
+  if (command === "settings") {
+    runSettings(parseSettingsArgs(args.slice(1)));
     output.flush();
     return;
   }
@@ -1455,6 +1488,96 @@ async function runCopy(hub: ServiceHub, args: CopyArgs): Promise<void> {
   logger.info(`\nCopied ${result.added} to ${source.type === "favourites" ? "Favourites" : `"${name}"`} on ${labelOf(to)}${result.leftOut > 0 ? `; ${result.leftOut} left out` : ""}${result.missing.length > 0 ? `; ${labelOf(to)} did not take ${result.missing.length}` : ""}.`);
 }
 
+/**
+ * The filter a tool runs with: its own flags plus the never-list. Undefined
+ * when there is neither (an empty or ignored list changes nothing).
+ *
+ * @throws {SettingsFileError} if settings.json cannot be read.
+ */
+function toolFilter(spec: TrackFilterSpec | undefined, ignoreNever: boolean): TrackFilter | undefined {
+  const never = ignoreNever ? EMPTY_NEVER : fileSettings().read().settings.never;
+  const entries = neverCount(never);
+  if (spec === undefined && entries === 0) {
+    return undefined;
+  }
+  if (entries > 0) {
+    logger.info(`Your never-list is applied (${entries} ${entries === 1 ? "entry" : "entries"}); --no-never-list ignores it.`);
+  }
+  return withStanding(compileTrackFilter(spec ?? {}), neverSpec(never));
+}
+
+/** `toolFilter` as the optional `filter` option of a feature. */
+function withNeverFilter(spec: TrackFilterSpec | undefined, ignoreNever: boolean): { filter?: TrackFilter } {
+  const filter = toolFilter(spec, ignoreNever);
+  return filter === undefined ? {} : { filter };
+}
+
+const onOff = (on: boolean): string => (on ? "on" : "off");
+
+/** `settings`: show or change the never-list and the two switches around it. */
+function runSettings(args: SettingsArgs): void {
+  const store = fileSettings();
+  if (args.action === "show") {
+    const { settings, problems } = store.read();
+    output.set("settings", settings);
+    output.set("problems", problems);
+    for (const problem of problems) {
+      logger.warn(problem);
+    }
+    const list = (terms: readonly string[]): string => (terms.length === 0 ? "(none)" : terms.join(", "));
+    logger.info(`Never-list artists: ${list(settings.never.artists)}`);
+    logger.info(`Never-list songs: ${list(settings.never.tracks)}`);
+    logger.info(`Never-list albums: ${list(settings.never.albums)}`);
+    logger.info(`Offer to add removed artists to the never-list: ${onOff(settings.offerNeverAfterRemove)}`);
+    logger.info(`Managed playlists follow the never-list: ${onOff(settings.neverInManaged)}`);
+    return;
+  }
+  if (args.action === "never-add" || args.action === "never-remove") {
+    const adding = args.action === "never-add";
+    let changed: string[] = [];
+    store.update((settings) => {
+      const result = adding
+        ? addToNever(settings.never, args.kind, args.terms)
+        : removeFromNever(settings.never, args.kind, args.terms);
+      changed = "added" in result ? result.added : result.removed;
+      return { ...settings, never: result.never };
+    });
+    output.set(adding ? "added" : "removed", changed);
+    if (changed.length === 0) {
+      logger.info(adding ? "Nothing to add: already on your never-list." : "Nothing to remove: not on your never-list.");
+    } else {
+      logger.info(`${adding ? "Added" : "Removed"} ${changed.length} ${adding ? "to" : "from"} your never-list: ${changed.join(", ")}.`);
+    }
+    return;
+  }
+  if (args.action === "never-clear") {
+    let cleared = 0;
+    store.update((settings) => {
+      cleared = neverCount(settings.never);
+      return { ...settings, never: { artists: [], tracks: [], albums: [] } };
+    });
+    output.set("cleared", cleared);
+    logger.info(cleared === 0 ? "Your never-list was already empty." : "Your never-list is now empty.");
+    return;
+  }
+  if (!("on" in args)) {
+    return;
+  }
+  const { on } = args;
+  const key: keyof Settings = args.action === "offer-never" ? "offerNeverAfterRemove" : "neverInManaged";
+  store.update((settings) => ({ ...settings, [key]: on }));
+  output.set(args.action === "offer-never" ? "offerNeverAfterRemove" : "neverInManaged", on);
+  logger.info(
+    args.action === "offer-never"
+      ? on
+        ? "After removing artists, crosstune will offer to add them to your never-list."
+        : "crosstune will no longer offer to add removed artists to your never-list."
+      : on
+        ? "Managed playlists now follow your never-list, unless one says otherwise."
+        : "Managed playlists no longer follow your never-list, unless one says otherwise.",
+  );
+}
+
 /** `accounts`: who is signed in to what, from what is saved (nothing is asked of the services). */
 function showAccounts(): void {
   const store = fileAccountStore();
@@ -1512,7 +1635,7 @@ function planPlaylistFromArtists(
       ...(parsed.tracksPerArtist !== undefined && {
         tracksPerArtist: parsed.tracksPerArtist,
       }),
-      ...(parsed.filter !== undefined && { filter: compileTrackFilter(parsed.filter) }),
+      ...withNeverFilter(parsed.filter, parsed.ignoreNever),
       ...parsed.plan,
     });
     output.assign({ applied: true, order: parsed.plan?.order ?? "by-artist", result });
@@ -1568,7 +1691,7 @@ function planPlaylistFromAlbums(
         playlistName: parsed.playlistName,
         preference: parsed.preference,
         isPublic: parsed.isPublic,
-        ...(parsed.filter !== undefined && { filter: compileTrackFilter(parsed.filter) }),
+        ...withNeverFilter(parsed.filter, parsed.ignoreNever),
         ...parsed.plan,
       });
       reportAlbumPlaylist(result, parsed.plan?.fitMinutes);
@@ -1616,7 +1739,7 @@ function planPlaylistFromAlbums(
       playlistName: parsed.playlistName,
       preference: parsed.preference,
       isPublic: parsed.isPublic,
-      ...(parsed.filter !== undefined && { filter: compileTrackFilter(parsed.filter) }),
+      ...withNeverFilter(parsed.filter, parsed.ignoreNever),
       ...parsed.plan,
     });
     reportAlbumPlaylist(result, parsed.plan?.fitMinutes);
@@ -1674,7 +1797,7 @@ function planSimilarArtists(
     tracksPerSimilar: parsed.tracksPerSimilar,
     maxArtists: parsed.maxArtists,
     replaceRepeats: parsed.replaceRepeats,
-    ...(parsed.filter !== undefined && { filter: compileTrackFilter(parsed.filter) }),
+    ...withNeverFilter(parsed.filter, parsed.ignoreNever),
   };
 
   // Size the run before signing in, and refuse a very large one unless asked.
@@ -1998,8 +2121,13 @@ async function runRemoveArtists(
     logger.info("\nNothing to remove.");
     return;
   }
+  // Read now, so an unreadable settings file stops the run before anything is removed.
+  const notOnNever = artistsNotOnNever(fileSettings().read().settings.never, removedArtistNames(plan, removals));
   if (!args.apply) {
     logger.info(`\n(dry run -- pass --apply to remove the ${total} 'drop' song${total === 1 ? "" : "s"})`);
+    if (args.never && notOnNever.length > 0) {
+      logger.info(`(would also add to your never-list: ${notOnNever.join(", ")})`);
+    }
     return;
   }
   const lock = await acquireLockWithin(jobsLockPath(), WRITE_LOCK_WAIT_MS);
@@ -2019,9 +2147,34 @@ async function runRemoveArtists(
     if (reports.some((report) => report.error !== undefined)) {
       process.exitCode = 1;
     }
+    if (removed > 0) {
+      afterRemoval(args.never, notOnNever);
+    }
   } finally {
     lock.release();
   }
+}
+
+/**
+ * After `remove-artists --apply` removed something: with `--never`, put the
+ * artists on the never-list; otherwise say how to.
+ */
+function afterRemoval(never: boolean, names: readonly string[]): void {
+  if (names.length === 0) {
+    return;
+  }
+  if (!never) {
+    logger.info(`To keep them out of new playlists too: crosstune settings never add ${names.map((name) => JSON.stringify(name)).join(" ")}`);
+    return;
+  }
+  let added: string[] = [];
+  fileSettings().update((settings) => {
+    const result = addToNever(settings.never, "artists", names.map(artistTerm));
+    added = result.added;
+    return { ...settings, never: result.never };
+  });
+  output.assign({ neverAdded: added });
+  logger.info(`Added ${added.length} to your never-list: ${added.join(", ")}.`);
 }
 
 /** Execute the removals for an --apply run, using the id each source needs. */
@@ -2461,7 +2614,7 @@ function planStats(argv: string[]): (client: MusicService) => Promise<void> {
  */
 function planNewReleases(argv: string[]): (client: MusicService) => Promise<void> {
   const parsed = parseNewReleasesArgs(argv);
-  const filter = parsed.filter === undefined ? undefined : compileTrackFilter(parsed.filter);
+  const filter = toolFilter(parsed.filter, parsed.ignoreNever);
 
   return async (client: MusicService): Promise<void> => {
     const now = new Date();
@@ -2571,8 +2724,7 @@ function readLinesFromStdin(): string[] {
  */
 function planWordPlay(argv: string[]): (client: MusicService) => Promise<void> {
   const parsed = parseWordPlayArgs(argv);
-  const filter =
-    parsed.filter === undefined ? undefined : compileTrackFilter(parsed.filter);
+  const filter = toolFilter(parsed.filter, parsed.ignoreNever);
 
   return async (client: MusicService): Promise<void> => {
     logger.info("Finding songs...");
@@ -2669,19 +2821,24 @@ function printUsage(): void {
       "  crosstune logout",
       "  crosstune login [tidal|spotify] [--client-id <id>] [--print-url]",
       "  crosstune accounts",
+      "  crosstune settings",
+      "  crosstune settings never add|remove [--artist | --track | --album] <term>...",
+      "  crosstune settings never clear",
+      "  crosstune settings offer-never on|off",
+      "  crosstune settings never-in-managed on|off",
       "  crosstune forget <qobuz|tidal|spotify>",
       "  crosstune copy (--playlist <id> | --favourites --from <service>) --to <service> [--name <name>] [--apply] [--accept-likely]",
       "  crosstune sync",
       "  crosstune ui",
       "  crosstune check",
-      '  crosstune playlist-from-artists --name "<name>" [--tracks N] [--public] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] "Artist" ...',
-      '  crosstune playlist-from-albums --name "<name>" [--prefer <preference>] [--public] [--discs <list>] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] "Artist - Album" ...',
-      '  crosstune playlist-from-albums --name "<name>" --discography "<artist>" [--include albums,eps,live,compilations] [--all-versions] [--prefer <preference>] [--public] [--discs <list>] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options]',
-      '  crosstune similar-artists --name "<name>" [--similar N] [--depth D] [--tracks M] [--max-artists A] [--seed-tracks K] [--public] [--yes] [--replace-repeats] [--skip-favourite-artists] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] "Artist" ...',
-      "  crosstune similar-artists --playlist <id> [--seeds S] [--similar N] [--depth D] [--tracks M] [--max-artists A] [--yes] [--replace-repeats] [--skip-favourite-artists] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] [--apply]",
+      '  crosstune playlist-from-artists --name "<name>" [--tracks N] [--public] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] "Artist" ... [--no-never-list]',
+      '  crosstune playlist-from-albums --name "<name>" [--prefer <preference>] [--public] [--discs <list>] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] "Artist - Album" ... [--no-never-list]',
+      '  crosstune playlist-from-albums --name "<name>" --discography "<artist>" [--include albums,eps,live,compilations] [--all-versions] [--prefer <preference>] [--public] [--discs <list>] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] [--no-never-list]',
+      '  crosstune similar-artists --name "<name>" [--similar N] [--depth D] [--tracks M] [--max-artists A] [--seed-tracks K] [--public] [--yes] [--replace-repeats] [--skip-favourite-artists] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] "Artist" ... [--no-never-list]',
+      "  crosstune similar-artists --playlist <id> [--seeds S] [--similar N] [--depth D] [--tracks M] [--max-artists A] [--yes] [--replace-repeats] [--skip-favourite-artists] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] [--apply] [--no-never-list]",
       "  crosstune deduplicate (--playlist <id> | --favourites | --all-playlists) [--keep <strategy>[,<strategy>...]] [--include-versions] [--apply]",
-      '  crosstune new-releases [--since YYYY-MM-DD | --days N] [--playlist <id>] [--include albums,eps,live,compilations] [--exclude-artist <name>]... [--exclude-album <term>]... [--exclude-track <term>]... [--name "<name>" [--public] --apply | --favourite-albums --apply]',
-      "  crosstune remove-artists (--playlist <id>... | --all-playlists) [--include-guests] [--apply] <artist>...",
+      '  crosstune new-releases [--since YYYY-MM-DD | --days N] [--playlist <id>] [--include albums,eps,live,compilations] [--exclude-artist <name>]... [--exclude-album <term>]... [--exclude-track <term>]... [--name "<name>" [--public] --apply | --favourite-albums --apply] [--no-never-list]',
+      "  crosstune remove-artists (--playlist <id>... | --all-playlists) [--include-guests] [--never] [--apply] <artist>...",
       "  crosstune upgrade (--favourites | --playlist <id> | --all-playlists) [--allow-signature-match] [--remove-unplayable] [--apply]",
       "  crosstune export (--favourites | --favourite-albums | --favourite-artists | --playlist <id> | --account) [--format <json|csv|text|m3u>] [--out <file>]",
       "  crosstune export --all-playlists --out-dir <dir> [--format <json|csv|text|m3u>]",
@@ -2703,7 +2860,7 @@ function printUsage(): void {
       "  crosstune serve [--no-open] [--port N]",
       "  crosstune schedule print (--cron | --systemd | --launchd | --windows)",
       "  crosstune login --print-url",
-      '  crosstune word-play (--sentence "<text>" [--split fewest|words|any] [--max-span K] | --contains <word> [--count N] | --exact <word> [--count N] | --acrostic <word> (--favourites | --playlist <id>) | --a-to-z (--favourites | --playlist <id>)) [--close-forms] [--keep-punctuation] [--keep-versions] [--allow-repeat-artists] [--prefer-hires] [--name <name>] [--public] [--add-to <id>] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [--apply]',
+      '  crosstune word-play (--sentence "<text>" [--split fewest|words|any] [--max-span K] | --contains <word> [--count N] | --exact <word> [--count N] | --acrostic <word> (--favourites | --playlist <id>) | --a-to-z (--favourites | --playlist <id>)) [--close-forms] [--keep-punctuation] [--keep-versions] [--allow-repeat-artists] [--prefer-hires] [--name <name>] [--public] [--add-to <id>] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [--apply] [--no-never-list]',
       "",
       "Global options:",
       "  --loglevel <silent|error|warn|info|debug>   how much to log (default info)",
@@ -2716,12 +2873,13 @@ function printUsage(): void {
       "--discography takes an artist's studio albums, oldest first, one version of each (per --prefer); --include widens the kinds (albums, eps, live, compilations), --all-versions keeps every edition.",
       "Exclude terms match whole words, ignoring case (\"live\" skips \"Live at Leeds\", not \"Alive\"); write /pattern/ for a regex. Repeat the flag for more terms.",
       "--exclude-artist matches the whole artist name, ignoring case and accents (\"Drake\" skips Drake, not Nick Drake); /pattern/ is a regex on the name. similar-artists never walks to an excluded artist.",
+      "--no-never-list leaves your never-list out of that run (it applies to these commands by default; see crosstune settings).",
       "--discs keeps only the listed discs of each album, e.g. 1 or 1,3-4.",
       "Plan options (playlist-from-artists, similar-artists, playlist-from-albums): --order by-artist|take-turns|shuffle (albums: as-listed|shuffle; default by-artist/as-listed), --skip-favourites (leave out tracks already in your favourites), --one-copy (one copy of each song, remasters included), --fit <minutes> (trim to at most about that length).",
       "similar-artists defaults: --similar 3, --depth 1, --max-artists 100 (no upper limits), --tracks 3 (1-30), --seed-tracks 5 (0-100), --seeds 10 (1-50); --playlist adds only with --apply; very large runs need --yes.",
       "Keep strategies: first-added (default), last-added, highest-quality, oldest, newest; join several with commas to break ties (e.g. highest-quality,oldest).",
       "deduplicate reports only unless --apply is given; songs held in other versions (live, acoustic, remixes) are listed and kept, unless --include-versions counts them as duplicates.",
-      "remove-artists reports only unless --apply is given; it takes names, artist links and /patterns/, also on stdin. Songs where they are only a guest are kept unless --include-guests is given.",
+      "remove-artists reports only unless --apply is given; it takes names, artist links and /patterns/, also on stdin. Songs where they are only a guest are kept unless --include-guests is given. --never also puts the artists whose songs were removed on your never-list.",
       "new-releases defaults: the last 30 days, albums and eps, your favourite artists; it reports only unless --apply is given with --name or --favourite-albums.",
       "upgrade reports only unless --apply is given; it matches by ISRC unless --allow-signature-match is given.",
       "export writes to stdout unless --out is given; --account writes a full JSON backup; --all-playlists writes one file per playlist into --out-dir.",

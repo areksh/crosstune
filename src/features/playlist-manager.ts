@@ -406,6 +406,20 @@ export function removalsOf(plan: RemoveArtistsPlan, includeGuests: boolean): Pla
     .filter((removal) => removal.entries.length > 0);
 }
 
+/** The distinct names of the artists whose songs are among `removals`, in first-seen order. */
+export function removedArtistNames(plan: RemoveArtistsPlan, removals: readonly PlaylistRemoval[]): string[] {
+  const names = new Set<string>();
+  for (const removal of removals) {
+    const hits = plan.playlists.find(({ playlist }) => playlist.id === removal.playlistId)?.hits ?? [];
+    for (const hit of hits) {
+      if (removal.entries.includes(hit.entry.playlistTrackId)) {
+        hit.names.forEach((name) => names.add(name));
+      }
+    }
+  }
+  return [...names];
+}
+
 /** A plan as text, for the CLI. */
 export function formatRemoveArtists(plan: RemoveArtistsPlan, includeGuests: boolean): string {
   const lines: string[] = [];

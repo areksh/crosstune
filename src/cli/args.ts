@@ -14,6 +14,7 @@ import {
   type CombineOrder,
   type CombineSource,
 } from "../features/combine.js";
+import type { NeverKind } from "../features/never-list.js";
 import { KEEP_STRATEGIES, type KeepStrategy } from "../features/deduplicate.js";
 import { DEFAULT_DISCOGRAPHY_INCLUDE, parseIncludeList } from "../features/discography.js";
 import {
@@ -117,6 +118,8 @@ export interface PlaylistArgs {
   isPublic: boolean;
   /** Present only when an exclude flag was given. */
   filter?: TrackFilterSpec;
+  /** `--no-never-list`: leave the never-list out of this run. */
+  ignoreNever: boolean;
   /** Present only when a plan flag (`--order`, `--fit`, ...) was given. */
   plan?: PlanArgs;
 }
@@ -137,6 +140,8 @@ export interface AlbumPlaylistArgs {
   isPublic: boolean;
   /** Present only when an exclude or `--discs` flag was given. */
   filter?: TrackFilterSpec;
+  /** `--no-never-list`: leave the never-list out of this run. */
+  ignoreNever: boolean;
   /** Present only when a plan flag (`--order`, `--fit`, ...) was given. */
   plan?: PlanArgs<AlbumOrder>;
 }
@@ -148,10 +153,22 @@ class FilterFlags {
   readonly #excludeArtists: string[] = [];
   #discs: number[] | undefined;
   #given = false;
+  #ignoreNever = false;
   readonly #allowDiscs: boolean;
+  readonly #takesNever: boolean;
 
-  constructor(allowDiscs: boolean) {
+  /**
+   * @param allowDiscs whether `--discs` is a filter flag here.
+   * @param takesNever whether `--no-never-list` is accepted here.
+   */
+  constructor(allowDiscs: boolean, takesNever = true) {
     this.#allowDiscs = allowDiscs;
+    this.#takesNever = takesNever;
+  }
+
+  /** Whether `--no-never-list` was given. It does not make {@link spec} defined. */
+  ignoreNever(): boolean {
+    return this.#ignoreNever;
   }
 
   /**
@@ -163,6 +180,10 @@ class FilterFlags {
    */
   take(argv: readonly string[], i: number): number {
     const flag = argv[i];
+    if (flag === "--no-never-list" && this.#takesNever) {
+      this.#ignoreNever = true;
+      return 1;
+    }
     if (
       flag !== "--exclude-track" &&
       flag !== "--exclude-album" &&
@@ -304,6 +325,8 @@ export interface SimilarArgs {
   skipFavouriteArtists?: boolean;
   /** Present only when an exclude flag was given. */
   filter?: TrackFilterSpec;
+  /** `--no-never-list`: leave the never-list out of this run. */
+  ignoreNever: boolean;
   /** Present only when a plan flag (`--order`, `--fit`, ...) was given. */
   plan?: PlanArgs;
 }
@@ -511,6 +534,7 @@ export function parsePlaylistArgs(argv: readonly string[]): PlaylistArgs {
     artists,
     isPublic,
     ...(tracksPerArtist !== undefined && { tracksPerArtist }),
+    ignoreNever: filter.ignoreNever(),
     ...(spec !== undefined && { filter: spec }),
     ...(planArgs !== undefined && { plan: planArgs }),
   };
@@ -629,6 +653,7 @@ export function parseAlbumArgs(argv: readonly string[]): AlbumPlaylistArgs {
         allVersions,
       },
     }),
+    ignoreNever: filter.ignoreNever(),
     ...(spec !== undefined && { filter: spec }),
   };
 }
@@ -1058,6 +1083,7 @@ export function parseSimilarArgs(argv: readonly string[]): SimilarArgs {
     yes,
     replaceRepeats,
     ...(skipFavouriteArtists && { skipFavouriteArtists }),
+    ignoreNever: filter.ignoreNever(),
     ...(spec !== undefined && { filter: spec }),
     ...(planArgs !== undefined && { plan: planArgs }),
   };
@@ -1336,6 +1362,8 @@ export interface WordPlayArgs {
   apply: boolean;
   /** Present only when an exclude flag was given. */
   filter?: TrackFilterSpec;
+  /** `--no-never-list`: leave the never-list out of this run. */
+  ignoreNever: boolean;
 }
 
 /** Flags of `word-play` that only make sense in some modes. */
@@ -1516,6 +1544,7 @@ export function parseWordPlayArgs(argv: readonly string[]): WordPlayArgs {
     apply,
     ...(name !== undefined && { name }),
     ...(addTo !== undefined && { addTo }),
+    ignoreNever: filter.ignoreNever(),
     ...(spec !== undefined && { filter: spec }),
   };
 }
@@ -1537,6 +1566,8 @@ export interface NewReleasesArgs {
   apply: boolean;
   /** Present only when an exclude flag was given. */
   filter?: TrackFilterSpec;
+  /** `--no-never-list`: leave the never-list out of this run. */
+  ignoreNever: boolean;
 }
 
 /**
@@ -1650,6 +1681,7 @@ export function parseNewReleasesArgs(argv: readonly string[]): NewReleasesArgs {
     ...(since !== undefined && { since }),
     ...(days !== undefined && { days }),
     ...(target !== undefined && { target }),
+    ignoreNever: filter.ignoreNever(),
     ...(spec !== undefined && { filter: spec }),
   };
 }
@@ -1733,11 +1765,14 @@ export interface RemoveArtistsArgs {
   includeGuests: boolean;
   /** Whether to remove (otherwise report only). */
   apply: boolean;
+  /** Also put the artists whose songs were removed on the never-list. */
+  never: boolean;
 }
 
 /**
  * Parse the arguments for the `remove-artists` command: `--playlist <id or
- * link>` (repeatable) or `--all-playlists`, `--include-guests`, `--apply`, and
+ * link>` (repeatable) or `--all-playlists`, `--include-guests`, `--apply`,
+ * `--never` (also add the removed artists to the never-list), and
  * the artists.
  *
  * @throws {Error} on a missing or doubled source, a bad playlist id, or an
@@ -1749,6 +1784,7 @@ export function parseRemoveArtistsArgs(argv: readonly string[]): RemoveArtistsAr
   let all = false;
   let includeGuests = false;
   let apply = false;
+  let never = false;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!;
     switch (arg) {
@@ -1769,6 +1805,9 @@ export function parseRemoveArtistsArgs(argv: readonly string[]): RemoveArtistsAr
         break;
       case "--include-guests":
         includeGuests = true;
+        break;
+      case "--never":
+        never = true;
         break;
       case "--apply":
         apply = true;
@@ -1792,7 +1831,77 @@ export function parseRemoveArtistsArgs(argv: readonly string[]): RemoveArtistsAr
     artists,
     includeGuests,
     apply,
+    never,
   };
+}
+
+/** What the `settings` command was asked to do. */
+export type SettingsArgs =
+  | { action: "show" }
+  | { action: "never-add" | "never-remove"; kind: NeverKind; terms: string[] }
+  | { action: "never-clear" }
+  | { action: "offer-never" | "never-in-managed"; on: boolean };
+
+/**
+ * Parse the arguments for the `settings` command: nothing (show), `never add
+ * | remove [--artist | --track | --album] <term>...` (artists by default),
+ * `never clear`, `offer-never on|off` or `never-in-managed on|off`. Terms are
+ * checked here so a typo fails before anything is read.
+ *
+ * @throws {Error} on an unknown action, a missing or invalid term or value.
+ */
+export function parseSettingsArgs(argv: readonly string[]): SettingsArgs {
+  const [action, ...rest] = argv;
+  if (action === undefined || (action === "show" && rest.length === 0)) {
+    return { action: "show" };
+  }
+  switch (action) {
+    case "never": {
+      const [verb, ...args] = rest;
+      if (verb === "clear" && args.length === 0) {
+        return { action: "never-clear" };
+      }
+      if (verb !== "add" && verb !== "remove") {
+        throw new Error("Use settings never add, remove or clear");
+      }
+      const kinds: NeverKind[] = [];
+      const terms: string[] = [];
+      for (const arg of args) {
+        if (arg === "--artist" || arg === "--track" || arg === "--album") {
+          kinds.push(arg === "--artist" ? "artists" : arg === "--track" ? "tracks" : "albums");
+        } else if (arg.startsWith("--")) {
+          throw new Error(`Unknown argument: ${arg}`);
+        } else {
+          terms.push(arg);
+        }
+      }
+      if (kinds.length > 1) {
+        throw new Error("Give only one of --artist, --track and --album");
+      }
+      if (terms.length === 0) {
+        throw new Error(`settings never ${verb} needs at least one term`);
+      }
+      const kind = kinds[0] ?? "artists";
+      for (const term of terms) {
+        if (kind === "artists") {
+          compileArtistTerm(term);
+        } else {
+          compileTerm(term);
+        }
+      }
+      return { action: verb === "add" ? "never-add" : "never-remove", kind, terms };
+    }
+    case "offer-never":
+    case "never-in-managed": {
+      const [value, ...extra] = rest;
+      if ((value !== "on" && value !== "off") || extra.length > 0) {
+        throw new Error(`settings ${action} takes on or off`);
+      }
+      return { action, on: value === "on" };
+    }
+    default:
+      throw new Error(`Unknown settings action: ${action}`);
+  }
 }
 
 export interface HistoryArgs {
@@ -2107,7 +2216,7 @@ export function parseJobCreate(argv: readonly string[]): JobCreateArgs {
   let archive = false;
   let minLength: number | undefined;
   let maxLength: number | undefined;
-  const filter = new FilterFlags(false);
+  const filter = new FilterFlags(false, false);
   const filters = kind === "new-releases" || kind === "combined" || kind === "discovery";
 
   for (let i = 0; i < rest.length; i += 1) {
