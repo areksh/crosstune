@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A never-list**: artists, and words in song or album titles, that crosstune
+  never adds when it chooses music for you. It applies to playlist from
+  artists, from albums, similar artists, word play and new releases, as one more
+  set of filter terms: a song it excludes is listed unticked with the reason in
+  the web UI, similar artists does not walk to an excluded artist, and
+  *Ignore my never-list this time* (`--no-never-list`) leaves it out of one run.
+  It does not apply to copying, linked playlists, import, follow, combine,
+  deduplicate, upgrade or the playlist editor. Managed playlists follow it only
+  where you say so (the setting, off by default, or *My never-list* /
+  `--never-list apply|ignore` on a new-releases, smart or discovery source);
+  where one does, the songs crosstune itself added go at the next pass and the
+  songs you added stay, except in a strict mirror, which always equals its
+  source. After *Remove artists* the page offers to add the artists to the list
+  (`remove-artists --never` does it on the command line). Kept in the new
+  `settings.json`, edited in *Settings* or with `settings`, `settings never
+  add|remove|clear [--artist|--track|--album]`, `settings never-in-managed
+  on|off` and `settings offer-never on|off` (ADR-0018).
 - **Import offers a choice for title-only lines**: a line with a title but no
   artist (and no ISRC that finds it) is no longer just unmatched. The preview
   lists it under "to check" with up to five songs of that title, showing each

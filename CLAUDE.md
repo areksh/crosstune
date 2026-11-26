@@ -83,12 +83,14 @@ Layers, dependencies pointing downwards only:
 - `src/jobs/` -- managed playlists and tidy-ups run on a schedule (ADR-0007);
   which copies a job owns on Spotify is `ownership.ts` (by song and added date,
   ADR-0017).
+- `src/settings/` -- the pure settings model (the never-list and two
+  switches; ADR-0018); the file is `src/cli/settings-store.ts`.
 - `src/sync/` -- linked playlists: a three-way merge per run that writes
   nothing on a conflict (ADR-0013).
 - `src/cli/` + `src/cli.ts` -- `args.ts` parses each command's flags (pure,
   tested); `cli.ts` is the dispatcher and glue. Everything kept lives under
   `$XDG_CONFIG_HOME/crosstune/` (`config-dir.ts`): sign-ins, accounts, jobs,
-  links, matches, History.
+  links, matches, settings, History.
 - `src/server/` -- `router.ts` `handleApi` is a pure request -> response
   function (all `/api/*` routes, input validation, service errors mapped to
   4xx/502); route groups for accounts, links, playlists and transfer are in

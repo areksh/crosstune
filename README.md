@@ -319,6 +319,13 @@ artist takes its place; the left-out artists are listed at the end. The seeds
 themselves -- artists you typed, or a source playlist's artists -- are always
 walked from, though their own tracks are still filtered.
 
+Your **never-list** (see [Settings and the never-list](#settings-and-the-never-list))
+is added to these terms in the tools that choose music for you: playlist from
+artists, from albums, similar artists, word play and new releases. A song it
+excludes is left out as one of your own terms would leave it out, and the
+web UI lists it unticked with the reason. `--no-never-list` leaves it out of
+that run.
+
 #### Order, favourites, repeats and length
 
 The playlist builders share four plan options:
@@ -511,7 +518,10 @@ or link, repeatable) or `--all-playlists` (your own playlists). A song is an
 artist's when they are its main artist or a joint one; songs where they are only
 a guest are listed and kept unless `--include-guests` is given. An artist found
 nowhere is reported, with a suggestion when one is spelled like it. Without
-`--apply` it only reports.
+`--apply` it only reports. With `--never` (and `--apply`) the artists whose
+songs were removed also go on your [never-list](#settings-and-the-never-list);
+a dry run says which would be added, and without `--never` a run that removed
+songs ends by showing the `settings never add` command for them.
 
 ```sh
 # Merge two playlists into a new one, each song once (dry run, then --apply)
@@ -894,6 +904,18 @@ track for 8 rotations (`--avoid-repeats N`). A source may read other managed
 playlists (a combination of two feeds, say): they run first. A source cannot,
 through others, read back its own playlist.
 
+**The never-list.** A managed playlist follows your
+[never-list](#settings-and-the-never-list) only where you say so: the setting
+`never-in-managed` (off by default) turns it on for all of them, and a playlist
+with a new-releases, smart or discovery source can say `--never-list apply` or
+`--never-list ignore` for itself. Where one follows it, in a playlist that
+respects your edits the songs crosstune itself added go at the next pass and
+the songs you added stay; a strict mirror equals its source, as always, so
+there a song you added by hand goes too, never-list or not. A discovery
+playlist keeps its current picks until its next rotation, and similar artists
+are looked up again only every 30 days, so an artist taken off the list can take
+that long to come back among them.
+
 **Your own playlists.** `--into <playlist>` gives a source to one of your
 playlists instead of making a new one. Tracks already in it count as yours, so
 nothing you put there is ever removed; strict mirror is only for playlists
@@ -942,6 +964,52 @@ accept or ignore (Run now, Preview, Pause, Edit, Delete -- optionally with a
 playlist crosstune made). *Manage a playlist* sets one up with a preview;
 *New releases*, *Similar artists* and *Combine playlists* have a *Keep this
 updated...* button that opens the form filled in.
+
+#### Settings and the never-list
+
+The never-list is the artists, and the words in song or album titles, that
+crosstune never adds when it chooses music for you.
+
+```sh
+# Show it, and the two switches around it
+npm run dev -- settings
+
+# Add artists (the default), song titles or albums; /patterns/ work as in Filters
+npm run dev -- settings never add "Drake" "/^the /"
+npm run dev -- settings never add --track karaoke "/remix|edit/"
+npm run dev -- settings never add --album "greatest hits"
+
+# Take terms off it, or empty it
+npm run dev -- settings never remove "Drake"
+npm run dev -- settings never clear
+
+# Whether managed playlists follow it, and whether Remove artists offers to add
+npm run dev -- settings never-in-managed on
+npm run dev -- settings offer-never off
+
+# Leave it out of one run; give one managed playlist its own say
+npm run dev -- playlist-from-artists --name "Anything" --no-never-list "Air"
+npm run dev -- jobs create discovery "Air" --never-list apply --name "Radio" --apply
+```
+
+`never add` and `never remove` take one of `--artist` (the default), `--track`
+or `--album` and any number of terms; terms are written as in
+[Filters](#filters), an artist term matching the whole name. A term already on
+the list is not added twice, and an invalid `/pattern/` is refused before
+anything is saved. `settings` alone shows the lists and the switches.
+
+The never-list applies to playlist from artists, playlist from albums, similar
+artists, word play and new releases, each of which says so when the list holds
+something, and takes `--no-never-list` to leave it out of that run. It does not
+apply to copying between services, linked playlists, import, follow and
+archive, combine, deduplicate, upgrade or editing a playlist: those keep what
+you already have. A managed playlist follows it only where you say so (see
+[Managed playlists](#managed-playlists)); `jobs create` takes `--never-list
+apply|ignore` for the new-releases, smart and discovery sources, and a
+job's line in `jobs` says so when it has one.
+
+`offer-never` (on by default) is the offer that follows Remove artists in the
+web UI. `forget <service>` leaves the never-list alone.
 
 #### Services, accounts and copying
 
@@ -1005,6 +1073,7 @@ concerns one service.
 | `links.json`, `links-state/` | linked playlists and the state of each |
 | `jobs.json`, `jobs-state/`, `jobs-runs.jsonl`, `jobs-global.json` | managed playlists and tidy-ups, each one's state, the run log, and flags that stop every job |
 | `matches.json` | the matches you chose when copying between services |
+| `settings.json` | the never-list and the switches around it (see [Settings and the never-list](#settings-and-the-never-list)) |
 | `history.jsonl` | History, for undo |
 
 #### Logging
@@ -1090,8 +1159,8 @@ them, or delete them together.
 *+ New* holds the tools that make a playlist from scratch: from artists, from
 albums, similar artists, word play, combining playlists, or importing a file.
 *Jobs* holds managed playlists, tidy-ups and linked playlists; *History* every
-change, with undo; *Settings* the accounts, album covers, and import, export
-and backup. Multi-step tools show the step you are on at the top, and while you
+change, with undo; *Settings* the accounts, album covers, the never-list, and
+import, export and backup. Multi-step tools show the step you are on at the top, and while you
 review a selection the destination and save button stay docked at the bottom of
 the window. Track rows show a quality badge such as "24/96" (bit depth /
 sampling rate in kHz), in gold for hi-res. When the page has to load afresh
@@ -1109,6 +1178,18 @@ repeats in the playlist that is open (or your Favourites). Enter picks the
 first suggestion. Nothing is looked up until the tool runs. The artists, albums
 and similar-artists lists take links as well as names (see [Links](#links)).
 With no playlist open, the page shows the playlists you changed most recently.
+
+*Settings* also holds the never-list (see
+[Settings and the never-list](#settings-and-the-never-list)): one artist,
+song-title or album term per line, a tick for *Also apply it to managed
+playlists*, and a tick for the offer after *Remove artists*. While the list
+holds something, each tool that chooses music (playlist from artists and from
+albums, similar artists, word play, new releases) shows *Ignore my never-list
+this time*, and the songs it left out are listed unticked with the reason.
+When *Remove artists* has removed songs, the page offers to add those artists to
+the list (*Don't ask again* turns the offer off). A managed playlist's form has
+*My never-list* for the new-releases, smart and discovery sources: as in
+Settings, apply to this playlist, or ignore for it.
 
 Album covers are off by default; until you turn them on, each cover is drawn
 from the album's or playlist's name. The first time a service is connected, the
