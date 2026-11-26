@@ -14,6 +14,7 @@ import { formatDuration, totalSeconds } from "../../features/playlist-shape.js";
 import { api, type Playlist, type Track } from "../api.js";
 import { coverSlot } from "../artwork.js";
 import { el, setStep, showError } from "../dom.js";
+import { ignoreNever } from "../never.js";
 import { qualityPill, readTerms, titleOf, trackText } from "../tracks.js";
 import { Destination } from "../transfer.js";
 
@@ -176,6 +177,7 @@ function buildRequest(): Record<string, unknown> | string {
       excludeTracks: readTerms("wp-exclude-tracks"),
       excludeAlbums: readTerms("wp-exclude-albums"),
       excludeArtists: readTerms("wp-exclude-artists"),
+      ignoreNever: ignoreNever("wp-ignore-never"),
     },
   };
   if (mode !== "a-to-z") {

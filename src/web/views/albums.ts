@@ -23,6 +23,7 @@ import {
   type Track,
 } from "../api.js";
 import { el, setStep, showError } from "../dom.js";
+import { ignoreNever } from "../never.js";
 import { coverSlot, setCover } from "../artwork.js";
 import { PlanControls } from "../plan.js";
 import { groupHead, readTerms, trackRow } from "../tracks.js";
@@ -185,6 +186,7 @@ function readFilter(): FilterInput {
     excludeTracks: readTerms("album-exclude-tracks"),
     excludeAlbums: readTerms("album-exclude-albums"),
     excludeArtists: readTerms("album-exclude-artists"),
+    ignoreNever: ignoreNever("album-ignore-never"),
     ...(discs.length > 0 && { discs }),
   };
 }

@@ -28,6 +28,8 @@ import { accountNotices, linkNotices, showNotices, type Notice } from "./notices
 import { chosenService, connectedServices, rememberService, setConnectedServices, workingService } from "./service.js";
 import { workingNotice } from "../ui/working-service.js";
 import { initAccountsView } from "./views/accounts.js";
+import { initSettingsView } from "./views/settings.js";
+import { loadSettings } from "./never.js";
 import { initAlbumsView } from "./views/albums.js";
 import { initCombineView } from "./views/combine.js";
 import { initDeduplicateView } from "./views/deduplicate.js";
@@ -216,6 +218,9 @@ initManagedView();
 initLinksView();
 initHistoryView();
 initAccountsView();
+initSettingsView();
+// Not waited for: the page works without the settings; the tick-boxes appear when they are read.
+void loadSettings();
 initLastChange();
 // A new playlist is made on the tab's service: a tab change moves the tool there
 // (staying, if asked, puts the tab back).

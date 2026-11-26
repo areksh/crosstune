@@ -39,9 +39,9 @@ export interface Track {
  * favourite, or a later copy of a song) -- see src/features/track-filter.ts.
  */
 export type Exclusion =
-  | { kind: "track"; term: string }
-  | { kind: "album"; term: string }
-  | { kind: "artist"; term: string }
+  | { kind: "track"; term: string; standing?: true }
+  | { kind: "album"; term: string; standing?: true }
+  | { kind: "artist"; term: string; standing?: true }
   | { kind: "disc"; disc: number }
   | { kind: "favourite" }
   | { kind: "repeat"; of: string };
@@ -62,6 +62,8 @@ export interface FilterInput {
   excludeAlbums: string[];
   excludeArtists: string[];
   discs?: string;
+  /** Set the never-list aside for this request. */
+  ignoreNever?: boolean;
 }
 
 export interface Album {

@@ -1,0 +1,95 @@
+/**
+ * The never-list's settings, as the page knows them: read once at start-up and
+ * again after every save, and the "ignore my never-list" tick-boxes that show
+ * only while the list holds something. Where the settings cannot be read the
+ * tick-boxes stay hidden and `settings()` is undefined.
+ */
+
+import { neverCount } from "../features/never-list.js";
+import type { Settings } from "../settings/model.js";
+import { api } from "./api.js";
+
+interface SettingsResponse {
+  settings: Settings;
+  problems: string[];
+}
+
+let current: Settings | undefined;
+let currentProblems: string[] = [];
+let loadError: string | undefined;
+/** Told after every read, successful or not: the Settings section refills itself. */
+const listeners: Array<() => void> = [];
+
+/** The settings last read, or undefined when they could not be. */
+export function settings(): Settings | undefined {
+  return current;
+}
+
+/** What the server reported about the file's values the last time it was read. */
+export function settingsProblems(): readonly string[] {
+  return currentProblems;
+}
+
+/** Call `listener` after each read. */
+export function onSettingsLoaded(listener: () => void): void {
+  listeners.push(listener);
+}
+
+function showIgnoreBoxes(): void {
+  const covered = current !== undefined && neverCount(current.never) > 0;
+  for (const label of document.querySelectorAll<HTMLElement>(".never-ignore")) {
+    label.hidden = !covered;
+    if (!covered) {
+      const box = label.querySelector<HTMLInputElement>("input");
+      if (box !== null) {
+        box.checked = false;
+      }
+    }
+  }
+}
+
+/** Read the settings (again). Never throws: a failure leaves them unknown. */
+export async function loadSettings(): Promise<void> {
+  try {
+    const read = await api<SettingsResponse>("GET", "/api/settings");
+    current = read.settings;
+    currentProblems = read.problems;
+    loadError = undefined;
+  } catch (error) {
+    current = undefined;
+    currentProblems = [];
+    loadError = (error as Error).message;
+  }
+  showIgnoreBoxes();
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+/** Why the last read failed, if it did. */
+export function settingsLoadError(): string | undefined {
+  return loadError;
+}
+
+/** Change the named parts of the settings, then read them again. */
+export async function saveSettings(change: object): Promise<Settings> {
+  const saved = await api<SettingsResponse>("PUT", "/api/settings", change);
+  await loadSettings();
+  return saved.settings;
+}
+
+/** Put artists on the never-list; the names that were new. */
+export async function addArtistsToNever(names: readonly string[]): Promise<string[]> {
+  const { added } = await api<{ added: string[] }>("POST", "/api/settings/never", { artists: names });
+  await loadSettings();
+  return added;
+}
+
+/** Whether the tool's "ignore my never-list" box is shown and ticked. */
+export function ignoreNever(id: string): boolean {
+  const box = document.getElementById(id);
+  if (!(box instanceof HTMLInputElement)) {
+    return false;
+  }
+  return box.closest<HTMLElement>(".never-ignore")?.hidden === false && box.checked;
+}

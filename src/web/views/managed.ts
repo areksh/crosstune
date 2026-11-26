@@ -29,6 +29,8 @@ import { el, showError } from "../dom.js";
 import { storePrefill } from "../prefill.js";
 import { readTerms } from "../tracks.js";
 import { isViewShown } from "../route-state.js";
+import { settings } from "../never.js";
+import { managedNeverLabel } from "../../ui/never-offer.js";
 
 interface JobsList {
   jobs: JobView[];
@@ -597,6 +599,8 @@ function openForm(job: Job | undefined): void {
   setValue("managed-max-tracks", String(job?.shape?.maxTracks ?? ""));
   setValue("managed-max-minutes", String(job?.shape?.maxMinutes ?? ""));
   setRadio("managed-edits", job?.edits ?? "respect");
+  el<HTMLSelectElement>("managed-never").options[0]!.text = managedNeverLabel(settings()?.neverInManaged ?? false);
+  setValue("managed-never", source?.type === "new-releases" || source?.type === "smart" || source?.type === "discovery" ? (source.never ?? "") : "");
 
   // Tidy-ups.
   const tidy = job?.tidy ?? {};
@@ -671,6 +675,7 @@ function syncForm(): void {
   show("managed-edits-field", kind !== "none");
   show("managed-limits", kind !== "none");
   show("managed-max-releases-field", kind === "new-releases");
+  show("managed-never-field", kind === "new-releases" || kind === "smart" || kind === "discovery");
   show("managed-exclude-grid", kind === "new-releases" || kind === "combined" || kind === "discovery");
   el("managed-similar-label").textContent =
     kind === "discovery" ? "Similar artists to pick from (per artist)" : "Also similar artists (per artist, 0 for none)";
@@ -981,6 +986,10 @@ async function readForm(): Promise<Record<string, unknown>> {
   }
   const kind = (el<HTMLSelectElement>("managed-kind").value || "none") as Kind;
   const source = await readSource(targetType === "favourites" ? "none" : kind);
+  const never = el<HTMLSelectElement>("managed-never").value;
+  if (source !== undefined && never !== "" && (kind === "new-releases" || kind === "smart" || kind === "discovery")) {
+    source["never"] = never;
+  }
   const tidy = readTidy();
   if (source === undefined && Object.keys(tidy).length === 0) {
     throw new Error("Choose a source, a tidy-up, or both.");

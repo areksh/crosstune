@@ -17,6 +17,7 @@
 import type { ArtistId, PlaylistId, TrackId } from "../../services/ids.js";
 import { api, type Artist, type ExcludedTrack, type Playlist, type Track } from "../api.js";
 import { el, setStep, showError } from "../dom.js";
+import { ignoreNever } from "../never.js";
 import { parsePlaylistId } from "../../features/music-links.js";
 import { PlanControls } from "../plan.js";
 import { Destination } from "../transfer.js";
@@ -253,6 +254,7 @@ function settingsBody(): { body: Record<string, unknown> } | { missing: string }
         excludeTracks: readTerms("similar-exclude-tracks"),
         excludeAlbums: readTerms("similar-exclude-albums"),
         excludeArtists: readTerms("similar-exclude-artists"),
+        ignoreNever: ignoreNever("similar-ignore-never"),
       },
     },
   };

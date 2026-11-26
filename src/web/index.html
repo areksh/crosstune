@@ -185,6 +185,10 @@
                   ></textarea>
                 </label>
               </div>
+              <label class="checkbox never-ignore" hidden>
+                <input id="ignore-never" type="checkbox" />
+                Ignore my never-list this time
+              </label>
               <p class="hint">
                 Terms match whole words, ignoring case: "live" skips "Live at
                 Leeds" but not "Alive". Wrap a term in slashes for a regular
@@ -402,6 +406,10 @@
                   ></textarea>
                 </label>
               </div>
+              <label class="checkbox never-ignore" hidden>
+                <input id="album-ignore-never" type="checkbox" />
+                Ignore my never-list this time
+              </label>
               <label class="field field-inline">
                 <span>Discs to include</span>
                 <input id="album-discs" type="text" placeholder="all" />
@@ -640,6 +648,10 @@
                   ></textarea>
                 </label>
               </div>
+              <label class="checkbox never-ignore" hidden>
+                <input id="similar-ignore-never" type="checkbox" />
+                Ignore my never-list this time
+              </label>
               <p class="hint">
                 Terms match whole words, ignoring case: "live" skips "Live at
                 Leeds" but not "Alive". Wrap a term in slashes for a regular
@@ -897,6 +909,10 @@
                   ></textarea>
                 </label>
               </div>
+              <label class="checkbox never-ignore" hidden>
+                <input id="wp-ignore-never" type="checkbox" />
+                Ignore my never-list this time
+              </label>
               <p class="hint">
                 Terms match whole words, ignoring case: "live" skips "Live at
                 Leeds" but not "Alive". Wrap a term in slashes for a regular
@@ -1577,6 +1593,10 @@
                   ></textarea>
                 </label>
               </div>
+              <label class="checkbox never-ignore" hidden>
+                <input id="releases-ignore-never" type="checkbox" />
+                Ignore my never-list this time
+              </label>
               <p class="hint">
                 Excluded artists are not checked at all. Releases matching a
                 release term are not listed. Tracks matching a track term are
@@ -1933,6 +1953,22 @@
                   </label>
                 </fieldset>
 
+                <div id="managed-never-field" hidden>
+                  <label class="field">
+                    <span>My never-list</span>
+                    <select id="managed-never">
+                      <option value="">As in Settings</option>
+                      <option value="apply">Apply to this playlist</option>
+                      <option value="ignore">Ignore for this playlist</option>
+                    </select>
+                  </label>
+                  <p class="hint">
+                    Where it applies, songs crosstune added that your never-list
+                    covers leave this playlist at its next refresh. Songs you
+                    added stay.
+                  </p>
+                </div>
+
                 <details id="managed-limits" class="filters">
                   <summary>Limits and filters</summary>
                   <div class="managed-row">
@@ -2260,6 +2296,49 @@
             which albums you are looking at. While this is off, covers are drawn from
             the album's or playlist's name, and nothing leaves this computer.
           </p>
+          <h2 class="settings-head">Never-list</h2>
+          <p class="hint">
+            Artists, and words in song or album titles, that crosstune never adds
+            when it chooses music for you: new playlists from artists or albums,
+            similar artists, new releases and word play. Copies, imports and
+            linked playlists are not affected, and nothing is removed from
+            playlists you made. One per line; <code>/pattern/</code> for a
+            regular expression.
+          </p>
+          <p id="never-error" class="error" hidden></p>
+          <ul id="never-problems" class="error" hidden></ul>
+          <div class="filter-grid">
+            <label class="field">
+              <span>Artists</span>
+              <textarea id="never-artists" rows="5" placeholder="Drake&#10;/^the /"></textarea>
+            </label>
+            <label class="field">
+              <span>Song titles</span>
+              <textarea id="never-tracks" rows="5" placeholder="karaoke&#10;/remix|edit/"></textarea>
+            </label>
+            <label class="field">
+              <span>Albums</span>
+              <textarea id="never-albums" rows="5" placeholder="greatest hits&#10;live at"></textarea>
+            </label>
+          </div>
+          <label class="checkbox">
+            <input id="never-managed" type="checkbox" aria-describedby="never-managed-hint" />
+            Also apply it to managed playlists
+          </label>
+          <p id="never-managed-hint" class="hint">
+            Off: managed playlists take no notice of this list. On: each one also
+            drops the songs crosstune itself added that the list covers, at its
+            next refresh; songs you added stay. Each managed playlist can be set
+            differently.
+          </p>
+          <label class="checkbox">
+            <input id="never-offer" type="checkbox" />
+            After removing artists, offer to add them to my never-list
+          </label>
+          <div class="actions">
+            <button id="never-save" type="button">Save</button>
+          </div>
+          <p id="never-result" class="result" role="status" hidden></p>
           <h2 class="settings-head">Your data</h2>
           <p class="hint">
             <a href="#/import-export">Import, export or back up everything</a>.

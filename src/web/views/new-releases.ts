@@ -14,6 +14,7 @@ import { api, type Album, type FilterInput, type Playlist, type Track } from "..
 import { Destination, type PlaylistTarget } from "../transfer.js";
 import { coverSlot } from "../artwork.js";
 import { el, showError } from "../dom.js";
+import { ignoreNever } from "../never.js";
 import { qualityPill, readTerms } from "../tracks.js";
 import { keepUpdated } from "./managed.js";
 
@@ -134,6 +135,7 @@ function readFilter(): FilterInput {
     excludeTracks: readTerms("releases-exclude-tracks"),
     excludeAlbums: readTerms("releases-exclude-albums"),
     excludeArtists: readTerms("releases-exclude-artists"),
+    ignoreNever: ignoreNever("releases-ignore-never"),
   };
 }
 

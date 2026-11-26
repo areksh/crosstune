@@ -7,12 +7,14 @@
  */
 
 import { serviceOf, shortId, type EntryId, type PlaylistId } from "../../services/ids.js";
-import type { ArtistHit, ManagerPlaylist, RemovalReport, RemoveArtistsPlan } from "../../features/playlist-manager.js";
+import { removedArtistNames, type ArtistHit, type ManagerPlaylist, type RemovalReport, type RemoveArtistsPlan } from "../../features/playlist-manager.js";
 import { formatDuration } from "../../features/playlist-shape.js";
 import { labelOf } from "../../services/errors.js";
 import { connectedServices } from "../service.js";
 import { api } from "../api.js";
-import { dialogField, openDialog, textInput } from "../dialog.js";
+import { dialogChoice, dialogField, openDialog, textInput } from "../dialog.js";
+import { addArtistsToNever, saveSettings, settings } from "../never.js";
+import { neverOffer, offerLines } from "../../ui/never-offer.js";
 import { el, showError } from "../dom.js";
 import { groupHead, titleOf, trackText } from "../tracks.js";
 import { confirmDelete, editDetails, managedNotice, playlistHash, songCount } from "./playlist-actions.js";
@@ -461,6 +463,45 @@ function updateRemoveButton(): void {
   button.textContent = count === 0 ? "Nothing to remove" : `Remove ${songCount(count)}`;
 }
 
+/** After a removal: offer to put the artists on the never-list. A failure shows in `pl-error`; the removal's message stays. */
+async function offerNever(names: readonly string[]): Promise<void> {
+  if (names.length === 0) {
+    return;
+  }
+  const never = settings();
+  const again = dialogChoice("checkbox", "Don't ask again");
+  const list = document.createElement("ul");
+  for (const line of offerLines(names)) {
+    const item = document.createElement("li");
+    item.textContent = line;
+    list.appendChild(item);
+  }
+  const yes = await openDialog({
+    title: names.length === 1 ? "Never add this artist again?" : "Never add these artists again?",
+    body: [
+      "crosstune will leave them out when it chooses music for you. Nothing more is removed from the playlists you made.",
+      ...(never?.neverInManaged === true
+        ? ["Managed playlists that follow your never-list will drop the songs crosstune added by them at their next refresh."]
+        : []),
+      list,
+      again.field,
+    ],
+    confirm: "Add to never-list",
+    cancel: "Not now",
+  });
+  try {
+    if (again.input.checked) {
+      await saveSettings({ offerNeverAfterRemove: false });
+    }
+    if (yes) {
+      const added = await addArtistsToNever(names);
+      say(`${el("pl-result").textContent ?? ""} Added ${added.length} to your never-list.`.trim());
+    }
+  } catch (error) {
+    showError(el("pl-error"), (error as Error).message);
+  }
+}
+
 async function removeArtists(): Promise<void> {
   const removals = [...tickedHits()].map(([playlistId, entries]) => ({ playlistId, entries }));
   const total = removals.reduce((n, { entries }) => n + entries.length, 0);
@@ -489,10 +530,13 @@ async function removeArtists(): Promise<void> {
   const button = el<HTMLButtonElement>("pl-artists-remove");
   button.disabled = true;
   button.textContent = `Removing ${songCount(total)}...`;
+  let offered: string[] = [];
   try {
     const { reports } = await api<{ reports: RemovalReport[] }>("POST", "/api/manager/remove-artists/commit", { removals }, listService);
     const removed = reports.reduce((n, report) => n + report.removed, 0);
     const failed = reports.filter((report) => report.error !== undefined);
+    // Before the ticks go: the artists whose songs were taken out.
+    offered = removed === 0 ? [] : neverOffer(settings(), removedArtistNames(plan, removals));
     closeArtists();
     ticked.clear();
     await load();
@@ -503,6 +547,7 @@ async function removeArtists(): Promise<void> {
       showError(el("pl-error"), failed.map((f) => `${nameOf(f.playlistId)}: ${f.error}`).join(" "));
     }
     el("pl-result").scrollIntoView({ block: "center" });
+    await offerNever(offered);
   } catch (error) {
     showError(el("pl-artists-error"), (error as Error).message);
   } finally {

@@ -12,6 +12,7 @@
 import type { ArtistId, PlaylistId, TrackId } from "../../services/ids.js";
 import { api, type ExcludedTrack, type Playlist, type Track } from "../api.js";
 import { el, setStep, showError } from "../dom.js";
+import { ignoreNever } from "../never.js";
 import { PlanControls } from "../plan.js";
 import { Destination } from "../transfer.js";
 import { parseMusicLink } from "../../features/music-links.js";
@@ -110,6 +111,7 @@ async function onResolve(): Promise<void> {
         excludeTracks: readTerms("exclude-tracks"),
         excludeAlbums: readTerms("exclude-albums"),
         excludeArtists: readTerms("exclude-artists"),
+        ignoreNever: ignoreNever("ignore-never"),
       },
     });
     renderPreview(result);

@@ -8,6 +8,7 @@
 import type { ExcludedTrack, Exclusion, Track } from "./api.js";
 import { coverSlot } from "./artwork.js";
 import { el } from "./dom.js";
+import { exclusionLabel } from "../ui/exclusion-label.js";
 import { wireRangeTick } from "./range-tick.js";
 
 /** The non-blank lines of a textarea, trimmed: one exclude term per line. */
@@ -189,22 +190,4 @@ export function trackRow(
 export function clockTime(seconds: number): string {
   const whole = Math.round(seconds);
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
-}
-
-/** A short explanation of why a track was excluded. */
-function exclusionLabel(exclusion: Exclusion): string {
-  switch (exclusion.kind) {
-    case "favourite":
-      return "Already in your Favourites";
-    case "repeat":
-      return `Same song as ${exclusion.of} above`;
-    case "disc":
-      return `excluded: disc ${exclusion.disc}`;
-    case "track":
-      return `excluded: title matches "${exclusion.term}"`;
-    case "album":
-      return `excluded: album matches "${exclusion.term}"`;
-    case "artist":
-      return `excluded: artist matches "${exclusion.term}"`;
-  }
 }
