@@ -39,12 +39,16 @@ interface CompiledTerm {
   /** The term as the user wrote it (trimmed), for reporting. */
   term: string;
   pattern: RegExp;
+  /** Set on terms that came from the never-list rather than the tool. */
+  standing?: true;
 }
 
 interface CompiledArtistTerm {
   /** The term as the user wrote it (trimmed), for reporting. */
   term: string;
   matches: (name: string) => boolean;
+  /** Set on terms that came from the never-list rather than the tool. */
+  standing?: true;
 }
 
 /** A validated, ready-to-apply filter. Build one with {@link compileTrackFilter}. */
@@ -62,9 +66,9 @@ export interface TrackFilter {
  * names the first copy).
  */
 export type Exclusion =
-  | { kind: "track"; term: string }
-  | { kind: "album"; term: string }
-  | { kind: "artist"; term: string }
+  | { kind: "track"; term: string; standing?: true }
+  | { kind: "album"; term: string; standing?: true }
+  | { kind: "artist"; term: string; standing?: true }
   | { kind: "disc"; disc: number }
   | { kind: "favourite" }
   | { kind: "repeat"; of: string };
@@ -204,6 +208,25 @@ export function compileTrackFilter(spec: TrackFilterSpec): TrackFilter {
   };
 }
 
+/**
+ * The filter with a second set of terms added after its own, each marked
+ * `standing` so an exclusion they cause says so. The filter's own terms are
+ * tried first; its discs are kept and the standing spec adds none.
+ *
+ * @throws {Error} if a standing term is an invalid `/regex/`.
+ */
+export function withStanding(filter: TrackFilter, standing: TrackFilterSpec): TrackFilter {
+  const extra = compileTrackFilter({ ...standing, discs: [] });
+  const mark = <T extends object>(terms: readonly T[]): (T & { standing: true })[] =>
+    terms.map((term) => ({ ...term, standing: true as const }));
+  return {
+    trackTerms: [...filter.trackTerms, ...mark(extra.trackTerms)],
+    albumTerms: [...filter.albumTerms, ...mark(extra.albumTerms)],
+    artistTerms: [...filter.artistTerms, ...mark(extra.artistTerms)],
+    discs: filter.discs,
+  };
+}
+
 /** True when the filter could exclude anything. */
 export function isFilterActive(filter: TrackFilter): boolean {
   return (
@@ -230,24 +253,28 @@ export function trackExclusion(track: Track, filter: TrackFilter): Exclusion | u
   ) {
     return { kind: "disc", disc: track.discNumber };
   }
-  const artistTerm =
-    track.artist === undefined ? undefined : artistExclusion(track.artist, filter);
-  if (artistTerm !== undefined) {
-    return { kind: "artist", term: artistTerm };
+  const artistHit =
+    track.artist === undefined
+      ? undefined
+      : filter.artistTerms.find((term) => term.matches(track.artist as string));
+  if (artistHit !== undefined) {
+    return { kind: "artist", term: artistHit.term, ...standingMark(artistHit) };
   }
-  const trackTerm = firstMatch(filter.trackTerms, labelled(track.title, track.version));
-  if (trackTerm !== undefined) {
-    return { kind: "track", term: trackTerm };
+  const trackHit = firstMatch(filter.trackTerms, labelled(track.title, track.version));
+  if (trackHit !== undefined) {
+    return { kind: "track", term: trackHit.term, ...standingMark(trackHit) };
   }
-  const albumTerm =
+  const albumHit =
     track.album === undefined ? undefined : firstMatch(filter.albumTerms, track.album);
-  return albumTerm === undefined ? undefined : { kind: "album", term: albumTerm };
+  return albumHit === undefined
+    ? undefined
+    : { kind: "album", term: albumHit.term, ...standingMark(albumHit) };
 }
 
 /** Why the filter excludes this album release (album terms only), or undefined. */
 export function albumExclusion(album: Album, filter: TrackFilter): Exclusion | undefined {
-  const term = firstMatch(filter.albumTerms, labelled(album.title, album.version));
-  return term === undefined ? undefined : { kind: "album", term };
+  const hit = firstMatch(filter.albumTerms, labelled(album.title, album.version));
+  return hit === undefined ? undefined : { kind: "album", term: hit.term, ...standingMark(hit) };
 }
 
 /** The first artist term that excludes an artist of this name, or undefined. */
@@ -271,6 +298,11 @@ function labelled(title: string, version: string | undefined): string {
   return version === undefined ? title : `${title} (${version})`;
 }
 
-function firstMatch(terms: readonly CompiledTerm[], text: string): string | undefined {
-  return terms.find((term) => term.pattern.test(text))?.term;
+function firstMatch(terms: readonly CompiledTerm[], text: string): CompiledTerm | undefined {
+  return terms.find((term) => term.pattern.test(text));
+}
+
+/** `{ standing: true }` for a never-list term, and nothing (no key) otherwise. */
+function standingMark(term: { standing?: true }): { standing?: true } {
+  return term.standing === true ? { standing: true } : {};
 }

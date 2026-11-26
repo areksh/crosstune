@@ -9,9 +9,11 @@ import {
   compileTerm,
   compileTrackFilter,
   isFilterActive,
+  NO_FILTER,
   normaliseArtistName,
   parseDiscList,
   trackExclusion,
+  withStanding,
 } from "./track-filter.js";
 
 describe("compileTerm", () => {
@@ -320,5 +322,34 @@ describe("applyTrackFilter", () => {
       { track: tracks[0] },
       { track: tracks[1], exclusion: { kind: "disc", disc: 2 } },
     ]);
+  });
+});
+
+describe("withStanding", () => {
+  const drake = { id: "qobuz:1", title: "Hotline Bling", artist: "Drake", album: "Views" } as Track;
+  it("marks what only the standing terms exclude", () => {
+    const filter = withStanding(NO_FILTER, { excludeArtists: ["Drake"] });
+    expect(trackExclusion(drake, filter)).toEqual({ kind: "artist", term: "Drake", standing: true });
+  });
+  it("lets the tool's own term speak first", () => {
+    const filter = withStanding(compileTrackFilter({ excludeArtists: ["drake"] }), { excludeArtists: ["Drake"] });
+    expect(trackExclusion(drake, filter)).toEqual({ kind: "artist", term: "drake" });
+  });
+  it("marks standing title and album terms", () => {
+    const filter = withStanding(NO_FILTER, { excludeTracks: ["bling"], excludeAlbums: ["views"] });
+    expect(trackExclusion(drake, filter)).toEqual({ kind: "track", term: "bling", standing: true });
+    expect(albumExclusion({ id: "qobuz:9", title: "Views" } as Album, filter))
+      .toEqual({ kind: "album", term: "views", standing: true });
+  });
+  it("keeps the tool's discs and adds none", () => {
+    const own = compileTrackFilter({ discs: [1] });
+    expect([...withStanding(own, { excludeArtists: ["Drake"] }).discs]).toEqual([1]);
+  });
+  it("is active once it has a standing term, and unchanged without any", () => {
+    expect(isFilterActive(withStanding(NO_FILTER, { excludeTracks: ["karaoke"] }))).toBe(true);
+    expect(isFilterActive(withStanding(NO_FILTER, {}))).toBe(false);
+  });
+  it("still answers artistExclusion with the term", () => {
+    expect(artistExclusion("Drake", withStanding(NO_FILTER, { excludeArtists: ["Drake"] }))).toBe("Drake");
   });
 });
