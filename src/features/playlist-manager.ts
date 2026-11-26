@@ -19,6 +19,7 @@ import {
   parseArtistTerms,
   type ParsedArtistTerms,
 } from "./artist-match.js";
+import type { RemovedArtists } from "./never-list.js";
 import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
 import { lookUpArtist, type ArtistLookupClient } from "./playlist-from-artists.js";
 import { addConfirmed, addInOrder, missingFrom, type ConfirmedAdd, type ConfirmedAddClient } from "./playlist-add.js";
@@ -284,8 +285,10 @@ export interface ArtistHit {
   entry: Entry;
   /** Whether they are its main artist, or only a guest. */
   as: "main" | "guest";
-  /** The listed artists it matched. */
+  /** The listed artists it matched, as shown (a `/pattern/` line as typed). */
   names: string[];
+  /** Which of `names` are `/pattern/` lines rather than artists' names; absent when none. */
+  patterns?: string[];
 }
 
 export interface RemoveArtistsPlan {
@@ -340,16 +343,21 @@ export async function resolveRemoveArtists(
 
 function hitsIn(entries: readonly Entry[], terms: ParsedArtistTerms["terms"]): ArtistHit[] {
   const hits = new Map<number, ArtistHit>();
-  for (const result of matchArtists(entries, terms)) {
+  matchArtists(entries, terms).forEach((result, i) => {
+    // A pattern line names nobody: it is handed on as the pattern itself.
+    const pattern = terms[i]!.name === undefined;
     for (const as of ["main", "guest"] as const) {
       for (const index of result[as]) {
         const hit = hits.get(index) ?? { entry: entries[index]!, as, names: [] };
         hit.as = hit.as === "main" ? "main" : as;
         hit.names.push(result.name);
+        if (pattern) {
+          hit.patterns = [...(hit.patterns ?? []), result.line];
+        }
         hits.set(index, hit);
       }
     }
-  }
+  });
   return [...hits.entries()].sort(([a], [b]) => a - b).map(([, hit]) => hit);
 }
 
@@ -406,18 +414,41 @@ export function removalsOf(plan: RemoveArtistsPlan, includeGuests: boolean): Pla
     .filter((removal) => removal.entries.length > 0);
 }
 
-/** The distinct names of the artists whose songs are among `removals`, in first-seen order. */
-export function removedArtistNames(plan: RemoveArtistsPlan, removals: readonly PlaylistRemoval[]): string[] {
+/**
+ * The artists whose songs are among `removals`, distinct and in first-seen
+ * order: those named (typed, or a link's artist), and the `/pattern/` lines
+ * that matched, which say who they are only as that pattern.
+ */
+export function removedArtists(plan: RemoveArtistsPlan, removals: readonly PlaylistRemoval[]): RemovedArtists {
   const names = new Set<string>();
+  const patterns = new Set<string>();
   for (const removal of removals) {
     const hits = plan.playlists.find(({ playlist }) => playlist.id === removal.playlistId)?.hits ?? [];
     for (const hit of hits) {
-      if (removal.entries.includes(hit.entry.playlistTrackId)) {
-        hit.names.forEach((name) => names.add(name));
+      if (!removal.entries.includes(hit.entry.playlistTrackId)) {
+        continue;
       }
+      const named = [...hit.names];
+      for (const pattern of hit.patterns ?? []) {
+        const at = named.indexOf(pattern);
+        if (at >= 0) {
+          named.splice(at, 1);
+        }
+        patterns.add(pattern);
+      }
+      named.forEach((name) => names.add(name));
     }
   }
-  return [...names];
+  return { names: [...names], patterns: [...patterns] };
+}
+
+/** The removals of the playlists whose removal went through (their report has no error). */
+export function removalsDone(
+  removals: readonly PlaylistRemoval[],
+  reports: readonly RemovalReport[],
+): PlaylistRemoval[] {
+  const failed = new Set(reports.filter((report) => report.error !== undefined).map((report) => report.playlistId));
+  return removals.filter((removal) => !failed.has(removal.playlistId));
 }
 
 /** A plan as text, for the CLI. */

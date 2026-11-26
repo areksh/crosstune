@@ -70,7 +70,8 @@
  *       /patterns/, also on stdin) in your playlists; with --apply, remove
  *       them. Songs where they are only a guest are kept unless
  *       --include-guests is given. With --never (and --apply) the artists
- *       whose songs were removed also go on your never-list.
+ *       whose songs were removed also go on your never-list (a /pattern/
+ *       line as that pattern).
  *
  *   crosstune settings
  *   crosstune settings never add|remove [--artist | --track | --album] <term>...
@@ -82,7 +83,8 @@
  *       around it. The never-list applies to the playlist builders,
  *       similar-artists, word-play and new-releases, unless --no-never-list
  *       is given to that command; managed playlists follow it only when
- *       never-in-managed is on.
+ *       never-in-managed is on, unless one says otherwise (`jobs create
+ *       new-releases|smart|discovery ... --never-list apply|ignore`).
  *
  *   crosstune upgrade (--favourites | --playlist <id> | --all-playlists)
  *                        [--allow-signature-match] [--remove-unplayable] [--apply]
@@ -237,7 +239,7 @@ import { clearCredentials } from "./cli/bundle-store.js";
 import { fileHistoryStore } from "./cli/history-store.js";
 import { configDir } from "./cli/config-dir.js";
 import { fileCredentialStore, initClientWithCache } from "./cli/init.js";
-import { count } from "./cli/text.js";
+import { count, shellWord } from "./cli/text.js";
 import { createLogger, DEFAULT_LOG_LEVEL, defaultSinks, type Logger } from "./cli/logger.js";
 import { authenticateByPaste, authenticateViaBrowser } from "./cli/oauth-login.js";
 import { acquireLockWithin, tryAcquireLock } from "./cli/file-lock.js";
@@ -311,14 +313,16 @@ import {
 import { compileTrackFilter, withStanding, type TrackFilter, type TrackFilterSpec } from "./features/track-filter.js";
 import {
   addToNever,
-  artistsNotOnNever,
-  artistTerm,
   EMPTY_NEVER,
   neverCount,
   neverSpec,
+  removedNotOnNever,
+  removedTerms,
   removeFromNever,
+  type NeverList,
+  type RemovedArtists,
 } from "./features/never-list.js";
-import { SettingsFileError, type Settings } from "./settings/model.js";
+import type { Settings, SettingsStore } from "./settings/model.js";
 import {
   commitUpgrades,
   formatUpgradeReport,
@@ -386,7 +390,8 @@ import {
   commitRemovals,
   formatRemoveArtists,
   removalsOf,
-  removedArtistNames,
+  removalsDone,
+  removedArtists,
   resolveRemoveArtists,
 } from "./features/playlist-manager.js";
 import {
@@ -1525,6 +1530,18 @@ function withNeverFilter(spec: TrackFilterSpec | undefined, ignoreNever: boolean
 
 const onOff = (on: boolean): string => (on ? "on" : "off");
 
+/**
+ * Write the settings, warning of each bad value the write dropped from the
+ * file (a lenient read keeps the rest, and the write keeps only that).
+ */
+function updateSettings(store: SettingsStore, change: (settings: Settings) => Settings): Settings {
+  const { settings, problems } = store.update(change);
+  for (const problem of problems) {
+    logger.warn(`Dropped from settings.json: ${problem}`);
+  }
+  return settings;
+}
+
 /** `settings`: show or change the never-list and the two switches around it. */
 function runSettings(args: SettingsArgs): void {
   const store = fileSettings();
@@ -1546,7 +1563,7 @@ function runSettings(args: SettingsArgs): void {
   if (args.action === "never-add" || args.action === "never-remove") {
     const adding = args.action === "never-add";
     let changed: string[] = [];
-    store.update((settings) => {
+    updateSettings(store, (settings) => {
       const result = adding
         ? addToNever(settings.never, args.kind, args.terms)
         : removeFromNever(settings.never, args.kind, args.terms);
@@ -1563,7 +1580,7 @@ function runSettings(args: SettingsArgs): void {
   }
   if (args.action === "never-clear") {
     let cleared = 0;
-    store.update((settings) => {
+    updateSettings(store, (settings) => {
       cleared = neverCount(settings.never);
       return { ...settings, never: { artists: [], tracks: [], albums: [] } };
     });
@@ -1576,7 +1593,7 @@ function runSettings(args: SettingsArgs): void {
   }
   const { on } = args;
   const key: keyof Settings = args.action === "offer-never" ? "offerNeverAfterRemove" : "neverInManaged";
-  store.update((settings) => ({ ...settings, [key]: on }));
+  updateSettings(store, (settings) => ({ ...settings, [key]: on }));
   output.set(args.action === "offer-never" ? "offerNeverAfterRemove" : "neverInManaged", on);
   logger.info(
     args.action === "offer-never"
@@ -2132,12 +2149,13 @@ async function runRemoveArtists(
     logger.info("\nNothing to remove.");
     return;
   }
-  // Read now, so an unreadable settings file stops the run before anything is removed.
-  const notOnNever = artistsNotOnNever(fileSettings().read().settings.never, removedArtistNames(plan, removals));
+  // With --never, read now: an unreadable settings file stops the run before anything is removed.
+  const never = args.never ? fileSettings().read().settings.never : undefined;
   if (!args.apply) {
     logger.info(`\n(dry run -- pass --apply to remove the ${total} 'drop' song${total === 1 ? "" : "s"})`);
-    if (args.never && notOnNever.length > 0) {
-      logger.info(`(would also add to your never-list: ${notOnNever.join(", ")})`);
+    const adding = never === undefined ? [] : removedTerms(removedNotOnNever(never, removedArtists(plan, removals)));
+    if (adding.length > 0) {
+      logger.info(`(would also add to your never-list: ${adding.join(", ")})`);
     }
     return;
   }
@@ -2159,7 +2177,8 @@ async function runRemoveArtists(
       process.exitCode = 1;
     }
     if (removed > 0) {
-      afterRemoval(args.never, notOnNever);
+      // Only the artists of the playlists whose removal went through.
+      afterRemoval(never, removedArtists(plan, removalsDone(removals, reports)));
     }
   } finally {
     lock.release();
@@ -2167,20 +2186,30 @@ async function runRemoveArtists(
 }
 
 /**
- * After `remove-artists --apply` removed something: with `--never`, put the
- * artists on the never-list; otherwise say how to.
+ * After `remove-artists --apply` removed something: with `--never` (the list
+ * read before the removal), put the artists on the never-list; otherwise say
+ * how to, when settings.json can be read.
  */
-function afterRemoval(never: boolean, names: readonly string[]): void {
-  if (names.length === 0) {
+function afterRemoval(never: NeverList | undefined, removed: RemovedArtists): void {
+  if (never === undefined) {
+    let list: NeverList;
+    try {
+      list = fileSettings().read().settings.never;
+    } catch {
+      return; // Only a hint: an unreadable file is not worth stopping for.
+    }
+    const terms = removedTerms(removedNotOnNever(list, removed));
+    if (terms.length > 0) {
+      logger.info(`To keep them out of new playlists too: crosstune settings never add ${terms.map(shellWord).join(" ")}`);
+    }
     return;
   }
-  if (!never) {
-    logger.info(`To keep them out of new playlists too: crosstune settings never add ${names.map((name) => JSON.stringify(name)).join(" ")}`);
+  if (removedTerms(removedNotOnNever(never, removed)).length === 0) {
     return;
   }
   let added: string[] = [];
-  fileSettings().update((settings) => {
-    const result = addToNever(settings.never, "artists", names.map(artistTerm));
+  updateSettings(fileSettings(), (settings) => {
+    const result = addToNever(settings.never, "artists", removedTerms(removedNotOnNever(settings.never, removed)));
     added = result.added;
     return { ...settings, never: result.never };
   });
@@ -2860,11 +2889,11 @@ function printUsage(): void {
       "  crosstune undo [<id>] [--apply]",
       "  crosstune jobs [list | show <id> | pause <id> | resume <id> | run <id> [--dry-run] | remove <id> [--delete-playlist]]",
       "  crosstune jobs [suggestions <id> | accept <id> <key...>|--all | ignore <id> <key...>|--all]",
-      '  crosstune jobs create new-releases ("Artist" ... | --favourites | --playlist <id>) --name "<name>" [--similar N] [--window last-days:N|since:YYYY-MM-DD|latest:N] [--include albums,eps,live,compilations] [--max-releases N] [--hide-favourites] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [shared options]',
+      '  crosstune jobs create new-releases ("Artist" ... | --favourites | --playlist <id>) --name "<name>" [--similar N] [--window last-days:N|since:YYYY-MM-DD|latest:N] [--include albums,eps,live,compilations] [--max-releases N] [--hide-favourites] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [--never-list apply|ignore] [shared options]',
       '  crosstune jobs create combined <playlist|favourites>... --name "<name>" [--mode merge|only-first|common] [--order sequential|interleave|shuffle] [--keep highest-quality|first] [--exact-ids-only] [shared options]',
       '  crosstune jobs create follow <playlist> --name "<name>" [--archive] [shared options]',
-      '  crosstune jobs create smart <playlist|favourites>... --name "<name>" [--hires|--cd] [--decades 1990s,2000s] [--genres jazz,soul] [--favourited-within DAYS] [--min-length M:SS] [--max-length M:SS] [--order as-listed|newest-favourited|newest-release|by-artist|shuffle] [shared options]',
-      '  crosstune jobs create discovery ("Artist" ... | --favourites | --playlist <id>) --name "<name>" [--similar N] [--artists-per-rotation M] [--tracks-per-artist K] [--rotation day|week] [--avoid-repeats N] [--keep-favourite-tracks] [shared options]',
+      '  crosstune jobs create smart <playlist|favourites>... --name "<name>" [--hires|--cd] [--decades 1990s,2000s] [--genres jazz,soul] [--favourited-within DAYS] [--min-length M:SS] [--max-length M:SS] [--order as-listed|newest-favourited|newest-release|by-artist|shuffle] [--never-list apply|ignore] [shared options]',
+      '  crosstune jobs create discovery ("Artist" ... | --favourites | --playlist <id>) --name "<name>" [--similar N] [--artists-per-rotation M] [--tracks-per-artist K] [--rotation day|week] [--avoid-repeats N] [--keep-favourite-tracks] [--never-list apply|ignore] [shared options]',
       "  crosstune jobs create tidy <playlist|favourites> (--dedupe | --upgrade | --repair)... [shared options]",
       "    shared options: [--into <playlist>] [--edits respect|mirror] [--every hour|day|week] [--at HH:MM] [--weekday mon..sun] [--dedupe[=every-pass|weekly|monthly]] [--upgrade[=...]] [--repair[=...]] [--repair-remove] [--dedupe-keep <chain>] [--suggest] [--max-tracks N] [--fit <minutes>] [--public] [--apply]",
       "  crosstune run-due [--dry-run]",
@@ -2899,7 +2928,7 @@ function printUsage(): void {
       'stats --decade-playlist takes a decade such as 1990s (or unknown); it creates "Favourites: 1990s" (or --name) only with --apply.',
       "Every change is recorded in history.jsonl beside the session (the last 200, up to 90 days); history lists them (--limit, default 20).",
       "undo shows how the latest change not yet undone (or the entry <id>) would be reversed, and reverses it only with --apply.",
-      "jobs create previews the first pass and saves (and runs) the job only with --apply; defaults: --window last-days:30, albums and eps, --edits respect (tracks you remove stay out, tracks you add stay), --every day --at 06:00. --into manages one of your playlists instead of making one (respect edits only). Tidy-ups default to: repair weekly, upgrade monthly, dedupe every pass; they apply their changes (undoable in history) unless --suggest, which leaves them for jobs accept/ignore.",
+      "jobs create previews the first pass and saves (and runs) the job only with --apply; defaults: --window last-days:30, albums and eps, --edits respect (tracks you remove stay out, tracks you add stay), --every day --at 06:00. --into manages one of your playlists instead of making one (respect edits only). Tidy-ups default to: repair weekly, upgrade monthly, dedupe every pass; they apply their changes (undoable in history) unless --suggest, which leaves them for jobs accept/ignore. --never-list apply|ignore makes a new-releases, smart or discovery playlist follow (or not) your never-list whatever settings never-in-managed says.",
       "Jobs run whenever run-due (from your OS scheduler: see schedule print) or serve (web UI + a ticker, for an always-on machine) runs; missed runs catch up once.",
       "login --print-url signs in on a machine without a browser: open the printed link anywhere and paste back the address you end up on.",
       "word-play reports only unless --apply is given; --split defaults to fewest, --max-span to 6 (1-8), --count to 25 (1-100); the playlist is named after the text unless --name is given.",

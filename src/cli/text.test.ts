@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { count } from "./text.js";
+import { count, shellWord } from "./text.js";
 
 describe("count", () => {
   it("uses the singular for exactly one", () => {
@@ -19,5 +19,17 @@ describe("count", () => {
 
   it("groups thousands", () => {
     expect(count(1240, "track")).toBe("1,240 tracks");
+  });
+});
+
+describe("shellWord", () => {
+  it.each([
+    ["Air", "'Air'"],
+    ["Ke$ha", "'Ke$ha'"],
+    ["Guns N' Roses", "'Guns N'\\'' Roses'"],
+    ["/^\\/x\\/$/", "'/^\\/x\\/$/'"],
+    ["", "''"],
+  ])("quotes %j as one shell word", (text, word) => {
+    expect(shellWord(text)).toBe(word);
   });
 });

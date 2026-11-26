@@ -9,3 +9,11 @@
 export function count(n: number, noun: string, plural = `${noun}s`): string {
   return `${n.toLocaleString("en-GB")} ${n === 1 ? noun : plural}`;
 }
+
+/**
+ * `text` as one word for a POSIX shell to paste back: single-quoted, so `$`,
+ * backslashes and spaces stay as they are (a `'` is closed, escaped, reopened).
+ */
+export function shellWord(text: string): string {
+  return `'${text.replace(/'/g, "'\\''")}'`;
+}

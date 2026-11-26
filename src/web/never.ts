@@ -71,16 +71,22 @@ export function settingsLoadError(): string | undefined {
   return loadError;
 }
 
-/** Change the named parts of the settings, then read them again. */
-export async function saveSettings(change: object): Promise<Settings> {
+/**
+ * Change the named parts of the settings, then read them again. Answers what
+ * was saved, and the bad values the save dropped from the file.
+ */
+export async function saveSettings(change: object): Promise<SettingsResponse> {
   const saved = await api<SettingsResponse>("PUT", "/api/settings", change);
   await loadSettings();
-  return saved.settings;
+  return saved;
 }
 
-/** Put artists on the never-list; the names that were new. */
-export async function addArtistsToNever(names: readonly string[]): Promise<string[]> {
-  const { added } = await api<{ added: string[] }>("POST", "/api/settings/never", { artists: names });
+/** Put artists on the never-list (names, and patterns as they are); the terms that were new. */
+export async function addArtistsToNever(removed: { names: readonly string[]; patterns: readonly string[] }): Promise<string[]> {
+  const { added } = await api<{ added: string[] }>("POST", "/api/settings/never", {
+    ...(removed.names.length > 0 && { artists: removed.names }),
+    ...(removed.patterns.length > 0 && { patterns: removed.patterns }),
+  });
   await loadSettings();
   return added;
 }

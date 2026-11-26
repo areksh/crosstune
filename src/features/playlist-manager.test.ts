@@ -11,8 +11,9 @@ import {
   duplicatePlaylist,
   formatRemoveArtists,
   openPlaylist,
+  removalsDone,
   removalsOf,
-  removedArtistNames,
+  removedArtists,
   resolveArtistLinks,
   resolveRemoveArtists,
   savePlaylist,
@@ -298,7 +299,42 @@ describe("removing artists", () => {
         { playlist: { id: qid(2), name: "B" }, trackCount: 1, hits: [hit(3, ["C"])] },
       ],
     } as RemoveArtistsPlan;
-    expect(removedArtistNames(plan, [{ playlistId: qid(1), entries: [qid(101), qid(102)] }])).toEqual(["B", "A"]);
+    expect(removedArtists(plan, [{ playlistId: qid(1), entries: [qid(101), qid(102)] }]))
+      .toEqual({ names: ["B", "A"], patterns: [] });
+  });
+
+  it("hands on a /pattern/ line as that pattern, apart from the names", async () => {
+    const c = client({ 1: [track(1, "The Cure"), track(2, "Air"), track(3, "The The")] });
+    const plan = await resolveRemoveArtists(c, [{ id: qid(1), name: "A" }], ["/^the /", "Air"]);
+    expect(plan.playlists[0]?.hits.map((h) => h.names)).toEqual([["/^the /"], ["Air"], ["/^the /"]]);
+    expect(removedArtists(plan, removalsOf(plan, false))).toEqual({ names: ["Air"], patterns: ["/^the /"] });
+  });
+
+  it("keeps an artist literally named like a pattern, reached through a link, a name", async () => {
+    const c = client({ 1: [track(1, "/x/", { artistId: qid(7) as never })] });
+    c.getArtist.mockResolvedValue({ id: qid(7), name: "/x/" } as never);
+    const plan = await resolveRemoveArtists(c, [{ id: qid(1), name: "A" }], ["https://play.qobuz.com/artist/7"]);
+    expect(removedArtists(plan, removalsOf(plan, false))).toEqual({ names: ["/x/"], patterns: [] });
+  });
+
+  it("tells a pattern and an artist of the same spelling apart on one song", async () => {
+    const c = client({ 1: [track(1, "/x/", { artistId: qid(7) as never })] });
+    c.getArtist.mockResolvedValue({ id: qid(7), name: "/x/" } as never);
+    const plan = await resolveRemoveArtists(c, [{ id: qid(1), name: "A" }], ["https://play.qobuz.com/artist/7", "/x/"]);
+    expect(removedArtists(plan, removalsOf(plan, false))).toEqual({ names: ["/x/"], patterns: ["/x/"] });
+  });
+
+  it("takes only the removals of playlists whose removal went through", () => {
+    const removals = [
+      { playlistId: qid(1), entries: [qid(101)] },
+      { playlistId: qid(2), entries: [qid(102)] },
+      { playlistId: qid(3), entries: [qid(103)] },
+    ];
+    expect(removalsDone(removals, [
+      { playlistId: qid(1), removed: 1 },
+      { playlistId: qid(2), removed: 0, error: "HTTP 500" },
+      { playlistId: qid(3), removed: 1 },
+    ])).toEqual([removals[0], removals[2]]);
   });
 
   it("finds the artists' songs in each playlist, guests apart", async () => {
