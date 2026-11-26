@@ -8,7 +8,8 @@
 import type { TrackId } from "../../services/ids.js";
 import type { Track } from "../../services/model.js";
 import { decadeOf, qualityOf } from "../../features/stats.js";
-import { normaliseArtistName } from "../../features/track-filter.js";
+import { neverSpec, type NeverList } from "../../features/never-list.js";
+import { NO_FILTER, normaliseArtistName, trackExclusion, withStanding } from "../../features/track-filter.js";
 import type { ArtistRef, SmartRule, SmartSource } from "../model.js";
 import type { DesiredTrack } from "../reconcile.js";
 import { describeInput, inputLabel, readInputs, type PlaylistInputsClient } from "./combined.js";
@@ -108,6 +109,7 @@ export async function resolveSmart(
     jobId: string;
     /** Original dates of favourites a tidy-up replaced (see TidyState favouriteDates). */
     favouriteDates?: ReadonlyMap<TrackId, string>;
+    never?: NeverList;
   },
 ): Promise<SourceResult> {
   const read = await readInputs(client, def.from);
@@ -127,6 +129,7 @@ export async function resolveSmart(
       }
     }
   }
+  const never = ctx.never === undefined ? undefined : withStanding(NO_FILTER, neverSpec(ctx.never));
   const seen = new Set<TrackId>();
   const candidates: Candidate[] = [];
   for (const entry of read) {
@@ -137,7 +140,10 @@ export async function resolveSmart(
       seen.add(raw.id);
       const added = favouritedAt.get(raw.id);
       const track = added !== undefined && raw.favouritedAt !== added ? { ...raw, favouritedAt: added } : raw;
-      if (def.rules.every((rule) => meetsRule(track, rule, ctx.now))) {
+      if (
+        def.rules.every((rule) => meetsRule(track, rule, ctx.now)) &&
+        (never === undefined || trackExclusion(track, never) === undefined)
+      ) {
         candidates.push({ track, source: inputLabel(entry.input), index: candidates.length });
       }
     }

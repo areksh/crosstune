@@ -112,6 +112,37 @@ describe("validateJob", () => {
     });
   });
 
+  describe("never", () => {
+    const SOURCES: Record<string, Record<string, unknown>> = {
+      "new-releases": FEED,
+      smart: { type: "smart", from: [{ type: "favourites" }], rules: [{ type: "quality", quality: "hires" }] },
+      discovery: { type: "discovery", seeds: { type: "favourites" } },
+    };
+    const jobWith = (source: Record<string, unknown>) => validateJob(rawJob({ source }));
+
+    it.each(Object.keys(SOURCES))("keeps never on a %s source", (type) => {
+      for (const never of ["apply", "ignore"]) {
+        expect(jobWith({ ...SOURCES[type], never }).source).toMatchObject({ never });
+      }
+    });
+
+    it.each(Object.keys(SOURCES))("leaves never out of a %s source when it is not given", (type) => {
+      expect(jobWith(SOURCES[type] as Record<string, unknown>).source).not.toHaveProperty("never");
+    });
+
+    it.each(["combined", "follow"])("refuses never on a %s source", (type) => {
+      const source =
+        type === "combined"
+          ? { type, inputs: [{ type: "playlist", playlistId: qid(5) }, { type: "favourites" }] }
+          : { type, playlistId: qid(5) };
+      expect(() => jobWith({ ...source, never: "apply" })).toThrow(/never does not apply to a (combined|follow) source/);
+    });
+
+    it("refuses a never that is not apply or ignore", () => {
+      expect(() => jobWith({ ...FEED, never: "sometimes" })).toThrow(/source\.never must be one of: apply, ignore/);
+    });
+  });
+
   it("fills a combined source's defaults", () => {
     const job = validateJob(
       rawJob({

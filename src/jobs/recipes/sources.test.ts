@@ -5,10 +5,11 @@ import { qid } from "../../services/ids.test-support.js";
 import type { Artist, Track } from "../../services/model.js";
 import { validateJob, type CombinedSource, type DiscoverySource, type SmartSource } from "../model.js";
 import { resolveCombined } from "./combined.js";
-import { stableShuffle } from "./common.js";
+import { neverFor, stableShuffle } from "./common.js";
 import { resolveDiscovery, rotationNumber, type DiscoveryClient } from "./discovery.js";
 import { resolveFollow } from "./follow.js";
 import { meetsRule, resolveSmart } from "./smart.js";
+import { resolveSource } from "./index.js";
 
 const NOW = new Date("2026-11-02T12:00:00Z");
 const tr = (id: number, extra: Partial<Track> = {}): Track => ({ id: qid(id), title: `T${id}`, ...extra });
@@ -162,6 +163,24 @@ describe("smart source", () => {
     expect(ids(result)).toEqual([]);
   });
 
+  it("smart leaves out a never-listed artist, and a never-listed title term", async () => {
+    const def = source<SmartSource>({
+      type: "smart",
+      from: [{ type: "playlist", playlistId: qid(1) }],
+      rules: [{ type: "duration", minSeconds: 1 }],
+    });
+    const client = inputs({
+      p1: [
+        tr(1, { artist: "Air", duration: 100 }),
+        tr(2, { artist: "X", duration: 100 }),
+        tr(3, { artist: "Y", title: "Song (Live)", duration: 100 }),
+      ],
+    });
+    const never = { artists: ["X"], tracks: ["live"], albums: [] };
+    expect(ids(await resolveSmart(client, def, { now: NOW, jobId: "j", never }))).toEqual([1]);
+    expect(ids(await resolveSmart(client, def, { now: NOW, jobId: "j" }))).toEqual([1, 2, 3]);
+  });
+
   it("is incomplete when an input fails", async () => {
     const def = source<SmartSource>({
       type: "smart",
@@ -213,6 +232,14 @@ describe("discovery source", () => {
     expect(c.getArtistTopTracks).toHaveBeenCalledTimes(2);
   });
 
+  it("neither suggests nor picks a never-listed artist", async () => {
+    const never = { artists: ["S2", "S3", "S4"], tracks: [], albums: [] };
+    const result = await resolveDiscovery(client(), def, { ...ctx, state: {}, never });
+    expect(result.state.rotation?.artistIds).toEqual([5]);
+    expect(result.state.similar?.artists.map((artist) => artist.name)).toEqual(["S5"]);
+    expect(ids(result).every((id) => id >= 50 && id < 60)).toBe(true);
+  });
+
   it("is the same for the same job and rotation", async () => {
     const a = await resolveDiscovery(client(), def, { ...ctx, state: {} });
     const b = await resolveDiscovery(client(), def, { ...ctx, state: {} });
@@ -231,5 +258,74 @@ describe("discovery source", () => {
     const c = client();
     c.getArtistTopTracks!.mockRejectedValue(new Error("HTTP 500"));
     await expect(resolveDiscovery(c, def, { ...ctx, state: {} })).rejects.toThrow(/top tracks/);
+  });
+});
+
+describe("neverFor", () => {
+  const list = { artists: ["X"], tracks: [], albums: [] };
+  it.each([
+    [undefined, false, undefined],
+    [undefined, true, list],
+    ["apply", false, list],
+    ["ignore", true, undefined],
+  ] as const)("neverFor(never: %j, byDefault: %j)", (never, byDefault, expected) => {
+    expect(neverFor(never === undefined ? {} : { never }, { list, byDefault })).toEqual(expected);
+  });
+
+  it("is undefined when no never-list was handed over", () => {
+    expect(neverFor({ never: "apply" }, undefined)).toBeUndefined();
+  });
+});
+
+describe("resolveSource and the never-list", () => {
+  const list = { artists: ["X"], tracks: [], albums: [] };
+  const smart = (never?: "apply" | "ignore") =>
+    validateJob({
+      id: "a1b2c3d4",
+      name: "x",
+      createdAt: "2026-10-01T00:00:00.000Z",
+      kind: "playlist",
+      schedule: { every: "day" },
+      target: { type: "created" },
+      source: {
+        type: "smart",
+        from: [{ type: "playlist", playlistId: qid(1) }],
+        rules: [{ type: "duration", minSeconds: 1 }],
+        ...(never !== undefined && { never }),
+      },
+    }) as never;
+  const client = () => inputs({ p1: [tr(1, { artist: "Air", duration: 9 }), tr(2, { artist: "X", duration: 9 })] });
+  const run = async (job: ReturnType<typeof smart>, byDefault: boolean) =>
+    ids(await resolveSource(client() as never, job, {}, { now: NOW, never: { list, byDefault } }));
+
+  it("applies the list to a source that says apply, though Settings says no", async () => {
+    expect(await run(smart("apply"), false)).toEqual([1]);
+  });
+  it("does not apply it to a source that says ignore, though Settings says yes", async () => {
+    expect(await run(smart("ignore"), true)).toEqual([1, 2]);
+  });
+  it("applies it to a source that says nothing when Settings says yes", async () => {
+    expect(await run(smart(), true)).toEqual([1]);
+  });
+  it("does not apply it by default", async () => {
+    expect(await run(smart(), false)).toEqual([1, 2]);
+  });
+
+  it("combined is not touched by the never-list", async () => {
+    const job = validateJob({
+      id: "a1b2c3d4",
+      name: "x",
+      createdAt: "2026-10-01T00:00:00.000Z",
+      kind: "playlist",
+      schedule: { every: "day" },
+      target: { type: "created" },
+      source: {
+        type: "combined",
+        inputs: [{ type: "playlist", playlistId: qid(1) }, { type: "playlist", playlistId: qid(2) }],
+      },
+    }) as never;
+    const c = inputs({ p1: [tr(1, { artist: "Air" })], p2: [tr(2, { artist: "X" })] });
+    const result = await resolveSource(c as never, job, {}, { now: NOW, never: { list, byDefault: true } });
+    expect(ids(result)).toEqual([1, 2]);
   });
 });

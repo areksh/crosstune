@@ -36,6 +36,7 @@ import {
 } from "./model.js";
 import { carryOwned, entriesOf, findOwned } from "./ownership.js";
 import { planMoves, reconcile, settlePending, type PresentEntry } from "./reconcile.js";
+import type { ManagedNever } from "./recipes/common.js";
 import { resolveSource, type SourceClient } from "./recipes/index.js";
 import { findReverts, mapDesired } from "./substitutions.js";
 import {
@@ -101,6 +102,8 @@ export interface PassOptions {
   dryRun?: boolean;
   /** Original dates of favourites the favourites job's tidy-ups replaced. */
   favouriteDates?: ReadonlyMap<TrackId, string>;
+  /** The never-list, and whether managed playlists follow it by default. */
+  never?: ManagedNever;
 }
 
 export const MANAGED_DESCRIPTION = "Managed by crosstune";
@@ -302,6 +305,7 @@ async function sourceStep(
   const recipe = await resolveSource(client, job, state.source ?? {}, {
     now: options.now,
     ...(options.favouriteDates !== undefined && { favouriteDates: options.favouriteDates }),
+    ...(options.never !== undefined && { never: options.never }),
   });
   const desired = mapDesired(recipe.tracks, state.substitutions);
   const present = entriesOf(tracks0);

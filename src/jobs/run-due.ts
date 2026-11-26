@@ -10,8 +10,10 @@
 
 import type { ServiceName, TrackId } from "../services/ids.js";
 import { ServiceError } from "../services/model.js";
+import { SettingsFileError } from "../settings/model.js";
 import { runOrder } from "./dependencies.js";
 import { homeService, jobServices, type InvalidJob, type Job, type JobState, type RunResultSummary } from "./model.js";
+import type { ManagedNever } from "./recipes/common.js";
 import { RefreshWriteError, runPass, type RefreshClient } from "./refresh.js";
 import { acceptSuggestions, type AcceptResult, type SuggestionKeys } from "./suggestions.js";
 import { nextRunAt, retryAt } from "./schedule.js";
@@ -51,6 +53,8 @@ export interface RunDueDeps {
   journalRun: <T>(label: string, fn: () => Promise<T>) => Promise<T>;
   /** The pass itself (injectable for tests). */
   refresh?: typeof runPass;
+  /** The never-list and the setting; read once per run. Throws SettingsFileError when settings.json cannot be read. */
+  never?: () => ManagedNever;
 }
 
 export interface JobRunReport {
@@ -98,10 +102,12 @@ export async function runDue(
 
 async function runLocked(deps: RunDueDeps, now: Date, options: RunDueOptions): Promise<RunSummary> {
   let loaded: ReturnType<JobStore["load"]>;
+  let never: ManagedNever | undefined;
   try {
     loaded = deps.jobs.load();
+    never = deps.never?.();
   } catch (error) {
-    if (error instanceof JobsFileError) {
+    if (error instanceof JobsFileError || error instanceof SettingsFileError) {
       return { status: "jobs-file-error", reports: [], invalid: [], message: error.message };
     }
     throw error;
@@ -198,6 +204,7 @@ async function runLocked(deps: RunDueDeps, now: Date, options: RunDueOptions): P
           now,
           ...(options.dryRun === true && { dryRun: true }),
           ...(favouriteDates !== undefined && { favouriteDates }),
+          ...(never !== undefined && { never }),
         }),
       );
       result = outcome.result;

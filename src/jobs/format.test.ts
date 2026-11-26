@@ -197,4 +197,13 @@ describe("describeSource", () => {
       }),
     ).toBe("Smart: Favourites, hi-res, at most 5:00");
   });
+
+  it.each([
+    ["apply", ", applying your never-list"],
+    ["ignore", ", ignoring your never-list"],
+  ] as const)("says when a source is set to %s", (never, suffix) => {
+    const smart = { type: "smart", from: [{ type: "favourites" }], rules: [{ type: "quality", quality: "hires" }], order: "as-listed" } as const;
+    expect(describeSource({ ...smart, never })).toBe(`Smart: Favourites, hi-res${suffix}`);
+    expect(describeSource(smart)).toBe("Smart: Favourites, hi-res");
+  });
 });

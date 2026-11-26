@@ -63,7 +63,7 @@ import {
   type WordPlaySource,
 } from "../features/word-play.js";
 import type { ReleaseType } from "../services/model.js";
-import type { Schedule, Shape } from "../jobs/model.js";
+import { NEVER_CHOICES, type NeverChoice, type Schedule, type Shape } from "../jobs/model.js";
 import type { ScheduleTarget } from "../jobs/schedule-print.js";
 import { DEFAULT_LOG_LEVEL, parseLogLevel, type LogLevel } from "./logger.js";
 
@@ -2179,7 +2179,8 @@ const KIND_FLAGS: Record<JobKind, readonly string[]> = {
  * `--public`, `--edits respect|mirror`, `--dedupe[=CADENCE]`,
  * `--upgrade[=CADENCE]`, `--repair[=CADENCE]`, `--repair-remove`,
  * `--dedupe-keep <chain>`, `--suggest`, `--max-tracks`, `--fit`, the exclude
- * flags (sources that filter), and `--apply`.
+ * flags (sources that filter), `--never-list apply|ignore` (new-releases,
+ * smart and discovery), and `--apply`.
  */
 export function parseJobCreate(argv: readonly string[]): JobCreateArgs {
   const [rawKind, ...rest] = argv;
@@ -2214,6 +2215,7 @@ export function parseJobCreate(argv: readonly string[]): JobCreateArgs {
   const rules: Record<string, unknown>[] = [];
   let smartOrder: string | undefined;
   let archive = false;
+  let neverChoice: NeverChoice | undefined;
   let minLength: number | undefined;
   let maxLength: number | undefined;
   const filter = new FilterFlags(false, false);
@@ -2398,6 +2400,17 @@ export function parseJobCreate(argv: readonly string[]): JobCreateArgs {
       case "--keep-favourite-tracks":
         discovery["skipFavouriteTracks"] = false;
         break;
+      case "--never-list": {
+        if (kind !== "new-releases" && kind !== "smart" && kind !== "discovery") {
+          throw new Error("--never-list applies only to new-releases, smart and discovery");
+        }
+        const given = takesValue();
+        if (!(NEVER_CHOICES as readonly string[]).includes(given)) {
+          throw new Error(`--never-list must be one of: ${NEVER_CHOICES.join(", ")}`);
+        }
+        neverChoice = given as NeverChoice;
+        break;
+      }
       case "--apply":
         apply = true;
         break;
@@ -2440,26 +2453,27 @@ export function parseJobCreate(argv: readonly string[]): JobCreateArgs {
           ...(spec.excludeArtists?.length && { excludeArtists: [...spec.excludeArtists] }),
         };
   const withExclude = (def: Record<string, unknown>) => (exclude === undefined ? def : { ...def, exclude });
+  const withNever = (def: Record<string, unknown>) => (neverChoice === undefined ? def : { ...def, never: neverChoice });
   let source: Record<string, unknown> | undefined;
   let target: Record<string, unknown> | undefined;
   switch (kind) {
     case "new-releases":
-      source = withExclude({
+      source = withNever(withExclude({
         type: "new-releases",
         artists: artistsOf(),
         window,
         include,
         hideFavourites,
         ...(similar !== undefined && { similar: { perArtist: similar, refreshDays: 30 } }),
-      });
+      }));
       break;
     case "discovery":
-      source = withExclude({
+      source = withNever(withExclude({
         type: "discovery",
         seeds: artistsOf(),
         ...(similar !== undefined && { similar: { perArtist: similar, refreshDays: 30 } }),
         ...discovery,
-      });
+      }));
       break;
     case "combined":
       source = withExclude({ type: "combined", inputs, ...combined });
@@ -2475,7 +2489,7 @@ export function parseJobCreate(argv: readonly string[]): JobCreateArgs {
       if (rules.length === 0) {
         throw new Error("A smart job needs at least one rule: --hires, --cd, --decades, --genres, --favourited-within, --min-length, --max-length");
       }
-      source = { type: "smart", from: inputs, rules, ...(smartOrder !== undefined && { order: smartOrder }) };
+      source = withNever({ type: "smart", from: inputs, rules, ...(smartOrder !== undefined && { order: smartOrder }) });
       break;
     case "follow": {
       const [only, ...more] = positionals;

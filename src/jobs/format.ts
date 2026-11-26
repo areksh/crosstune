@@ -117,6 +117,11 @@ export function describeSource(source: SourceDef | undefined, names: ReadonlyMap
   if (source === undefined) {
     return "No source: only tidied";
   }
+  const never = "never" in source && source.never !== undefined ? `, ${source.never === "apply" ? "applying" : "ignoring"} your never-list` : "";
+  return `${describeSourceBody(source, names)}${never}`;
+}
+
+function describeSourceBody(source: SourceDef, names: ReadonlyMap<PlaylistId, string>): string {
   switch (source.type) {
     case "new-releases": {
       const similar = source.similar === undefined ? "" : ` + ${source.similar.perArtist} similar each`;

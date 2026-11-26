@@ -6,6 +6,7 @@ import { FakeAccount, MemoryStore } from "../features/fake-account.test-support.
 import { Journal, recordingClient } from "../features/journal.js";
 import { applyUndo, planUndo } from "../features/undo.js";
 import { emptyJobState, parseJobState, validateJob, type JobState, type ManagedPlaylistJob } from "./model.js";
+import type { ManagedNever } from "./recipes/common.js";
 import { RefreshWriteError, refreshManagedPlaylist, type RefreshClient } from "./refresh.js";
 
 const A: Artist = { id: qid(1), name: "Air" };
@@ -64,11 +65,12 @@ function job(overrides: Record<string, unknown> = {}): ManagedPlaylistJob {
 async function run(
   client: RefreshClient,
   state: JobState,
-  options: { now?: Date; dryRun?: boolean; job?: ManagedPlaylistJob } = {},
+  options: { now?: Date; dryRun?: boolean; job?: ManagedPlaylistJob; never?: ManagedNever } = {},
 ) {
   return refreshManagedPlaylist(client, options.job ?? job(), state, {
     now: options.now ?? DAY1,
     ...(options.dryRun !== undefined && { dryRun: options.dryRun }),
+    ...(options.never !== undefined && { never: options.never }),
   });
 }
 
@@ -130,6 +132,30 @@ describe("refreshManagedPlaylist", () => {
     await account.addTracksToPlaylist(id, [qid(999)]);
     await run(client, first.state, { now: new Date("2026-12-31T00:00:00Z") });
     expect(account.trackIds(id)).toEqual([qid(999)]);
+  });
+
+  it("changes nothing in a managed playlist while Settings says no", async () => {
+    const { account, client } = world();
+    const first = await run(client, emptyJobState());
+    const id = first.state.playlistId ?? qid(0);
+    const never = { list: { artists: ["Air"], tracks: [], albums: [] }, byDefault: false };
+    const second = await run(client, first.state, { never });
+    expect(second.result.removed).toBe(0);
+    expect(account.trackIds(id)).toEqual([qid(21), qid(22), qid(11), qid(12)]);
+  });
+
+  it("takes out the job's own copy of a never-listed artist, and leaves the user's", async () => {
+    const { account, client } = world();
+    const first = await run(client, emptyJobState());
+    const id = first.state.playlistId ?? qid(0);
+    // The user adds their own copy of a song the job also put in.
+    await account.addTracksToPlaylist(id, [qid(11)]);
+    const theirs = account.entryIds(id)[account.entryIds(id).length - 1];
+    const never = { list: { artists: ["Air"], tracks: [], albums: [] }, byDefault: true };
+    const second = await run(client, first.state, { never });
+    expect(second.result.removed).toBe(4);
+    expect(account.trackIds(id)).toEqual([qid(11)]);
+    expect(account.entryIds(id)).toEqual([theirs]);
   });
 
   it("removes a hand-added track in mirror mode", async () => {

@@ -71,6 +71,10 @@ export interface SimilarSpec {
 
 // --- sources -----------------------------------------------------------------
 
+/** Whether a source follows the never-list; absent means as Settings say. */
+export const NEVER_CHOICES = ["apply", "ignore"] as const;
+export type NeverChoice = (typeof NEVER_CHOICES)[number];
+
 export interface NewReleasesSource {
   type: "new-releases";
   artists: FeedArtists;
@@ -81,6 +85,7 @@ export interface NewReleasesSource {
   /** Leave out releases already among the favourite albums (default false). */
   hideFavourites: boolean;
   exclude?: TrackFilterSpec;
+  never?: NeverChoice;
 }
 
 /** @deprecated the v1 name; a new releases feed is now one kind of source. */
@@ -130,6 +135,7 @@ export interface SmartSource {
   /** All must hold. */
   rules: SmartRule[];
   order: SmartOrder;
+  never?: NeverChoice;
 }
 
 export interface DiscoverySource {
@@ -143,6 +149,7 @@ export interface DiscoverySource {
   avoidRepeatsFor: number;
   skipFavouriteTracks: boolean;
   exclude?: TrackFilterSpec;
+  never?: NeverChoice;
 }
 
 export type SourceDef =
@@ -605,6 +612,17 @@ function exclude(raw: unknown): TrackFilterSpec | undefined {
   };
 }
 
+function withNever<T extends object>(def: T, raw: Raw): T & { never?: NeverChoice } {
+  const value = raw["never"];
+  if (value === undefined) {
+    return def;
+  }
+  if (typeof value !== "string" || !(NEVER_CHOICES as readonly string[]).includes(value)) {
+    throw new Error(`source.never must be one of: ${NEVER_CHOICES.join(", ")}`);
+  }
+  return { ...def, never: value as NeverChoice };
+}
+
 function withExclude<T extends object>(def: T, raw: Raw): T & { exclude?: TrackFilterSpec } {
   const excluded = exclude(raw["exclude"]);
   return excluded === undefined ? def : { ...def, exclude: excluded };
@@ -661,7 +679,7 @@ function newReleasesSource(value: Raw): NewReleasesSource {
   if (value["similar"] !== undefined) {
     def.similar = similarSpec(value["similar"], "similar");
   }
-  return withExclude(def, value);
+  return withNever(withExclude(def, value), value);
 }
 
 function combinedSource(value: Raw): CombinedSource {
@@ -751,27 +769,31 @@ function smartSource(value: Raw): SmartSource {
   if (rules.some((rule) => rule.type === "favourited-within") && !from.some((input) => input.type === "favourites")) {
     throw new Error("a favourited-within rule needs the favourites among the inputs");
   }
-  return { type: "smart", from, rules, order: oneOf(value["order"], "source.order", SMART_ORDERS, "as-listed") };
-}
-
-function discoverySource(value: Raw): DiscoverySource {
-  return withExclude(
-    {
-      type: "discovery",
-      seeds: feedArtists(value["seeds"], "source.seeds"),
-      similar: similarSpec(value["similar"], "similar", 10),
-      artistsPerRotation: optionalInteger(value["artistsPerRotation"], "artistsPerRotation", 1, 50, 10),
-      tracksPerArtist: optionalInteger(value["tracksPerArtist"], "tracksPerArtist", 1, 10, 3),
-      rotation: oneOf(value["rotation"], "source.rotation", ["day", "week"] as const, "week"),
-      avoidRepeatsFor: optionalInteger(value["avoidRepeatsFor"], "avoidRepeatsFor", 0, 52, 8),
-      skipFavouriteTracks: optionalBoolean(value["skipFavouriteTracks"], "skipFavouriteTracks", true),
-    },
+  return withNever(
+    { type: "smart", from, rules, order: oneOf(value["order"], "source.order", SMART_ORDERS, "as-listed") },
     value,
   );
 }
 
+function discoverySource(value: Raw): DiscoverySource {
+  const def: DiscoverySource = {
+    type: "discovery",
+    seeds: feedArtists(value["seeds"], "source.seeds"),
+    similar: similarSpec(value["similar"], "similar", 10),
+    artistsPerRotation: optionalInteger(value["artistsPerRotation"], "artistsPerRotation", 1, 50, 10),
+    tracksPerArtist: optionalInteger(value["tracksPerArtist"], "tracksPerArtist", 1, 10, 3),
+    rotation: oneOf(value["rotation"], "source.rotation", ["day", "week"] as const, "week"),
+    avoidRepeatsFor: optionalInteger(value["avoidRepeatsFor"], "avoidRepeatsFor", 0, 52, 8),
+    skipFavouriteTracks: optionalBoolean(value["skipFavouriteTracks"], "skipFavouriteTracks", true),
+  };
+  return withNever(withExclude(def, value), value);
+}
+
 function source(raw: unknown): SourceDef {
   const value = record(raw, "source");
+  if (value["never"] !== undefined && (value["type"] === "combined" || value["type"] === "follow")) {
+    throw new Error(`never does not apply to a ${value["type"]} source`);
+  }
   switch (value["type"]) {
     case "new-releases":
       return newReleasesSource(value);

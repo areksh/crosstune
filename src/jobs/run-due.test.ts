@@ -18,6 +18,7 @@ import {
   type RunResultSummary,
 } from "./model.js";
 import { RefreshWriteError, type RefreshClient, type RefreshOutcome } from "./refresh.js";
+import { SettingsFileError } from "../settings/model.js";
 import { acceptNow, runDue, type RunDueDeps } from "./run-due.js";
 import { JobsFileError, JobStateError, type GlobalFlags, type RunRecord } from "./stores.js";
 
@@ -213,6 +214,50 @@ describe("runDue", () => {
     };
     const summary = await runDue(deps, NOW);
     expect(summary).toMatchObject({ status: "jobs-file-error", message: "jobs.json cannot be read" });
+  });
+
+  describe("the never-list", () => {
+    const managed = { list: { artists: ["X"], tracks: [], albums: [] }, byDefault: true };
+
+    it("hands the never-list and the setting to each pass", async () => {
+      const { deps } = setup([job("aaaaaaaa")]);
+      await runDue({ ...deps, never: () => managed }, NOW);
+      expect(deps.refresh).toHaveBeenCalledTimes(1);
+      expect(deps.refresh.mock.calls[0]?.[3]).toMatchObject({ never: managed });
+    });
+
+    it("reads them once per run", async () => {
+      const { deps } = setup([job("aaaaaaaa"), job("bbbbbbbb")]);
+      const never = vi.fn(() => managed);
+      await runDue({ ...deps, never }, NOW);
+      expect(deps.refresh).toHaveBeenCalledTimes(2);
+      expect(never).toHaveBeenCalledTimes(1);
+    });
+
+    it("runs nothing when settings.json cannot be read", async () => {
+      const { deps, runs, states } = setup([job("aaaaaaaa")]);
+      const never = () => {
+        throw new SettingsFileError("/x/settings.json cannot be read; fix or remove it");
+      };
+      const summary = await runDue({ ...deps, never }, NOW);
+      expect(summary).toEqual({
+        status: "jobs-file-error",
+        reports: [],
+        invalid: [],
+        message: "/x/settings.json cannot be read; fix or remove it",
+      });
+      expect(deps.refresh).not.toHaveBeenCalled();
+      expect(runs).toEqual([]);
+      expect(states.size).toBe(0);
+    });
+
+    it("lets any other error from reading them propagate", async () => {
+      const { deps } = setup([job("aaaaaaaa")]);
+      const never = () => {
+        throw new Error("boom");
+      };
+      await expect(runDue({ ...deps, never }, NOW)).rejects.toThrow("boom");
+    });
   });
 
   it("runs one job on request even when it is not due", async () => {

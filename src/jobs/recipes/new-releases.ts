@@ -16,7 +16,8 @@ import {
   type AlbumTracksClient,
 } from "../../features/playlist-from-albums.js";
 import type { SimilarArtistsClient } from "../../features/similar-artists.js";
-import { compileTrackFilter, NO_FILTER } from "../../features/track-filter.js";
+import { neverSpec } from "../../features/never-list.js";
+import { compileTrackFilter, NO_FILTER, withStanding } from "../../features/track-filter.js";
 import type { NewReleasesRecipeDef, Shape, SourceState } from "../model.js";
 import type { DesiredTrack } from "../reconcile.js";
 import {
@@ -44,7 +45,8 @@ export async function resolveNewReleasesFeed(
 ): Promise<RecipeResult> {
   const notes: string[] = [];
   let complete = true;
-  const filter = def.exclude === undefined ? NO_FILTER : compileTrackFilter(def.exclude);
+  const own = def.exclude === undefined ? NO_FILTER : compileTrackFilter(def.exclude);
+  const filter = ctx.never === undefined ? own : withStanding(own, neverSpec(ctx.never));
 
   const seeds = await seedArtists(client, def.artists);
   let similar: SourceState["similar"] = ctx.state.similar;

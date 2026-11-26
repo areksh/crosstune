@@ -3,7 +3,7 @@
 import type { TrackId } from "../../services/ids.js";
 import type { Job, SourceDef, SourceState } from "../model.js";
 import { resolveCombined } from "./combined.js";
-import { applyShape, type SourceResult } from "./common.js";
+import { applyShape, neverFor, type ManagedNever, type SourceResult } from "./common.js";
 import { resolveDiscovery, type DiscoveryClient } from "./discovery.js";
 import { resolveFollow } from "./follow.js";
 import { resolveNewReleasesFeed, type FeedClient } from "./new-releases.js";
@@ -18,6 +18,8 @@ export interface SourceContext {
   now: Date;
   /** Original dates of favourites a tidy-up replaced. */
   favouriteDates?: ReadonlyMap<TrackId, string>;
+  /** The never-list and whether managed playlists follow it by default. */
+  never?: ManagedNever;
 }
 
 export async function resolveSource(
@@ -27,12 +29,14 @@ export async function resolveSource(
   ctx: SourceContext,
 ): Promise<SourceResult> {
   const { source } = job;
+  const never = source.type === "combined" || source.type === "follow" ? undefined : neverFor(source, ctx.never);
   switch (source.type) {
     case "new-releases": {
       const result = await resolveNewReleasesFeed(client, source, job.shape, {
         now: ctx.now,
         jobId: job.id,
         state: state.similar === undefined ? {} : { similar: state.similar },
+        ...(never !== undefined && { never }),
       });
       return {
         tracks: result.tracks,
@@ -51,12 +55,13 @@ export async function resolveSource(
           now: ctx.now,
           jobId: job.id,
           ...(ctx.favouriteDates !== undefined && { favouriteDates: ctx.favouriteDates }),
+          ...(never !== undefined && { never }),
         }),
         job,
       );
     case "discovery":
       return shaped(
-        await resolveDiscovery(client, source, { now: ctx.now, jobId: job.id, createdAt: job.createdAt, state }),
+        await resolveDiscovery(client, source, { now: ctx.now, jobId: job.id, createdAt: job.createdAt, state, ...(never !== undefined && { never }) }),
         job,
       );
   }

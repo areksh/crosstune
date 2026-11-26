@@ -1112,6 +1112,10 @@ function jobRunnerDeps(journal: Journal, connect: RunDueDeps["connect"]): RunDue
     acquireLock: () => tryAcquireLock(jobsLockPath(dir)),
     connect,
     journalRun: (label, fn) => journal.run({ tool: "managed", label }, fn),
+    never: () => {
+      const { settings } = fileSettings(dir).read();
+      return { list: settings.never, byDefault: settings.neverInManaged };
+    },
   };
 }
 
@@ -1295,7 +1299,12 @@ async function runJobsOnline(client: MusicService, journal: Journal, args: JobsA
   const now = new Date();
   // Validate and preview the first refresh before saving anything.
   const draft: Job = validateJob({ ...definition, id: "00000000", createdAt: now.toISOString() });
-  const { preview } = await runPass(client, draft, emptyJobState(), { now, dryRun: true });
+  const never = jobRunnerDeps(journal, async () => ({ ok: true, client })).never?.();
+  const { preview } = await runPass(client, draft, emptyJobState(), {
+    now,
+    dryRun: true,
+    ...(never !== undefined && { never }),
+  });
   output.assign({ definition: draft, preview });
   logger.info(formatPreview(draft.name, preview));
   if (!args.apply) {
@@ -1325,7 +1334,14 @@ function jobsApi(deps: RunDueDeps, hub: ServiceHub): NonNullable<ApiDeps["jobs"]
     preview: async (input) => {
       const now = new Date();
       const job = validateJob({ ...(input as object), id: "00000000", createdAt: now.toISOString() });
-      return (await runPass(hub.scoped(homeService(job)), job, emptyJobState(), { now, dryRun: true })).preview;
+      const never = deps.never?.();
+      return (
+        await runPass(hub.scoped(homeService(job)), job, emptyJobState(), {
+          now,
+          dryRun: true,
+          ...(never !== undefined && { never }),
+        })
+      ).preview;
     },
     accept: (id, keys) => acceptNow(deps, id, keys, new Date()),
   };

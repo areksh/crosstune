@@ -8,6 +8,7 @@
 
 import { compareIds, shortId, type ArtistId, type PlaylistId, type TrackId } from "../../services/ids.js";
 import type { Artist } from "../../services/model.js";
+import type { NeverList } from "../../features/never-list.js";
 import { fitToLength } from "../../features/playlist-shape.js";
 import {
   seedsFromPlaylist,
@@ -22,6 +23,26 @@ export interface RecipeContext<S> {
   now: Date;
   jobId: string;
   state: S;
+  /** The never-list, when this source follows it (already decided by `neverFor`). */
+  never?: NeverList;
+}
+
+/** The never-list, and whether managed playlists follow it unless a source says otherwise. */
+export interface ManagedNever {
+  list: NeverList;
+  byDefault: boolean;
+}
+
+/** The never-list when this source follows it, else undefined. */
+export function neverFor(
+  source: { never?: "apply" | "ignore" },
+  never: ManagedNever | undefined,
+): NeverList | undefined {
+  if (never === undefined) {
+    return undefined;
+  }
+  const follows = source.never === undefined ? never.byDefault : source.never === "apply";
+  return follows ? never.list : undefined;
 }
 
 export interface RecipeResult {

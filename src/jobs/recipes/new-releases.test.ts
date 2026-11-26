@@ -170,6 +170,17 @@ describe("resolveNewReleasesFeed", () => {
     expect(result.tracks.map((t) => t.trackId)).toEqual([11, 13]);
   });
 
+  it("new-releases leaves out a never-listed artist's release", async () => {
+    const never = { artists: ["Air"], tracks: [], albums: [] };
+    const result = await resolveNewReleasesFeed(client(), def(), undefined, { ...ctx(), never });
+    expect(result.tracks).toEqual([]);
+  });
+
+  it("new-releases is as before without ctx.never", async () => {
+    const result = await resolveNewReleasesFeed(client(), def(), undefined, ctx());
+    expect(result.tracks.map((t) => t.trackId)).toEqual([11, 12, 13]);
+  });
+
   it("marks the run incomplete when there are more artists than it checks", async () => {
     const many = Array.from({ length: 1001 }, (_, i) => ({ id: 1000 + i, name: `Artist ${i}` }));
     const result = await resolveNewReleasesFeed(client(), def({ artists: { type: "list", artists: many } }), undefined, ctx());

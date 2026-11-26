@@ -1467,6 +1467,35 @@ describe("--no-never-list", () => {
   });
 });
 
+describe("jobs create --never-list", () => {
+  const create = (kind: string, ...more: string[]) => parseJobsArgs(["create", kind, ...more, "--name", "x"]);
+  const sourceOf = (parsed: unknown) => (parsed as { definition: { source: unknown } }).definition.source;
+
+  it("takes apply|ignore for new-releases, smart and discovery", () => {
+    for (const choice of ["apply", "ignore"]) {
+      expect(sourceOf(create("new-releases", "Air", "--never-list", choice))).toMatchObject({ never: choice });
+      expect(sourceOf(create("smart", "--favourites", "--hires", "--never-list", choice))).toMatchObject({ never: choice });
+      expect(sourceOf(create("discovery", "Air", "--never-list", choice))).toMatchObject({ never: choice });
+    }
+    expect(sourceOf(create("new-releases", "Air"))).not.toHaveProperty("never");
+  });
+
+  it("refuses it for combined and follow", () => {
+    expect(() => create("combined", "1", "2", "--never-list", "apply")).toThrow(
+      /--never-list applies only to new-releases, smart and discovery/,
+    );
+    expect(() => create("follow", "1", "--never-list", "apply")).toThrow(
+      /--never-list applies only to new-releases, smart and discovery/,
+    );
+  });
+
+  it("refuses --never-list sometimes", () => {
+    expect(() => create("new-releases", "Air", "--never-list", "sometimes")).toThrow(
+      /--never-list must be one of: apply, ignore/,
+    );
+  });
+});
+
 describe("parseRemoveArtistsArgs --never", () => {
   it("is false by default and true when given", () => {
     expect(parseRemoveArtistsArgs(["--all-playlists", "A"]).never).toBe(false);

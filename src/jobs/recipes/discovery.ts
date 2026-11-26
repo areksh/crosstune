@@ -13,7 +13,8 @@ import type { Artist, Track } from "../../services/model.js";
 import { seededRandom, shuffle } from "../../features/combine.js";
 import { fetchArtistTracks, type SimilarArtistsClient } from "../../features/similar-artists.js";
 import { SongPicker, songKeys } from "../../features/song-picker.js";
-import { artistExclusion, compileTrackFilter, NO_FILTER } from "../../features/track-filter.js";
+import { neverSpec, type NeverList } from "../../features/never-list.js";
+import { artistExclusion, compileTrackFilter, NO_FILTER, withStanding } from "../../features/track-filter.js";
 import type { DiscoverySource, SourceState } from "../model.js";
 import type { DesiredTrack } from "../reconcile.js";
 import { hashText, seedArtists, similarSnapshot, type SeedArtistsClient, type SourceResult } from "./common.js";
@@ -46,7 +47,7 @@ export function rotationNumber(rotation: "day" | "week", createdAt: string, now:
 export async function resolveDiscovery(
   client: DiscoveryClient,
   def: DiscoverySource,
-  ctx: { now: Date; jobId: string; createdAt: string; state: SourceState },
+  ctx: { now: Date; jobId: string; createdAt: string; state: SourceState; never?: NeverList },
 ): Promise<SourceResult> {
   const number = rotationNumber(def.rotation, ctx.createdAt, ctx.now);
   const current = ctx.state.rotation;
@@ -56,7 +57,8 @@ export async function resolveDiscovery(
 
   const notes: string[] = [];
   let complete = true;
-  const filter = def.exclude === undefined ? NO_FILTER : compileTrackFilter(def.exclude);
+  const own = def.exclude === undefined ? NO_FILTER : compileTrackFilter(def.exclude);
+  const filter = ctx.never === undefined ? own : withStanding(own, neverSpec(ctx.never));
   const seeds = await seedArtists(client, def.seeds);
   const snap = await similarSnapshot(client, seeds, def.similar, ctx.state.similar, ctx.now, filter);
   if (snap.failure !== undefined) {
