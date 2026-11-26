@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import {
+  checkSettings,
   readSettings,
   SETTINGS_VERSION,
   SettingsFileError,
@@ -54,8 +55,9 @@ export function fileSettings(dir: string = configDir(), lockOptions: SyncLockOpt
     update: (change) => {
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
       return withLockSync(`${path}.lock`, () => {
-        const { settings: current, extra } = load();
+        const { settings: current, problems, extra } = load();
         const next: Settings = change(current);
+        checkSettings(next);
         const temporary = `${path}.${process.pid}.tmp`;
         const content = {
           ...extra,
@@ -66,7 +68,7 @@ export function fileSettings(dir: string = configDir(), lockOptions: SyncLockOpt
         };
         writeFileSync(temporary, `${JSON.stringify(content, null, 2)}\n`, { mode: 0o600 });
         renameSync(temporary, path);
-        return next;
+        return { settings: next, problems };
       }, lockOptions);
     },
   };

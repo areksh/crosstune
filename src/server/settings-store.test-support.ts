@@ -1,4 +1,4 @@
-import { cloneNever, DEFAULT_SETTINGS, type Settings, type SettingsRead, type SettingsStore } from "../settings/model.js";
+import { checkSettings, cloneNever, DEFAULT_SETTINGS, type Settings, type SettingsRead, type SettingsStore } from "../settings/model.js";
 
 /** A {@link SettingsStore} held in memory; `failWith` makes every use throw it. */
 export class MemorySettings implements SettingsStore {
@@ -14,9 +14,14 @@ export class MemorySettings implements SettingsStore {
     return { settings: this.settings, problems: this.problems };
   }
 
-  update(change: (settings: Settings) => Settings): Settings {
-    this.settings = change(this.read().settings);
-    return this.settings;
+  /** As the file store: checked, and the read's problems are what the write drops. */
+  update(change: (settings: Settings) => Settings): SettingsRead {
+    const { settings, problems } = this.read();
+    const next = change(settings);
+    checkSettings(next);
+    this.settings = next;
+    this.problems = [];
+    return { settings: next, problems };
   }
 }
 

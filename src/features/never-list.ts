@@ -53,17 +53,33 @@ function isPattern(term: string): boolean {
   return term.length >= 2 && term.startsWith("/") && term.endsWith("/");
 }
 
-/** Whether two trimmed terms of this kind are the same term. */
-function sameTerm(kind: NeverKind, a: string, b: string): boolean {
-  if (isPattern(a) || isPattern(b)) {
-    return a === b;
+/**
+ * What two trimmed terms of this kind share exactly when they are the same
+ * term: a pattern only itself, a name ignoring case, accents and spacing, a
+ * title or album term ignoring case.
+ */
+export function termKey(kind: NeverKind, term: string): string {
+  if (isPattern(term)) {
+    return `p${term}`;
   }
-  return kind === "artists"
-    ? normaliseArtistName(a) === normaliseArtistName(b)
-    : a.toLowerCase() === b.toLowerCase();
+  return `n${kind === "artists" ? normaliseArtistName(term) : term.toLowerCase()}`;
 }
 
-function validate(kind: NeverKind, term: string): void {
+/** Whether two trimmed terms of this kind are the same term. */
+function sameTerm(kind: NeverKind, a: string, b: string): boolean {
+  return termKey(kind, a) === termKey(kind, b);
+}
+
+/**
+ * Check a trimmed term (only a `/regex/` can be wrong, so only one is
+ * compiled: compiling a plain title term is slow enough to tell at 2000).
+ *
+ * @throws {Error} if the term is empty or an invalid `/regex/`.
+ */
+export function validateNeverTerm(kind: NeverKind, term: string): void {
+  if (term.length > 0 && !isPattern(term)) {
+    return;
+  }
   if (kind === "artists") {
     compileArtistTerm(term);
   } else {
@@ -83,13 +99,16 @@ export function addToNever(
   terms: readonly string[],
 ): { never: NeverList; added: string[] } {
   const list = [...never[kind]];
+  const have = new Set(list.map((term) => termKey(kind, term)));
   const added: string[] = [];
   for (const raw of terms) {
     const term = raw.trim();
-    if (term.length === 0 || list.some((have) => sameTerm(kind, have, term))) {
+    const key = termKey(kind, term);
+    if (term.length === 0 || have.has(key)) {
       continue;
     }
-    validate(kind, term);
+    validateNeverTerm(kind, term);
+    have.add(key);
     list.push(term);
     added.push(term);
   }
@@ -125,4 +144,24 @@ export function artistsNotOnNever(never: NeverList, names: readonly string[]): s
     out.push(name);
   }
   return out;
+}
+
+/** Artists whose songs were removed: their names, and the `/pattern/` lines that matched them, as typed. */
+export interface RemovedArtists {
+  names: string[];
+  patterns: string[];
+}
+
+/** Of `removed`, the names no artist term on the list excludes, and the patterns not on it yet (the same text). */
+export function removedNotOnNever(never: NeverList, removed: RemovedArtists): RemovedArtists {
+  const listed = new Set(never.artists);
+  return {
+    names: artistsNotOnNever(never, removed.names),
+    patterns: removed.patterns.filter((pattern) => !listed.has(pattern)),
+  };
+}
+
+/** The artist terms that put `removed` on the list: each name's {@link artistTerm}, then each pattern as it is. */
+export function removedTerms(removed: RemovedArtists): string[] {
+  return [...removed.names.map(artistTerm), ...removed.patterns];
 }

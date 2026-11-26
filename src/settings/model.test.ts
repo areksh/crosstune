@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { changeSettings, DEFAULT_SETTINGS, readSettings, SettingsError, SettingsFileError, type Settings } from "./model.js";
+import type { NeverList } from "../features/never-list.js";
+import {
+  changeSettings,
+  checkSettings,
+  DEFAULT_SETTINGS,
+  mergeNever,
+  readSettings,
+  SettingsError,
+  SettingsFileError,
+  type Settings,
+} from "./model.js";
 
 describe("readSettings", () => {
   it("gives the defaults for an empty object", () => {
@@ -89,5 +99,90 @@ describe("changeSettings", () => {
   it("refuses more than 2000 terms of one kind", () => {
     const many = Array.from({ length: 2001 }, (_, i) => `artist ${i}`);
     expect(() => changeSettings(current, { never: { artists: many } })).toThrow(/at most 2000/);
+  });
+});
+
+describe("reading a long list", () => {
+  it("reads 2000 terms of each kind quickly (deduplication is linear)", () => {
+    const many = (prefix: string) => Array.from({ length: 2000 }, (_, i) => `${prefix} ${i}`);
+    const raw = { never: { artists: many("artist"), tracks: many("track"), albums: many("album") } };
+    const started = performance.now();
+    const { settings, problems } = readSettings(raw);
+    const took = performance.now() - started;
+    expect(problems).toEqual([]);
+    expect(settings.never.artists).toHaveLength(2000);
+    expect(took).toBeLessThan(250);
+  });
+  it("still drops a repeated term of a long list", () => {
+    const { settings } = readSettings({ never: { artists: ["Air", ...Array.from({ length: 500 }, (_, i) => `a${i}`), " air "] } });
+    expect(settings.never.artists).toHaveLength(501);
+  });
+});
+
+describe("checkSettings", () => {
+  const ok: Settings = { never: { artists: ["A"], tracks: [], albums: [] }, offerNeverAfterRemove: true, neverInManaged: false };
+  it("accepts settings within the limits", () => {
+    expect(() => checkSettings(ok)).not.toThrow();
+  });
+  it("refuses more than 2000 terms of one kind", () => {
+    const many = Array.from({ length: 2001 }, (_, i) => `t${i}`);
+    expect(() => checkSettings({ ...ok, never: { ...ok.never, tracks: many } })).toThrow(SettingsError);
+    expect(() => checkSettings({ ...ok, never: { ...ok.never, tracks: many } })).toThrow("never.tracks may hold at most 2000 terms");
+  });
+  it("refuses a term longer than 200 characters", () => {
+    expect(() => checkSettings({ ...ok, never: { ...ok.never, albums: ["x".repeat(201)] } }))
+      .toThrow("a term in never.albums may be at most 200 characters");
+  });
+  it("refuses an invalid pattern", () => {
+    expect(() => checkSettings({ ...ok, never: { ...ok.never, artists: ["/(/"] } })).toThrow(SettingsError);
+  });
+});
+
+describe("mergeNever", () => {
+  const list = (artists: string[], tracks: string[] = [], albums: string[] = []): NeverList => ({ artists, tracks, albums });
+  it("keeps what was added elsewhere since the page loaded", () => {
+    expect(mergeNever(list(["A", "B"]), list(["A"]), list(["A", "C"]))).toEqual(list(["A", "C", "B"]));
+  });
+  it("is content with a term removed both in the page and elsewhere", () => {
+    expect(mergeNever(list(["B"]), list(["A", "B"]), list(["B"]))).toEqual(list(["B"]));
+  });
+  it("leaves a term removed elsewhere removed though the page still has it", () => {
+    expect(mergeNever(list(["B"]), list(["A", "B"]), list(["A", "B", "C"]))).toEqual(list(["B", "C"]));
+  });
+  it("takes an edit of a term (the old one out, the new one in)", () => {
+    expect(mergeNever(list(["Drake", "X"]), list(["Drake"]), list(["Drak"]))).toEqual(list(["Drak", "X"]));
+    expect(mergeNever(list(["drake"]), list(["drake"]), list(["Drake"]))).toEqual(list(["Drake"]));
+  });
+  it("gives exactly the edited lists when nothing changed elsewhere", () => {
+    const current = list(["A", "B", "/^the /"], ["live"], ["greatest hits"]);
+    const edited = list(["/^the /", "C", "A"], [], ["greatest hits", "karaoke"]);
+    expect(mergeNever(current, current, edited)).toEqual(edited);
+  });
+  it("merges each kind on its own", () => {
+    expect(mergeNever(list(["A"], ["t", "u"]), list(["A"], ["t"]), list([], ["t", "v"]))).toEqual(list([], ["t", "v", "u"]));
+  });
+});
+
+describe("changeSettings with neverBase", () => {
+  const current: Settings = {
+    never: { artists: ["A", "B"], tracks: ["t"], albums: [] }, offerNeverAfterRemove: true, neverInManaged: false,
+  };
+  it("merges a kind given in both never and neverBase", () => {
+    expect(changeSettings(current, { never: { artists: ["A", "C"] }, neverBase: { artists: ["A"] } }).never)
+      .toEqual({ artists: ["A", "C", "B"], tracks: ["t"], albums: [] });
+  });
+  it("replaces a kind given in never alone, as before", () => {
+    expect(changeSettings(current, { never: { artists: ["A", "C"], tracks: ["u"] }, neverBase: { artists: ["A"] } }).never)
+      .toEqual({ artists: ["A", "C", "B"], tracks: ["u"], albums: [] });
+  });
+  it.each([
+    [{ neverBase: { artists: [] } }, /neverBase needs never/],
+    [{ never: {}, neverBase: "x" }, /neverBase must be an object/],
+    [{ never: {}, neverBase: { labels: [] } }, /unknown setting: neverBase\.labels/],
+    [{ never: {}, neverBase: { artists: [1] } }, /neverBase\.artists must be a list of terms/],
+    [{ never: {}, neverBase: { artists: ["x".repeat(201)] } }, /at most 200 characters/],
+  ])("refuses %j", (change, message) => {
+    expect(() => changeSettings(current, change)).toThrow(SettingsError);
+    expect(() => changeSettings(current, change)).toThrow(message);
   });
 });

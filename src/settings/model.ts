@@ -3,7 +3,14 @@
  * live in is `src/cli/settings-store.ts`.
  */
 
-import { addToNever, EMPTY_NEVER, type NeverKind, type NeverList } from "../features/never-list.js";
+import {
+  addToNever,
+  EMPTY_NEVER,
+  termKey,
+  validateNeverTerm,
+  type NeverKind,
+  type NeverList,
+} from "../features/never-list.js";
 
 export interface Settings {
   never: NeverList;
@@ -35,7 +42,7 @@ export interface SettingsRead {
 }
 
 const KINDS: readonly NeverKind[] = ["artists", "tracks", "albums"];
-const KEYS = ["never", "offerNeverAfterRemove", "neverInManaged"] as const;
+const KEYS = ["never", "neverBase", "offerNeverAfterRemove", "neverInManaged"] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -86,16 +93,26 @@ export function readSettings(raw: unknown): SettingsRead {
         problems.push(`never.${kind} must be a list of terms`);
         continue;
       }
+      const kept = settings.never[kind];
+      const have = new Set<string>();
       for (const term of list) {
         if (typeof term !== "string") {
           problems.push(`never.${kind}: ${JSON.stringify(term)} is not text`);
-        } else if (term.trim().length > MAX_TERM_LENGTH) {
+          continue;
+        }
+        const trimmed = term.trim();
+        const key = termKey(kind, trimmed);
+        if (trimmed.length > MAX_TERM_LENGTH) {
           problems.push(`never.${kind}: "${term.slice(0, 20)}..." is longer than ${MAX_TERM_LENGTH} characters`);
-        } else if (settings.never[kind].length >= MAX_NEVER_TERMS) {
+        } else if (trimmed.length === 0 || have.has(key)) {
+          continue;
+        } else if (kept.length >= MAX_NEVER_TERMS) {
           problems.push(`never.${kind}: "${term}" is over the limit of ${MAX_NEVER_TERMS} terms`);
         } else {
           try {
-            settings.never = addToNever(settings.never, kind, [term]).never;
+            validateNeverTerm(kind, trimmed);
+            have.add(key);
+            kept.push(trimmed);
           } catch (error) {
             problems.push(`never.${kind}: "${term}" ${reason(error)}`);
           }
@@ -116,8 +133,101 @@ export function readSettings(raw: unknown): SettingsRead {
 }
 
 /**
- * `current` with the keys of `change` replaced (a `never` list given replaces
- * that list), strictly: anything wrong is refused and nothing is applied.
+ * Settings within the limits, each term one the list can hold: what every
+ * write is checked against, however the change was made.
+ *
+ * @throws {SettingsError}
+ */
+export function checkSettings(settings: Settings): void {
+  for (const kind of KINDS) {
+    const terms = settings.never[kind];
+    if (terms.length > MAX_NEVER_TERMS) {
+      throw new SettingsError(`never.${kind} may hold at most ${MAX_NEVER_TERMS} terms`);
+    }
+    for (const term of terms) {
+      if (term.trim().length > MAX_TERM_LENGTH) {
+        throw new SettingsError(`a term in never.${kind} may be at most ${MAX_TERM_LENGTH} characters`);
+      }
+      try {
+        validateNeverTerm(kind, term.trim());
+      } catch (error) {
+        throw new SettingsError(`never.${kind}: ${reason(error)}`, { cause: error });
+      }
+    }
+  }
+}
+
+/**
+ * The never-list after an edit made to `base` (the lists as they were read)
+ * that came out as `edited`, applied to `current` (the lists as they are now),
+ * so that what changed elsewhere meanwhile is kept. Per kind: the terms of
+ * `base` not in `edited` go, those of `edited` not in `base` come in, and the
+ * rest of `current` stays. The edited terms come first, in their order, then
+ * any that were added elsewhere; when `base` is `current` the result is
+ * `edited` itself.
+ */
+export function mergeNever(current: NeverList, base: NeverList, edited: NeverList): NeverList {
+  const merged = cloneNever(EMPTY_NEVER);
+  for (const kind of KINDS) {
+    const key = (term: string): string => termKey(kind, term.trim());
+    const inBase = new Set(base[kind].map(key));
+    const inCurrent = new Set(current[kind].map(key));
+    const inEdited = new Set<string>();
+    for (const term of edited[kind]) {
+      const k = key(term);
+      // A term the page had all along that went elsewhere stays gone.
+      if (inEdited.has(k) || (inBase.has(k) && !inCurrent.has(k))) {
+        continue;
+      }
+      inEdited.add(k);
+      merged[kind].push(term);
+    }
+    for (const term of current[kind]) {
+      const k = key(term);
+      if (!inBase.has(k) && !inEdited.has(k)) {
+        inEdited.add(k);
+        merged[kind].push(term);
+      }
+    }
+  }
+  return merged;
+}
+
+/** The lists `value` names (a list given for a kind is checked; others are absent). */
+function neverLists(value: unknown, name: string): Partial<NeverList> {
+  if (!isRecord(value)) {
+    throw new SettingsError(`${name} must be an object`);
+  }
+  for (const key of Object.keys(value)) {
+    if (!(KINDS as readonly string[]).includes(key)) {
+      throw new SettingsError(`unknown setting: ${name}.${key}`);
+    }
+  }
+  const lists: Partial<NeverList> = {};
+  for (const kind of KINDS) {
+    const terms = value[kind];
+    if (terms === undefined) {
+      continue;
+    }
+    if (!Array.isArray(terms) || !terms.every((term) => typeof term === "string")) {
+      throw new SettingsError(`${name}.${kind} must be a list of terms`);
+    }
+    if (terms.length > MAX_NEVER_TERMS) {
+      throw new SettingsError(`${name}.${kind} may hold at most ${MAX_NEVER_TERMS} terms`);
+    }
+    if (terms.some((term: string) => term.trim().length > MAX_TERM_LENGTH)) {
+      throw new SettingsError(`a term in ${name}.${kind} may be at most ${MAX_TERM_LENGTH} characters`);
+    }
+    lists[kind] = terms;
+  }
+  return lists;
+}
+
+/**
+ * `current` with the keys of `change` replaced, strictly: anything wrong is
+ * refused and nothing is applied. A `never` list given replaces that list,
+ * unless `neverBase` gives the same kind as it was when the edit began: then
+ * only the edit is applied, by {@link mergeNever}.
  *
  * @throws {SettingsError}
  */
@@ -132,35 +242,28 @@ export function changeSettings(current: Settings, change: unknown): Settings {
   }
   const next: Settings = { ...current, never: cloneNever(current.never) };
 
-  const never = change["never"];
-  if (never !== undefined) {
-    if (!isRecord(never)) {
-      throw new SettingsError("never must be an object");
-    }
-    for (const key of Object.keys(never)) {
-      if (!(KINDS as readonly string[]).includes(key)) {
-        throw new SettingsError(`unknown setting: never.${key}`);
-      }
-    }
+  if (change["neverBase"] !== undefined && change["never"] === undefined) {
+    throw new SettingsError("neverBase needs never");
+  }
+  if (change["never"] !== undefined) {
+    const never = neverLists(change["never"], "never");
+    const base = change["neverBase"] === undefined ? {} : neverLists(change["neverBase"], "neverBase");
     for (const kind of KINDS) {
       const terms = never[kind];
       if (terms === undefined) {
         continue;
       }
-      if (!Array.isArray(terms) || !terms.every((term) => typeof term === "string")) {
-        throw new SettingsError(`never.${kind} must be a list of terms`);
-      }
-      if (terms.length > MAX_NEVER_TERMS) {
-        throw new SettingsError(`never.${kind} may hold at most ${MAX_NEVER_TERMS} terms`);
-      }
-      if (terms.some((term: string) => term.trim().length > MAX_TERM_LENGTH)) {
-        throw new SettingsError(`a term in never.${kind} may be at most ${MAX_TERM_LENGTH} characters`);
-      }
+      let edited: NeverList;
       try {
-        next.never = addToNever({ ...next.never, [kind]: [] }, kind, terms).never;
+        edited = addToNever(EMPTY_NEVER, kind, terms).never;
       } catch (error) {
         throw new SettingsError(`never.${kind}: ${reason(error)}`, { cause: error });
       }
+      const from = base[kind];
+      next.never[kind] =
+        from === undefined
+          ? edited[kind]
+          : mergeNever(current.never, { ...EMPTY_NEVER, [kind]: from }, edited)[kind];
     }
   }
 
@@ -181,8 +284,11 @@ export interface SettingsStore {
   /** @throws {SettingsFileError} if the file cannot be used. */
   read(): SettingsRead;
   /**
-   * Apply `change` to the settings the file holds now, and write the result.
-   * If `change` throws, nothing is written and the error propagates.
+   * Apply `change` to the settings the file holds now, and write the result,
+   * which must pass {@link checkSettings}. If `change` throws, or the result
+   * fails the check (a `SettingsError`), nothing is written and the error
+   * propagates. Answers the settings written, and the problems of the read
+   * they were made from: the bad values the write dropped from the file.
    */
-  update(change: (settings: Settings) => Settings): Settings;
+  update(change: (settings: Settings) => Settings): SettingsRead;
 }

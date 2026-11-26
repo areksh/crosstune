@@ -7,6 +7,8 @@ import {
   artistsNotOnNever,
   neverCount,
   neverSpec,
+  removedNotOnNever,
+  removedTerms,
   removeFromNever,
   type NeverList,
 } from "./never-list.js";
@@ -62,4 +64,15 @@ it("neverSpec and neverCount", () => {
   const never = { artists: ["A"], tracks: ["b", "c"], albums: ["d"] };
   expect(neverSpec(never)).toEqual({ excludeArtists: ["A"], excludeTracks: ["b", "c"], excludeAlbums: ["d"] });
   expect(neverCount(never)).toBe(4);
+});
+
+describe("removed artists and the never-list", () => {
+  const never = { artists: ["Drake", "/^the /"], tracks: [], albums: [] };
+  it("keeps the names the list does not catch, and the patterns not on it", () => {
+    expect(removedNotOnNever(never, { names: ["Drake", "Air", "air", "The Cure"], patterns: ["/^the /", "/^a /"] }))
+      .toEqual({ names: ["Air"], patterns: ["/^a /"] });
+  });
+  it("puts a name on as a term matching only it, and a pattern as it is", () => {
+    expect(removedTerms({ names: ["Air", "/x/"], patterns: ["/^the /"] })).toEqual(["Air", "/^\\/x\\/$/", "/^the /"]);
+  });
 });
