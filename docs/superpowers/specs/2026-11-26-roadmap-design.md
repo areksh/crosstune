@@ -401,6 +401,23 @@ It gains from C2 and C3 (the album and artist matchers, linked favourites).
 4. Publish to npm as `crosstune`; the repository is public.
 5. Smart rules include `explicit`.
 
+## Progress
+
+| Item | State |
+| ---- | ----- |
+| F1 preferences (`settings.json`) | built on branch `never-list` (2026-11-26); ADR-0018 |
+| B1 never-list, with the Remove-artists offer | built on branch `never-list`; plan `docs/superpowers/plans/2026-11-26-never-list.md` |
+| B1 saved defaults | not started (its own plan) |
+| everything else | not started |
+
+What building the never-list settled beyond this document (ADR-0018 has the
+reasons): a `/pattern/` typed into Remove artists goes onto the list as that
+pattern; saving the Settings page merges its edits into the file rather than
+replacing the lists; an unreadable `settings.json` stops only what would have
+used it (a managed playlist that may follow the list fails that pass, the
+others run); every write is held to the limits (2000 terms of a kind, 200
+characters a term).
+
 ## Left to each item's own design
 
 Route and flag names, file formats and their versions, the wording of every
