@@ -31,6 +31,7 @@ import type { MatchMemory } from "../features/match.js";
 import { MANAGER_PREFIX, MANAGER_WRITES, playlistRoutes, withWriteLock } from "./playlist-routes.js";
 import type { LinksService } from "../sync/service.js";
 import { LINKS_PREFIX, linkRoutes } from "./link-routes.js";
+import { SETTINGS_PREFIX, settingsRoutes } from "./settings-routes.js";
 import { TRANSFER_COMMIT, TRANSFER_PREFIX, transferRoutes } from "./transfer-routes.js";
 import {
   RELEASE_TYPES,
@@ -67,12 +68,15 @@ import {
   type AlbumEntry,
   type AlbumLinkEntry,
 } from "../features/playlist-from-albums.js";
+import { neverSpec, type NeverList } from "../features/never-list.js";
 import {
   compileTrackFilter,
   NO_FILTER,
   parseDiscList,
+  withStanding,
   type TrackFilter,
 } from "../features/track-filter.js";
+import { SettingsFileError, type SettingsStore } from "../settings/model.js";
 import {
   buildBackup,
   collectCollection,
@@ -247,6 +251,8 @@ export interface ApiDeps {
   links?: LinksService;
   /** Remembered matches; with `accounts`, songs can be copied between services. */
   matches?: MatchMemory;
+  /** The settings (`settings.json`); without it the settings routes answer 404 and no never-list applies. */
+  settings?: SettingsStore;
   /** The signed-in user's id on each service (with `accounts`). */
   ownerIds?: ReadonlySet<UserId>;
   nonce: string;
@@ -330,6 +336,9 @@ export async function handleApi(
     const refused = oneServiceOnly(req, deps);
     return refused ?? (await dispatch(req, onChosenService(req, deps)));
   } catch (error) {
+    if (error instanceof SettingsFileError) {
+      return { status: 409, body: { error: error.message, kind: "settings-file" } };
+    }
     if (error instanceof ServiceError) {
       if (error.kind === "authentication" && error.service !== undefined) {
         deps.accounts?.accounts.rejected(error.service, error.message);
@@ -372,6 +381,7 @@ const FOR_ALL = [
   "/api/history",
   "/api/jobs",
   "/api/links",
+  SETTINGS_PREFIX,
   MANAGER_PREFIX,
   TRANSFER_PREFIX,
 ];
@@ -439,6 +449,9 @@ async function dispatch(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
 }
 
 async function route(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
+  if ((req.path === SETTINGS_PREFIX || req.path.startsWith(`${SETTINGS_PREFIX}/`)) && deps.settings !== undefined) {
+    return settingsRoutes(req, deps.settings);
+  }
   if (req.path === "/api/jobs" || req.path.startsWith("/api/jobs/")) {
     return jobsRoute(req, deps);
   }
@@ -619,7 +632,7 @@ async function historyUndo(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
 }
 
 async function resolve(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
-  const input = parseResolveInput(body);
+  const input = parseResolveInput(body, deps.settings?.read().settings.never);
   if (!input.ok) {
     return { status: 400, body: { error: input.error } };
   }
@@ -645,7 +658,7 @@ async function commit(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
 }
 
 async function resolveAlbums(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
-  const input = parseResolveAlbumsInput(body);
+  const input = parseResolveAlbumsInput(body, deps.settings?.read().settings.never);
   if (!input.ok) {
     return { status: 400, body: { error: input.error } };
   }
@@ -673,7 +686,7 @@ async function resolveAlbums(body: unknown, deps: ApiDeps): Promise<ApiResponse>
  * order instead of being appended after an earlier partial write.
  */
 async function albumTracks(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
-  const input = parseAlbumTracksInput(body);
+  const input = parseAlbumTracksInput(body, deps.settings?.read().settings.never);
   if (!input.ok) {
     return { status: 400, body: { error: input.error } };
   }
@@ -699,7 +712,7 @@ async function albumTracks(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
  * `/api/commit`.
  */
 async function walkSimilar(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
-  const input = parseSimilarInput(body);
+  const input = parseSimilarInput(body, deps.settings?.read().settings.never);
   if (!input.ok) {
     return { status: 400, body: { error: input.error } };
   }
@@ -763,7 +776,7 @@ async function similarTracks(body: unknown, deps: ApiDeps): Promise<ApiResponse>
   if (!tracksPerSimilar.ok) {
     return { status: 400, body: { error: tracksPerSimilar.error } };
   }
-  const filter = parseFilterInput(body["filter"]);
+  const filter = parseFilterInput(body["filter"], deps.settings?.read().settings.never);
   if (!filter.ok) {
     return { status: 400, body: { error: filter.error } };
   }
@@ -831,7 +844,7 @@ function withPicker<T extends object>(body: T, picker: SongPicker | undefined): 
  * playlist source counts its seed cap as the seed count.
  */
 function estimateSimilarRun(body: unknown): ApiResponse {
-  const input = parseSimilarInput(body);
+  const input = parseSimilarInput(body, undefined);
   if (!input.ok) {
     return { status: 400, body: { error: input.error } };
   }
@@ -1058,16 +1071,28 @@ type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 /**
  * Parse the optional `filter` of a playlist request:
  * `{ excludeTracks?: string[], excludeAlbums?: string[], excludeArtists?: string[],
- * discs?: string }`,
+ * discs?: string, ignoreNever?: boolean }`,
  * where `discs` is a list as the user typed it ("1", "1,3-4"). Absent means no
  * filter; an invalid regex term or disc list is a 400 naming the problem.
  */
-function parseFilterInput(raw: unknown): Parsed<TrackFilter> {
+function parseFilterInput(raw: unknown, never: NeverList | undefined): Parsed<TrackFilter> {
+  const own = parseOwnFilter(raw);
+  if (!own.ok || never === undefined || (isRecord(raw) && raw["ignoreNever"] === true)) {
+    return own;
+  }
+  return { ok: true, value: withStanding(own.value, neverSpec(never)) };
+}
+
+function parseOwnFilter(raw: unknown): Parsed<TrackFilter> {
   if (raw === undefined) {
     return { ok: true, value: NO_FILTER };
   }
   if (!isRecord(raw)) {
     return { ok: false, error: "filter must be an object" };
+  }
+  const ignoreNever = raw["ignoreNever"];
+  if (ignoreNever !== undefined && typeof ignoreNever !== "boolean") {
+    return { ok: false, error: "filter.ignoreNever must be true or false" };
   }
   const terms = (key: string): string[] | undefined => {
     const value = raw[key];
@@ -1149,7 +1174,7 @@ interface SimilarInput {
   skipFavouriteArtists: boolean;
 }
 
-function parseSimilarInput(body: unknown): Parsed<SimilarInput> {
+function parseSimilarInput(body: unknown, never: NeverList | undefined): Parsed<SimilarInput> {
   if (!isRecord(body)) {
     return { ok: false, error: "expected a JSON object" };
   }
@@ -1229,7 +1254,7 @@ function parseSimilarInput(body: unknown): Parsed<SimilarInput> {
   if (typeof skipFavouriteArtists !== "boolean") {
     return { ok: false, error: "skipFavouriteArtists must be a boolean" };
   }
-  const filter = parseFilterInput(body["filter"]);
+  const filter = parseFilterInput(body["filter"], never);
   if (!filter.ok) {
     return filter;
   }
@@ -1256,7 +1281,7 @@ interface ResolveInput {
   filter: TrackFilter;
 }
 
-function parseResolveInput(body: unknown): Parsed<ResolveInput> {
+function parseResolveInput(body: unknown, never: NeverList | undefined): Parsed<ResolveInput> {
   if (!isRecord(body)) {
     return { ok: false, error: "expected a JSON object" };
   }
@@ -1287,7 +1312,7 @@ function parseResolveInput(body: unknown): Parsed<ResolveInput> {
     }
     tracksPerArtist = raw;
   }
-  const filter = parseFilterInput(body["filter"]);
+  const filter = parseFilterInput(body["filter"], never);
   if (!filter.ok) {
     return filter;
   }
@@ -1361,7 +1386,7 @@ interface ResolveAlbumsInput {
   filter: TrackFilter;
 }
 
-function parseResolveAlbumsInput(body: unknown): Parsed<ResolveAlbumsInput> {
+function parseResolveAlbumsInput(body: unknown, never: NeverList | undefined): Parsed<ResolveAlbumsInput> {
   if (!isRecord(body)) {
     return { ok: false, error: "expected a JSON object" };
   }
@@ -1388,7 +1413,7 @@ function parseResolveAlbumsInput(body: unknown): Parsed<ResolveAlbumsInput> {
       error: "at least one album in 'Artist - Album' format, or an album link, is required",
     };
   }
-  const filter = parseFilterInput(body["filter"]);
+  const filter = parseFilterInput(body["filter"], never);
   if (!filter.ok) {
     return filter;
   }
@@ -1400,7 +1425,7 @@ interface AlbumTracksInput {
   filter: TrackFilter;
 }
 
-function parseAlbumTracksInput(body: unknown): Parsed<AlbumTracksInput> {
+function parseAlbumTracksInput(body: unknown, never: NeverList | undefined): Parsed<AlbumTracksInput> {
   if (!isRecord(body)) {
     return { ok: false, error: "expected a JSON object" };
   }
@@ -1411,7 +1436,7 @@ function parseAlbumTracksInput(body: unknown): Parsed<AlbumTracksInput> {
   if (!albumIds.every((id) => id !== undefined)) {
     return { ok: false, error: "albumIds must be a list of ids" };
   }
-  const filter = parseFilterInput(body["filter"]);
+  const filter = parseFilterInput(body["filter"], never);
   if (!filter.ok) {
     return filter;
   }
@@ -2043,7 +2068,7 @@ const MAX_WORD_PLAY_TEXT = 1000;
  * sentence, an acrostic without letters) is a 400; Qobuz failures stay 502.
  */
 async function wordPlayResolve(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
-  const input = parseWordPlayInput(body);
+  const input = parseWordPlayInput(body, deps.settings?.read().settings.never);
   if (!input.ok) {
     return { status: 400, body: { error: input.error } };
   }
@@ -2101,7 +2126,7 @@ async function resolveDiscographyRoute(body: unknown, deps: ApiDeps): Promise<Ap
   if (typeof oneVersion !== "boolean") {
     return { status: 400, body: { error: "oneVersion must be a boolean" } };
   }
-  const filter = parseFilterInput(body["filter"]);
+  const filter = parseFilterInput(body["filter"], deps.settings?.read().settings.never);
   if (!filter.ok) {
     return { status: 400, body: { error: filter.error } };
   }
@@ -2127,7 +2152,7 @@ interface WordPlayInput {
  * `{ type: "playlist", playlistId }`) for acrostic and a-to-z; `match` holds
  * optional booleans overriding {@link DEFAULT_MATCH_OPTIONS}.
  */
-function parseWordPlayInput(body: unknown): Parsed<WordPlayInput> {
+function parseWordPlayInput(body: unknown, never: NeverList | undefined): Parsed<WordPlayInput> {
   if (!isRecord(body)) {
     return { ok: false, error: "expected a JSON object" };
   }
@@ -2139,7 +2164,7 @@ function parseWordPlayInput(body: unknown): Parsed<WordPlayInput> {
   if (!match.ok) {
     return match;
   }
-  const filter = parseFilterInput(body["filter"]);
+  const filter = parseFilterInput(body["filter"], never);
   if (!filter.ok) {
     return filter;
   }
@@ -2273,7 +2298,7 @@ async function newReleases(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
   if (!include.ok) {
     return { status: 400, body: { error: include.error } };
   }
-  const filter = parseFilterInput(body["filter"]);
+  const filter = parseFilterInput(body["filter"], deps.settings?.read().settings.never);
   if (!filter.ok) {
     return { status: 400, body: { error: filter.error } };
   }
@@ -2310,7 +2335,7 @@ async function commitNewReleasesRoute(body: unknown, deps: ApiDeps): Promise<Api
   if (!target.ok) {
     return { status: 400, body: { error: target.error } };
   }
-  const filter = parseFilterInput(body["filter"]);
+  const filter = parseFilterInput(body["filter"], deps.settings?.read().settings.never);
   if (!filter.ok) {
     return { status: 400, body: { error: filter.error } };
   }

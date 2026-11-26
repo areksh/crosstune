@@ -386,6 +386,7 @@ import { TidalService } from "./services/tidal/service.js";
 import { fileAccountStore, fileTokenVault, hasSavedSignIn, removeTokens } from "./cli/account-store.js";
 import { fileLinkStateStore, fileLinkStore } from "./cli/link-store.js";
 import { fileMatches } from "./cli/match-store.js";
+import { fileSettings } from "./cli/settings-store.js";
 import type { LinkConnect } from "./sync/runner.js";
 import { linksService, type LinksService } from "./sync/service.js";
 import { qobuzConnector } from "./cli/qobuz-connector.js";
@@ -942,6 +943,7 @@ async function startUi(
     accounts: { accounts, hub, listen: () => listener.listen(), forget: (service) => forgetService(service) },
     history: { journal },
     matches: fileMatches(),
+    settings: fileSettings(),
     jobs: jobsApi(jobs, hub),
     acquireWriteLock: () => acquireLockWithin(jobsLockPath(), WRITE_LOCK_WAIT_MS),
     ...(options.port !== undefined && { port: options.port }),

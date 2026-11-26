@@ -17,6 +17,10 @@ import { emptyJobState, type JobsFile, type JobState } from "../jobs/model.js";
 import type { RefreshPreview } from "../jobs/refresh.js";
 import type { AcceptOutcome, RunSummary } from "../jobs/run-due.js";
 import { jobsService } from "../jobs/service.js";
+import { SettingsFileError } from "../settings/model.js";
+import { MemorySettings, neverArtists } from "./settings-store.test-support.js";
+import { ServiceHub } from "../services/hub.js";
+import type { Accounts } from "../accounts/accounts.js";
 import { handleApi, type ApiDeps, type QobuzApiService } from "./router.js";
 
 const NONCE = "test-nonce";
@@ -241,6 +245,84 @@ describe("POST /api/commit", () => {
       deps(),
     );
     expect(res.status).toBe(400);
+  });
+});
+
+describe("the never-list in the tools that choose music", () => {
+  const svc = () =>
+    service({
+      searchArtists: vi.fn(async (q: string) => [{ id: qid(5), name: q }]),
+      getArtistTopTracks: vi.fn(async () => [
+        { id: qid(100), title: "Duet", artist: "Björk" },
+        { id: qid(101), title: "Sour Times", artist: "Portishead" },
+      ]),
+    });
+  type Body = { resolvedArtists: Array<{ tracks: Track[]; excluded: Array<{ track: Track; exclusion: unknown }> }> };
+  const resolveWith = (settings: ApiDeps["settings"], filter?: unknown) =>
+    handleApi(
+      request("POST", "/api/resolve", { artists: ["Portishead"], tracksPerArtist: 5, ...(filter !== undefined && { filter }) }),
+      deps({ service: svc(), ...(settings !== undefined && { settings }) }),
+    );
+
+  it("marks tracks the never-list leaves out, as it marks a filter's", async () => {
+    const res = await resolveWith(neverArtists("Björk"), {});
+    const body = res.body as Body;
+    expect(body.resolvedArtists[0]?.tracks.map((t) => t.id)).toEqual([qid(101)]);
+    expect(body.resolvedArtists[0]?.excluded.map((e) => e.exclusion)).toEqual([
+      { kind: "artist", term: "Björk", standing: true },
+    ]);
+  });
+
+  it("ignores the never-list when the filter says so", async () => {
+    const body = (await resolveWith(neverArtists("Björk"), { ignoreNever: true })).body as Body;
+    expect(body.resolvedArtists[0]?.tracks).toHaveLength(2);
+    expect(body.resolvedArtists[0]?.excluded).toEqual([]);
+  });
+
+  it("applies the never-list when no filter is sent at all", async () => {
+    const body = (await resolveWith(neverArtists("Björk"))).body as Body;
+    expect(body.resolvedArtists[0]?.excluded).toHaveLength(1);
+  });
+
+  it("refuses filter.ignoreNever that is not true or false", async () => {
+    const res = await resolveWith(neverArtists("Björk"), { ignoreNever: "yes" });
+    expect(res).toEqual({ status: 400, body: { error: "filter.ignoreNever must be true or false" } });
+  });
+
+  it("answers as before without a settings store", async () => {
+    const body = (await resolveWith(undefined)).body as Body;
+    expect(body.resolvedArtists[0]?.tracks).toHaveLength(2);
+    expect(body.resolvedArtists[0]?.excluded).toEqual([]);
+  });
+
+  it("serves /api/settings with no service connected and with X-Music-Service: all", async () => {
+    const accounts = {
+      accounts: { rejected: () => {} } as unknown as Accounts,
+      hub: new ServiceHub(),
+      listen: async () => ({ ok: true as const }),
+      forget: () => {},
+    } as unknown as NonNullable<ApiDeps["accounts"]>;
+    const settings = neverArtists("A");
+    for (const service of [undefined, "all"]) {
+      const res = await handleApi(request("GET", "/api/settings", undefined, { service }), deps({ settings, accounts }));
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ settings: settings.settings, problems: [] });
+    }
+  });
+
+  it("answers 404 on /api/settings without a store", async () => {
+    expect((await handleApi(request("GET", "/api/settings"), deps())).status).toBe(404);
+  });
+
+  it("answers 409 on a chooser route when settings.json cannot be read", async () => {
+    const settings = new MemorySettings();
+    settings.failWith = new SettingsFileError("settings.json is not valid JSON");
+    for (const res of [
+      await resolveWith(settings),
+      await handleApi(request("GET", "/api/settings"), deps({ settings })),
+    ]) {
+      expect(res).toEqual({ status: 409, body: { error: "settings.json is not valid JSON", kind: "settings-file" } });
+    }
   });
 });
 

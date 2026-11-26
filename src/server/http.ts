@@ -81,6 +81,8 @@ export interface StartServerOptions {
   links?: ApiDeps["links"];
   /** Remembered matches (see ApiDeps). */
   matches?: ApiDeps["matches"];
+  /** The settings (see ApiDeps). */
+  settings?: ApiDeps["settings"];
   /** For the playlist manager (see ApiDeps). */
   ownerId?: ApiDeps["ownerId"];
   acquireWriteLock?: ApiDeps["acquireWriteLock"];
@@ -203,6 +205,7 @@ async function handle(
         ...(options.accounts !== undefined && { accounts: options.accounts }),
         ...(options.links !== undefined && { links: options.links }),
         ...(options.matches !== undefined && { matches: options.matches }),
+        ...(options.settings !== undefined && { settings: options.settings }),
         ...(options.history !== undefined && { history: options.history }),
         ...(options.jobs !== undefined && { jobs: options.jobs }),
         ...(options.ownerId !== undefined && { ownerId: options.ownerId }),
