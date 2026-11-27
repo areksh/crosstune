@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Notice } from "../notify/notices.js";
 import type { RunResultSummary } from "./model.js";
-import { attentionOf, digestOf, formatDigest, rowLine, type Digest } from "./digest.js";
+import { attentionOf, digestOf, formatDigest, localDay, rowLine, type Digest } from "./digest.js";
 import type { RunRecord } from "./stores.js";
 
 const NOW = new Date("2026-11-27T12:00:00.000Z");
@@ -110,6 +110,22 @@ describe("digestOf", () => {
     expect(digest.rows.map((row) => row.name)).toEqual(["Broken", "Linked", "Big", "Alpha", "Zed", "Recovered"]);
   });
 
+  it("ranks a playlist whose latest pass paused it with the failed ones", () => {
+    const digest = digestOf(
+      [
+        record("m", "2026-11-26T06:00:00.000Z", { added: 9 }, "Big"),
+        record("c", "2026-11-26T06:00:00.000Z", { status: "conflict" }, "Linked"),
+        record("f", "2026-11-26T06:00:00.000Z", { status: "failed" }, "Broken"),
+        record("p", "2026-11-26T06:00:00.000Z", { status: "paused" }, "Abandoned"),
+        // paused earlier, fine now: not first
+        record("r", "2026-11-25T06:00:00.000Z", { status: "paused" }, "Back"),
+        record("r", "2026-11-26T06:00:00.000Z", { added: 1 }, "Back"),
+      ],
+      { now: NOW, linked: new Set(["c"]) },
+    );
+    expect(digest.rows.map((row) => row.name)).toEqual(["Abandoned", "Broken", "Linked", "Big", "Back"]);
+  });
+
   it("counts playlists with nothing to report as quiet and does not list them", () => {
     const digest = digestOf(
       [
@@ -207,9 +223,25 @@ describe("rowLine", () => {
     expect(rowLine(row({ passes: 1, waiting: 1 }))).toBe("1 pass; 1 suggestion waiting");
   });
 
-  it("says kept out, paused and in conflict", () => {
-    expect(rowLine(row({ passes: 3, added: 2, dismissed: 3, paused: 1, conflicts: 2 }))).toBe(
-      "3 passes, +2 songs, 3 kept out; 1 paused; in conflict",
+  it("says kept out", () => {
+    expect(rowLine(row({ passes: 3, added: 2, dismissed: 3 }))).toBe("3 passes, +2 songs, 3 kept out");
+  });
+
+  it("says a failure is still failing only when the latest pass failed", () => {
+    expect(rowLine(row({ passes: 3, failed: 1, last: { at: "x", status: "failed" } }))).toBe("3 passes; 1 failed (still failing)");
+    expect(rowLine(row({ passes: 3, failed: 2, last: { at: "x", status: "ok" } }))).toBe("3 passes; 2 failed");
+  });
+
+  it("says paused, with no count, only when the latest pass paused it", () => {
+    expect(rowLine(row({ passes: 2, paused: 2, last: { at: "x", status: "paused" } }))).toBe("2 passes; paused");
+    expect(rowLine(row({ passes: 3, failed: 1, paused: 1, last: { at: "x", status: "paused" } }))).toBe("3 passes; 1 failed; paused");
+    expect(rowLine(row({ passes: 3, added: 1, paused: 1, last: { at: "x", status: "ok" } }))).toBe("3 passes, +1 song");
+  });
+
+  it("says in conflict when the latest pass is one, and was in conflict when an earlier pass was", () => {
+    expect(rowLine(row({ passes: 2, conflicts: 1, kind: "linked", last: { at: "x", status: "conflict" } }))).toBe("2 passes; in conflict");
+    expect(rowLine(row({ passes: 3, added: 2, conflicts: 2, kind: "linked", last: { at: "x", status: "ok" } }))).toBe(
+      "3 passes, +2 songs; was in conflict",
     );
   });
 });
@@ -232,7 +264,7 @@ describe("formatDigest", () => {
       [
         "The last 7 days",
         "",
-        "Mix: 7 passes, +12 -3 songs, 2 replaced; 1 failed; 4 suggestions waiting",
+        "Mix: 7 passes, +12 -3 songs, 2 replaced; 1 failed (still failing); 4 suggestions waiting",
         "Both: 7 passes; in conflict",
         "",
         "3 more ran with nothing to report.",
@@ -243,7 +275,8 @@ describe("formatDigest", () => {
         "- Mix has failed 3 times in a row; see crosstune for why.",
       ].join("\n"),
     );
-    expect(formatDigest({ ...digest, days: 30, since: "2026-11-25T06:00:00.000Z" })).toContain(
+    // Late in the evening, local time: in a zone west of Greenwich the UTC date is the next day.
+    expect(formatDigest({ ...digest, days: 30, since: new Date(2026, 10, 25, 23, 30).toISOString() })).toContain(
       "The last 30 days (the log goes back to 2026-11-25)",
     );
     const empty = { ...digest, rows: [], quiet: 0, totals: { playlists: 0, passes: 0, added: 0, removed: 0, replaced: 0, failed: 0, conflicts: 0 } };
@@ -251,6 +284,14 @@ describe("formatDigest", () => {
     expect(formatDigest(empty, ["Qobuz needs you to sign in again."])).toBe(
       "No scheduled pass ran in the last 7 days.\n\nNeeds attention:\n- Qobuz needs you to sign in again.",
     );
+  });
+});
+
+describe("localDay", () => {
+  it("is the day in this computer's zone, whatever the zone", () => {
+    expect(localDay(new Date(2026, 10, 25, 23, 30).toISOString())).toBe("2026-11-25");
+    expect(localDay(new Date(2026, 10, 25, 0, 30).toISOString())).toBe("2026-11-25");
+    expect(localDay(new Date(2026, 0, 5, 12, 0).toISOString())).toBe("2026-01-05");
   });
 });
 

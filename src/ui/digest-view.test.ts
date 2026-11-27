@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { rowLine, type Digest, type DigestRow } from "../jobs/digest.js";
-import { foldLabel, headline, quietLine, rowState, rowText, STATE_WORDS } from "./digest-view.js";
+import * as view from "./digest-view.js";
+import { foldLabel, headline, quietLine, rowState, rowText } from "./digest-view.js";
 
 function row(over: Partial<DigestRow> = {}): DigestRow {
   return {
@@ -66,6 +67,14 @@ describe("rowText", () => {
       row({ conflicts: 1, kind: "linked", last: { at: "x", status: "conflict" } }),
       row({ waiting: 1 }),
       row({ added: 9, removed: 2, replaced: 1, dismissed: 3, failed: 2, paused: 1, conflicts: 1, waiting: 4 }),
+      row({ added: 5, tidyRemoved: 2 }),
+      row({ removed: 3, tidyRemoved: 2 }),
+      row({ replaced: 2 }),
+      row({ paused: 1, last: { at: "x", status: "paused" } }),
+      row({ failed: 1, paused: 1, last: { at: "x", status: "paused" } }),
+      row({ failed: 1, ok: 2, last: { at: "x", status: "ok" } }),
+      row({ conflicts: 2, kind: "linked", last: { at: "x", status: "conflict" } }),
+      row({ conflicts: 1, kind: "linked", added: 2, last: { at: "x", status: "ok" } }),
     ];
     for (const one of rows) {
       expect(rowText(one)).toBe(rowLine(one));
@@ -74,9 +83,10 @@ describe("rowText", () => {
 });
 
 describe("rowState", () => {
-  it("is failed when the latest pass failed or was paused", () => {
+  it("is failed when the latest pass failed, and paused when it paused the playlist", () => {
     expect(rowState(row({ last: { at: "x", status: "failed" } }))).toBe("failed");
-    expect(rowState(row({ last: { at: "x", status: "paused" } }))).toBe("failed");
+    expect(rowState(row({ last: { at: "x", status: "paused" } }))).toBe("paused");
+    expect(rowState(row({ failed: 1, last: { at: "x", status: "paused" } }))).toBe("paused");
   });
   it("is conflict for a linked playlist in conflict at its latest pass", () => {
     expect(rowState(row({ kind: "linked", last: { at: "x", status: "conflict" } }))).toBe("conflict");
@@ -89,8 +99,8 @@ describe("rowState", () => {
   it("failed outranks waiting", () => {
     expect(rowState(row({ waiting: 2, last: { at: "x", status: "failed" } }))).toBe("failed");
   });
-  it("shows a word for every state but changed", () => {
-    expect(STATE_WORDS).toEqual({ failed: "failed", conflict: "in conflict", waiting: "suggestions waiting", changed: "" });
+  it("has no word of its own: the row's text carries the state", () => {
+    expect("STATE_WORDS" in view).toBe(false);
   });
 });
 

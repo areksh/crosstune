@@ -6,7 +6,7 @@
  */
 
 import type { Digest, DigestRow } from "../../jobs/digest.js";
-import { foldLabel, FOLD_AFTER, headline, quietLine, rowState, rowText, STATE_WORDS } from "../../ui/digest-view.js";
+import { foldLabel, FOLD_AFTER, headline, quietLine, rowState, rowText } from "../../ui/digest-view.js";
 import { api } from "../api.js";
 import { el } from "../dom.js";
 
@@ -84,13 +84,7 @@ function renderRow(row: DigestRow): HTMLElement {
     name = link;
   }
   name.textContent = row.name;
+  item.className = `this-week-row ${rowState(row)}`;
   item.append(name, `: ${rowText(row)}`);
-  const word = STATE_WORDS[rowState(row)];
-  if (word !== "") {
-    const state = document.createElement("span");
-    state.className = `managed-badge this-week-state ${rowState(row)}`;
-    state.textContent = word;
-    item.append(" ", state);
-  }
   return item;
 }

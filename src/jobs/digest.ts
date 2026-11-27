@@ -79,8 +79,9 @@ function worthListing(row: DigestRow): boolean {
   return changed(row) > 0 || row.failed > 0 || row.paused > 0 || row.conflicts > 0 || row.waiting > 0;
 }
 
+/** Failed or paused at its latest pass first, then in conflict at it, then the rest. */
 function rank(row: DigestRow): number {
-  return row.last.status === "failed" ? 0 : row.last.status === "conflict" ? 1 : 2;
+  return row.last.status === "failed" || row.last.status === "paused" ? 0 : row.last.status === "conflict" ? 1 : 2;
 }
 
 /**
@@ -193,7 +194,13 @@ function songs(added: number, removed: number): string | undefined {
   return removed > 0 ? `-${plural(removed, "song")}` : undefined;
 }
 
-/** The row's text without its name: `28 passes, +12 -3 songs, 2 replaced; 1 failed; 4 suggestions waiting`. */
+/**
+ * The row's text without its name, saying the state its latest pass left:
+ * `28 passes, +12 -3 songs, 2 replaced; 1 failed (still failing); 4 suggestions waiting`.
+ * A failure is `still failing` while the latest pass failed; `paused` only while
+ * the latest pass paused it; `in conflict` while the latest pass is a conflict,
+ * `was in conflict` once a later pass is not.
+ */
 export function rowLine(row: DigestRow): string {
   const main = [
     plural(row.passes, "pass"),
@@ -201,11 +208,12 @@ export function rowLine(row: DigestRow): string {
     row.replaced > 0 ? `${row.replaced} replaced` : undefined,
     row.dismissed > 0 ? `${row.dismissed} kept out` : undefined,
   ];
+  const latest = row.last.status;
   const groups = [
     main.filter((part) => part !== undefined).join(", "),
-    row.failed > 0 ? `${row.failed} failed` : undefined,
-    row.paused > 0 ? `${row.paused} paused` : undefined,
-    row.conflicts > 0 ? "in conflict" : undefined,
+    row.failed > 0 ? `${row.failed} failed${latest === "failed" ? " (still failing)" : ""}` : undefined,
+    latest === "paused" ? "paused" : undefined,
+    row.conflicts > 0 ? (latest === "conflict" ? "in conflict" : "was in conflict") : undefined,
     row.waiting > 0 ? `${plural(row.waiting, "suggestion")} waiting` : undefined,
   ];
   return groups.filter((part) => part !== undefined).join("; ");
@@ -213,6 +221,18 @@ export function rowLine(row: DigestRow): string {
 
 function period(days: number): string {
   return days === 1 ? "the last day" : `the last ${days} days`;
+}
+
+/** `No scheduled pass ran in the last 7 days.` */
+export function noPassLine(digest: Digest): string {
+  return `No scheduled pass ran in ${period(digest.days)}.`;
+}
+
+/** The day of `iso` in this computer's zone, `2026-11-25`: how the command line and the weekly message write `since`. */
+export function localDay(iso: string): string {
+  const date = new Date(iso);
+  const two = (n: number): string => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 }
 
 /** `3 more ran with nothing to report.` (the playlists that had passes and nothing to list). */
@@ -238,10 +258,10 @@ export function totalsLine(digest: Digest): string {
 export function formatDigest(digest: Digest, attention: readonly string[] = []): string {
   const sections: string[] = [];
   if (digest.totals.passes === 0) {
-    sections.push(`No scheduled pass ran in ${period(digest.days)}.`);
+    sections.push(noPassLine(digest));
   } else {
     const heading = `The last ${digest.days === 1 ? "day" : `${digest.days} days`}`;
-    sections.push(digest.since === undefined ? heading : `${heading} (the log goes back to ${digest.since.slice(0, 10)})`);
+    sections.push(digest.since === undefined ? heading : `${heading} (the log goes back to ${localDay(digest.since)})`);
     if (digest.rows.length > 0) {
       sections.push(digest.rows.map((row) => `${row.name}: ${rowLine(row)}`).join("\n"));
     }

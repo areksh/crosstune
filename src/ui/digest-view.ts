@@ -8,18 +8,11 @@
 
 import type { Digest, DigestRow } from "../jobs/digest.js";
 
-export type RowState = "failed" | "conflict" | "waiting" | "changed";
+/** The row's class; its text says the state in words (`rowText`), so none rests on colour alone. */
+export type RowState = "failed" | "paused" | "conflict" | "waiting" | "changed";
 
 /** Rows listed before the list folds into a `<details>`. */
 export const FOLD_AFTER = 5;
-
-/** The word shown beside a row (nothing for a plain change), so no state rests on colour alone. */
-export const STATE_WORDS: Readonly<Record<RowState, string>> = {
-  failed: "failed",
-  conflict: "in conflict",
-  waiting: "suggestions waiting",
-  changed: "",
-};
 
 function plural(n: number, word: string): string {
   return `${n} ${n === 1 ? word : word.endsWith("s") ? `${word}es` : `${word}s`}`;
@@ -51,7 +44,10 @@ export function headline(digest: Digest, locale?: string): string {
   return `${start}: ${ran}; ${changes.length > 0 ? changes.join(", ") : "nothing changed"}.${failed}`;
 }
 
-/** The row's text without its name: `28 passes, +12 -3 songs, 2 replaced; 1 failed; 4 suggestions waiting`. */
+/**
+ * The row's text without its name, with the state its latest pass left:
+ * `28 passes, +12 -3 songs, 2 replaced; 1 failed (still failing); 4 suggestions waiting`.
+ */
 export function rowText(row: DigestRow): string {
   const main = [
     plural(row.passes, "pass"),
@@ -59,19 +55,23 @@ export function rowText(row: DigestRow): string {
     row.replaced > 0 ? `${row.replaced} replaced` : undefined,
     row.dismissed > 0 ? `${row.dismissed} kept out` : undefined,
   ];
+  const latest = row.last.status;
   const groups = [
     main.filter((part) => part !== undefined).join(", "),
-    row.failed > 0 ? `${row.failed} failed` : undefined,
-    row.paused > 0 ? `${row.paused} paused` : undefined,
-    row.conflicts > 0 ? "in conflict" : undefined,
+    row.failed > 0 ? `${row.failed} failed${latest === "failed" ? " (still failing)" : ""}` : undefined,
+    latest === "paused" ? "paused" : undefined,
+    row.conflicts > 0 ? (latest === "conflict" ? "in conflict" : "was in conflict") : undefined,
     row.waiting > 0 ? `${plural(row.waiting, "suggestion")} waiting` : undefined,
   ];
   return groups.filter((part) => part !== undefined).join("; ");
 }
 
 export function rowState(row: DigestRow): RowState {
-  if (row.last.status === "failed" || row.last.status === "paused") {
+  if (row.last.status === "failed") {
     return "failed";
+  }
+  if (row.last.status === "paused") {
+    return "paused";
   }
   if (row.kind === "linked" && row.last.status === "conflict") {
     return "conflict";
