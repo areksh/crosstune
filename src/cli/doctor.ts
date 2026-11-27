@@ -48,21 +48,35 @@ const MIN_NODE = 18;
 // ---------------------------------------------------------------------------
 // Text
 
+const SECRET_NAME = "(?:token|secret|password|passwd|key|auth|code|signature)";
+
+/** The last segment of a path, after the slashes or backslashes. */
+const lastSegment = (path: string): string => path.split(/[\\/]/).pop() ?? "";
+
 /**
- * An error text as one short line with anything that looks like a secret
- * hidden: a URL keeps its scheme and host, an Authorization line, Bearer
- * tokens, the values of token/secret/password/key-like names, and long runs of
- * letters and digits are replaced by "...".
+ * An error text as one short line with anything that looks like a secret or
+ * a private detail hidden: a URL or scheme-less host keeps only its host, an
+ * Authorization line, Bearer tokens, the values of token/secret/password/key-
+ * like names, an email address's name, an absolute path's folders, and long
+ * runs of letters and digits are replaced by "...". Every pattern is bounded,
+ * so a hostile text cannot make it slow.
  */
 export function oneLine(text: string, max = 160): string {
   const hidden = text
     .replace(/Authorization:[^\r\n]*/gi, "Authorization: ...")
-    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s/?#"'<>@]*@)?([^\s/?#"'<>)]+)[^\s"'<>)]*/gi, "$1$2/...")
-    .replace(/\bBearer\s+[^\s"',;]+/gi, "Bearer ...")
+    .replace(/\b([a-z][a-z0-9+.-]{0,15}:\/\/)(?:[^\s/?#"'<>@]{0,200}@)?([^\s/?#"'<>)]{1,253})[^\s"'<>)]*/gi, "$1$2/...")
+    .replace(/\bBearer\s+[^\s"',;]{1,2000}/gi, "Bearer ...")
     .replace(
-      /(["']?)([\w.-]*(?:token|secret|password|passwd|key|auth|code|signature)[\w.-]*)\1(\s*[=:]\s*)(["']?)[^\s&"',;]+/gi,
-      "$1$2$1$3$4...",
+      new RegExp(`(["']?)([\\w.-]{0,64}${SECRET_NAME}[\\w.-]{0,64})\\1(\\s{0,3}[=:]\\s{0,3})("[^"]{0,2000}"|'[^']{0,2000}'|[^\\s&"',;]{1,2000})`, "gi"),
+      (_all, quote: string, name: string, sep: string, value: string) => {
+        const wrap = value.startsWith('"') ? '"' : value.startsWith("'") ? "'" : "";
+        return `${quote}${name}${quote}${sep}${wrap}...${wrap}`;
+      },
     )
+    .replace(/[A-Za-z0-9._%+-]{1,254}@((?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24})/g, "...@$1")
+    .replace(/(?<![\w.:/\\])[A-Za-z]:\\(?:[^\s\\/:*?"<>|]{1,255}\\){0,30}[^\s\\/:*?"<>|]{1,255}/g, (path) => `.../${lastSegment(path)}`)
+    .replace(/(?<![\w.:/~-])(?:\/[^\s/'"<>:,;()]{1,255}){2,30}/g, (path) => `.../${lastSegment(path)}`)
+    .replace(/(?<![\w.@/-])((?:[a-z0-9-]{1,63}\.){1,5}[a-z]{2,24})\/[^\s]{1,2000}/gi, "$1/...")
     .replace(/[A-Za-z0-9_\-+/=.]{24,}/g, (run) => (/[A-Za-z]/.test(run) && /\d/.test(run) ? "..." : run));
   const line = hidden.replace(/\s+/g, " ").trim();
   return line.length > max ? `${line.slice(0, Math.max(0, max - 3))}...` : line;
@@ -136,6 +150,12 @@ export function checkConfigDir(
   if (!answer.writable) {
     return { id, label, status: "fail", detail: `${answer.path} cannot be written to.`, fix: `Make it writable by you, for example chmod 700 ${answer.path}.` };
   }
+  if (platform === "win32") {
+    return { id, label, status: "ok", detail: `${answer.path} exists and can be written.` };
+  }
+  if (answer.mode === undefined) {
+    return { id, label, status: "warn", detail: `Could not check who can read ${answer.path}.`, fix: `chmod 700 ${answer.path}` };
+  }
   if (opensToOthers(answer.mode, platform)) {
     return { id, label, status: "warn", detail: `${answer.path} can be read by other people on this computer.`, fix: `chmod 700 ${answer.path}` };
   }
@@ -183,10 +203,13 @@ export function checkLocks(
   return answers.map(({ name, holder, alive }): CheckResult => {
     const id = `lock-${name}`;
     const label = "Locks";
-    if (alive === "unknown") {
-      return { id, label, status: "ok", detail: `${name} is held on another machine.` };
+    if (holder === undefined) {
+      return { id, label, status: "warn", detail: `${name} could not be read; crosstune replaces it by itself when it is stale.`, fix: "Nothing to do unless it stays: then remove the file." };
     }
-    const who = holder !== undefined ? ` (process ${holder.pid})` : "";
+    if (alive === "unknown") {
+      return { id, label, status: "ok", detail: `${name} is held on another machine (${oneLine(holder.host, 60)}).` };
+    }
+    const who = ` (process ${holder.pid})`;
     return alive
       ? { id, label, status: "ok", detail: `${name} is held by a running process${who}.` }
       : { id, label, status: "warn", detail: `${name} was left by a process that has stopped${who}.`, fix: "Nothing to do: crosstune takes it over by itself." };
@@ -235,6 +258,15 @@ export function checkAccounts(
         if (account.endsAt === undefined) {
           return { id, label, status: "ok", detail: "Connected." };
         }
+        if (account.endsAt <= now.getTime()) {
+          return {
+            id,
+            label,
+            status: "warn",
+            detail: `${label}'s sign-in was due to end on ${dateOf(account.endsAt)}; sign in again.`,
+            fix: `Run crosstune login ${service}.`,
+          };
+        }
         const soon = account.endsAt - now.getTime() < ENDS_SOON_DAYS * DAY_MS;
         return soon
           ? { id, label, status: "warn", detail: `Connected, but the sign-in ends on ${dateOf(account.endsAt)}.`, fix: `Run crosstune login ${service}.` }
@@ -257,13 +289,13 @@ export function checkAccounts(
         return unsure(id, label, `the status ${oneLine(String(account.status), 40)} is not one it knows`);
     }
   });
-  if (answers.length > 0 && !answers.some((account) => account.status === "connected")) {
+  if (!answers.some((account) => account.status === "connected")) {
     results.unshift({
       id: "accounts",
       label: "Music services",
       status: "warn",
       detail: "No music service is connected.",
-      fix: "Run crosstune login, then the service's name.",
+      fix: "Run crosstune login.",
     });
   }
   return results;

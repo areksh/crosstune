@@ -49,7 +49,8 @@ describe("checkConfigDir", () => {
     ["not writable", { ...base, writable: false }, "linux", "fail"],
     ["readable by group", { ...base, mode: 0o750 }, "linux", "warn"],
     ["readable by others, on Windows", { ...base, mode: 0o777 }, "win32", "ok"],
-    ["no mode known", { ...base, mode: undefined }, "linux", "ok"],
+    ["no mode known, on Windows", { ...base, mode: undefined }, "win32", "ok"],
+    ["no mode known, elsewhere", { ...base, mode: undefined }, "linux", "warn"],
     ["a negative mode", { ...base, mode: -1 }, "linux", "warn"],
   ] as const)("%s is %s", (_name, answer, platform, status) => {
     expect(checkConfigDir(answer, platform).status).toBe(status);
@@ -57,6 +58,16 @@ describe("checkConfigDir", () => {
   it("tells what to run when too open, and what to do when missing", () => {
     expect(checkConfigDir({ ...base, mode: 0o755 }, "linux").fix).toBe("chmod 700 /home/x/.config/crosstune");
     expect(checkConfigDir({ ...base, exists: false }, "linux").fix).toContain("crosstune login");
+  });
+  it("without a known mode, says it could not tell who can read, and gives the chmod", () => {
+    const result = checkConfigDir({ ...base, mode: undefined }, "linux");
+    expect(result.detail).toBe("Could not check who can read /home/x/.config/crosstune.");
+    expect(result.fix).toBe("chmod 700 /home/x/.config/crosstune");
+  });
+  it("on Windows does not claim the folder is yours alone", () => {
+    const result = checkConfigDir({ ...base, mode: undefined }, "win32");
+    expect(result.detail).not.toContain("alone");
+    expect(result.detail).toContain("can be written");
   });
   it("a negative mode says it could not check", () => {
     expect(checkConfigDir({ ...base, mode: -1 }, "linux").detail).toMatch(/^Could not check: /);
@@ -114,9 +125,16 @@ describe("checkLocks", () => {
     expect(result?.detail).toContain(text);
     expect(result?.fix !== undefined).toBe(status === "warn");
   });
-  it("a lock with no readable holder is ok-ish: warn only when not alive", () => {
-    const [result] = checkLocks([{ name: "jobs.lock", alive: false }]);
+  it.each([true, false, "unknown"] as const)("a lock with no readable holder (alive=%s) is a warn", (alive) => {
+    const [result] = checkLocks([{ name: "jobs.lock", alive }]);
     expect(result?.status).toBe("warn");
+    expect(result?.detail).toBe("jobs.lock could not be read; crosstune replaces it by itself when it is stale.");
+    expect(result?.fix).toBeDefined();
+  });
+  it("names the holder's host when it is on another machine", () => {
+    const [result] = checkLocks([{ name: "jobs.lock", holder, alive: "unknown" }]);
+    expect(result?.status).toBe("ok");
+    expect(result?.detail).toContain("box");
   });
 });
 
@@ -169,6 +187,19 @@ describe("checkAccounts", () => {
     expect(results[2]?.detail).toContain("ECONNRESET");
     expect(results[2]?.detail).not.toContain("abc");
     expect(results[2]?.detail).not.toContain("\n");
+  });
+  it("an empty list is one warn line, with its fix", () => {
+    const results = checkAccounts([], NOW);
+    expect(results).toHaveLength(1);
+    expect(results[0]).toMatchObject({ status: "warn", detail: "No music service is connected.", fix: "Run crosstune login." });
+  });
+  it("a sign-in whose end has passed is a warn saying it was due", () => {
+    const endsAt = new Date(2026, 10, 20, 12).getTime();
+    const [result] = checkAccounts([a("qobuz", "connected", { endsAt })], NOW);
+    expect(result?.status).toBe("warn");
+    expect(result?.detail).toBe("QOBUZ's sign-in was due to end on 2026-11-20; sign in again.");
+    expect(result?.detail).not.toContain("ends on");
+    expect(result?.fix).toBe("Run crosstune login qobuz.");
   });
   it("adds one warn line first when nothing is connected", () => {
     const results = checkAccounts([a("qobuz", "signed-out"), a("tidal", "expired")], NOW);
@@ -414,6 +445,51 @@ describe("oneLine", () => {
   it("hides a long run of letters and digits, but not a short id or a long word", () => {
     expect(oneLine("id a1b2c3d4e5f6a7b8c9d0e1f2a3b4 end")).toBe("id ... end");
     expect(oneLine("internationalizationconfiguration is long")).toBe("internationalizationconfiguration is long");
+  });
+  it("hides a quoted value whole, up to its closing quote", () => {
+    expect(oneLine('{"password":"two words","x":"y"}')).toBe('{"password":"...","x":"y"}');
+    expect(oneLine("password='two words' next")).toBe("password='...' next");
+    expect(oneLine('token="a b c" ok')).toBe('token="..." ok');
+  });
+  it("hides an absolute path but its last segment", () => {
+    expect(oneLine("ENOENT: no such file or directory, open '/home/arek/.config/crosstune/session.json'")).toBe(
+      "ENOENT: no such file or directory, open '.../session.json'",
+    );
+    expect(oneLine("open /home/arek/.config/other/file now")).toBe("open .../file now");
+    expect(oneLine('cannot read "/home/arek/a b/c"')).not.toContain("home");
+    expect(oneLine("failed at C:\\Users\\arek\\notes\\a.json today")).toBe("failed at .../a.json today");
+    expect(oneLine("see /etc/hosts")).toBe("see .../hosts");
+  });
+  it("hides an email address but its domain", () => {
+    expect(oneLine("sent to bob.smith@example.com failed")).toBe("sent to ...@example.com failed");
+    expect(oneLine("mailto:a+b@mail.example.org.")).toBe("mailto:...@mail.example.org.");
+  });
+  it("hides what follows a scheme-less host", () => {
+    expect(oneLine("posting to ntfy.sh/mySecretTopicName failed")).toBe("posting to ntfy.sh/... failed");
+    expect(oneLine("api.example.co.uk/v1/x?y=1")).toBe("api.example.co.uk/...");
+  });
+  it("leaves word pairs, dates, fractions and service ids alone", () => {
+    for (const text of ["use and/or here", "status ok/partial", "on 2026/11/27 at 3/4 speed", "track qobuz:12345678 and tidal:99"]) {
+      expect(oneLine(text)).toBe(text);
+    }
+  });
+  it.each([
+    ["a".repeat(10_000)],
+    ["a.".repeat(5000)],
+    ["/a".repeat(5000)],
+    ["a@".repeat(5000)],
+    ["token=".repeat(1700)],
+    ["x".repeat(9990) + "@"],
+    ["https://" + "a".repeat(10_000)],
+    ["a/".repeat(5000)],
+    ["a1".repeat(5000) + " "],
+    ["C:\\" + "a\\".repeat(3000)],
+    ['password="' + "a".repeat(10_000)],
+    ["a.b.c.".repeat(1600)],
+  ])("is fast on a hostile string (%#)", (text) => {
+    const start = performance.now();
+    oneLine(text);
+    expect(performance.now() - start).toBeLessThan(50);
   });
   it("leaves an ordinary sentence with a playlist name and a short id alone", () => {
     const text = 'Could not read playlist "Summer Hits 2024" (id 12345) from Qobuz.';
