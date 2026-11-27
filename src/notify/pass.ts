@@ -85,12 +85,12 @@ export async function notifyAfterPass(
     return NOTHING;
   }
   const channels = deliverable(config.channels, deps.platform);
-  if (!config.events.digest) {
-    // Before the channels: a stamp left from before must not send at once when a channel is added later.
-    forgetDigest(deps);
-  }
   if (channels.length === 0) {
+    // ADR-0019: with no channel, nothing but the settings is read and nothing is written.
     return NOTHING;
+  }
+  if (!config.events.digest) {
+    forgetDigest(deps);
   }
   const own = await tellOwn(facts, deps, config, channels);
   if (config.events.digest) {
@@ -199,7 +199,11 @@ function takeDigestStep(deps: NotifyDeps, on: boolean, now: Date): boolean {
   return claim;
 }
 
-/** The event is off: forget when the summary was last sent or tried. Never throws. */
+/**
+ * The event is off: forget when the summary was last sent or tried, so
+ * switching it on again notes the time rather than sending at once. A read,
+ * and a write only when a stamp is left. Never throws.
+ */
 function forgetDigest(deps: NotifyDeps): void {
   if (deps.digest === undefined) {
     return;

@@ -640,31 +640,48 @@ describe("notifyAfterPass: the weekly digest", () => {
     expect(t.state().digestAt).toBe(slot(11, 30));
   });
 
-  it("forgets the stamp when switched off with no channel, so a channel added later notes and sends nothing at once", async () => {
+  it.each([
+    ["no channel", [] as Channel[], "linux"],
+    ["only a desktop channel where it cannot deliver", [desktop], "win32"],
+  ] as [string, Channel[], NodeJS.Platform][])("touches nothing but the settings with %s, whatever the digest event says (ADR-0019)", async (_, channels, platform) => {
+    for (const on of [false, true]) {
+      const { deps } = setup(channels, { sent: {}, digestAt: "2026-11-23T08:00:00.000Z", digestTriedAt: "2026-11-23T08:05:00.000Z" });
+      deps.platform = platform;
+      deps.config.mockReturnValue({ config: { ...DEFAULT_NOTIFY, channels, events: { ...DEFAULT_NOTIFY.events, digest: on } }, problems: [] });
+      const digest = vi.fn(() => ({ records: [], linked: new Set<string>(), attention: ["x"] }));
+      const gather = vi.fn(() => withConflict());
+      await expect(notifyAfterPass(gather, { ...deps, digest })).resolves.toEqual({ sent: 0, results: [] });
+      expect(deps.config).toHaveBeenCalledTimes(1);
+      expect(deps.state.load).not.toHaveBeenCalled();
+      expect(deps.state.update).not.toHaveBeenCalled();
+      expect(digest).not.toHaveBeenCalled();
+      expect(gather).not.toHaveBeenCalled();
+      expect(deps.send).not.toHaveBeenCalled();
+      expect(deps.warn).not.toHaveBeenCalled();
+    }
+  });
+
+  it("with the event off and a channel, writes only to clear a left-over stamp, once", async () => {
     const t = rig();
-    t.config.events.digest = true;
+    const update = vi.spyOn(t.deps.state, "update");
+    // No stamp: a read, no write.
     await t.pass(at(11, 24, 10, 0));
     await t.pass(at(11, 30, 8, 5));
-    expect(t.sentTitles).toEqual([DIGEST_TITLE]);
-
-    // The channels removed, then the event switched off.
-    const channels = [...t.config.channels];
-    t.config.channels.length = 0;
-    await t.pass(at(12, 1, 10, 0));
-    expect(t.state().digestAt).toBe(slot(11, 30));
-    t.config.events.digest = false;
-    await t.pass(at(12, 2, 10, 0));
-    expect(t.state().digestAt).toBeUndefined();
-    expect(t.state().digestTriedAt).toBeUndefined();
-
-    // On again, still with no channel; weeks later a channel is added.
+    expect(update).not.toHaveBeenCalled();
+    // A stamp left from when it was on: cleared once, not again at the next pass.
     t.config.events.digest = true;
-    await t.pass(at(12, 3, 10, 0));
-    t.config.channels.push(...channels);
-    await t.pass(at(12, 16, 10, 0));
-    expect(t.state().digestAt).toBe(at(12, 16, 10, 0).toISOString());
-    expect(t.sentTitles).toEqual([DIGEST_TITLE]);
-    expect(t.digest).toHaveBeenCalledTimes(1);
+    await t.pass(at(11, 30, 9, 0));
+    expect(t.state().digestAt).toBe(at(11, 30, 9, 0).toISOString());
+    update.mockClear();
+    t.config.events.digest = false;
+    await t.pass(at(11, 30, 9, 5));
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(t.state()).toEqual({ sent: {} });
+    await t.pass(at(11, 30, 9, 10));
+    await t.pass(at(12, 7, 8, 5));
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(t.digest).not.toHaveBeenCalled();
+    expect(t.send).not.toHaveBeenCalled();
   });
 
   it("is never asked for without a digest dependency or a channel", async () => {

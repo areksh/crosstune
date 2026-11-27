@@ -1288,7 +1288,8 @@ end), then the first 15 playlists, "and k more", and the totals. Its title is
 does not reach back that far. When no pass ran in those 7 days it says so, and
 is sent only if something needs attention (a sign-in that ended writes no
 pass). Switching it on never sends at once: the first one comes at the next
-Monday 08:00. If every channel fails it is tried again at a later pass, no
+Monday 08:00. (One exception: if it was switched off and on again while no
+channel was set up, a channel added later may get one at once.) If every channel fails it is tried again at a later pass, no
 more than once an hour; when two processes pass at once (a scheduler's
 `run-due` beside `serve`), only one sends it. It carries playlist names and
 counts only: no address, token or error text.
