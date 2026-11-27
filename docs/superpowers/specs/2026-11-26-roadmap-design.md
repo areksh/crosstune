@@ -408,7 +408,13 @@ It gains from C2 and C3 (the album and artist matchers, linked favourites).
 | F1 preferences (`settings.json`) | built on branch `never-list` (2026-11-26); ADR-0018 |
 | B1 never-list, with the Remove-artists offer | built on branch `never-list`; plan `docs/superpowers/plans/2026-11-26-never-list.md` |
 | B1 saved defaults | not started (its own plan) |
+| A1 artist-spread shuffle | built on branch `spread-shuffle`; plan `docs/superpowers/plans/2026-11-27-artists-apart-order.md` |
 | everything else | not started |
+
+A1 reuses the editor's "no artist twice in a row" arrangement after a shuffle
+rather than an even spacing. In a managed playlist where one artist has much of
+the playlist, its order can move a good deal when a track comes or goes; an
+order that is stable by construction is a possible follow-up.
 
 What building the never-list settled beyond this document (ADR-0018 has the
 reasons): a `/pattern/` typed into Remove artists goes onto the list as that

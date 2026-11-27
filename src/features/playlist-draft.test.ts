@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { seededRandom } from "./combine.js";
 import {
   addedIds,
   alreadyInIds,
@@ -305,9 +306,9 @@ describe("picking entries", () => {
 describe("shuffledApartIds", () => {
   it("shuffles the entries, then keeps artists apart in that order", () => {
     const entries = [1, 2, 3, 4, 5, 6].map((id) => entry(id, { artist: id <= 3 ? "A" : "B" }));
-    // A random source of 0 reverses nothing predictable, so check the outcome rather than the order.
-    for (const random of [() => 0, () => 0.99, Math.random]) {
-      const ids = shuffledApartIds(entries, random);
+    // The order depends on the seed, so check the outcome for several: every entry once, no artist twice in a row.
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const ids = shuffledApartIds(entries, seededRandom(seed));
       expect([...ids].sort()).toEqual([1, 2, 3, 4, 5, 6]);
       const artists = ids.map((id) => entries.find((e) => e.playlistTrackId === id)!.artist);
       artists.forEach((artist, i) => expect(artist).not.toBe(artists[i - 1]));

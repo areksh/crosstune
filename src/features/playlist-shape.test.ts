@@ -78,10 +78,11 @@ describe("orderGroups: spread", () => {
 });
 
 describe("isPlaylistOrder", () => {
-  it("accepts the three orders only", () => {
+  it("accepts the four orders only", () => {
     expect(isPlaylistOrder("by-artist")).toBe(true);
     expect(isPlaylistOrder("take-turns")).toBe(true);
     expect(isPlaylistOrder("shuffle")).toBe(true);
+    expect(isPlaylistOrder("spread")).toBe(true);
     expect(isPlaylistOrder("as-listed")).toBe(false);
     expect(isPlaylistOrder(undefined)).toBe(false);
   });

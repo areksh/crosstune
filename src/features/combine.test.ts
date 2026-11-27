@@ -194,6 +194,16 @@ describe("combineTracks: spread", () => {
     const out = ids([input("A", ...tracks)], { order: "spread", random: seededRandom(2) });
     expect([...out].sort()).toEqual([1, 2, 3, 4]);
   });
+
+  it("spread lets songs without an artist sit together when that is the only way to keep an artist apart", () => {
+    const none = (id: number) => ({ id, title: `T${id}` }) as Track;
+    const tracks = [air(1, "Air"), air(2, "Air"), none(3), none(4), none(5), none(6)];
+    const out = ids([input("A", ...tracks)], { order: "spread", random: seededRandom(2) });
+    expect([...out].sort()).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(adjacentAir(out, tracks)).toEqual([]);
+    // Two Airs can split four anonymous songs into at most three runs, so some two sit together.
+    expect(out.filter((id, i) => i > 0 && id > 2 && out[i - 1]! > 2).length).toBeGreaterThan(0);
+  });
 });
 
 describe("shuffle and seededRandom", () => {

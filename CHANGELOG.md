@@ -12,9 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An order that shuffles and keeps artists apart**: `spread`, shown as
   "Shuffle, artists apart" -- a shuffle with no artist twice in a row where the
   songs allow it. It is an `--order` of playlist from artists, similar artists,
-  combine and the combined and smart sources of managed playlists (where it stays
-  put as tracks come and go, as a shuffle does), has a radio or choice in each
-  of those on the web page, and is in the playlist editor's *Sort* menu.
+  combine and the combined and smart sources of managed playlists, has a radio
+  or choice in each of those on the web page, and is in the playlist editor's
+  *Sort* menu. In a managed playlist it gives the same order for the same
+  tracks and moves little as tracks come and go, unless one artist has much of
+  the playlist, when it can be reordered more; `shuffle` is the order that
+  stays put.
 
 - **A never-list**: artists, and words in song or album titles, that crosstune
   never adds when it chooses music for you. It applies to playlist from

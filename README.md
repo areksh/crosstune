@@ -894,12 +894,17 @@ npm run dev -- jobs create discovery "Air" "Bonobo" --artists-per-rotation 10 --
 ```
 
 Combined takes `--mode merge|only-first|common`, `--order
-sequential|interleave|shuffle|spread` (a shuffle that stays put as tracks come
-and go; `spread` also keeps an artist from playing twice in a row where the
-songs allow it, and stays put the same way), `--keep highest-quality|first` and `--exact-ids-only`, like
-[Combine](#commands); with `only-first` or `common`, a pass that cannot read
-every input fails and retries rather than guessing. Smart rules (all must hold):
-`--hires`/`--cd`, `--decades 1990s,2000s`, `--genres jazz,soul`,
+sequential|interleave|shuffle|spread`, `--keep highest-quality|first` and
+`--exact-ids-only`, like [Combine](#commands); with `only-first` or `common`,
+a pass that cannot read every input fails and retries rather than guessing.
+In a managed playlist `shuffle` is the order that stays put as tracks come and
+go. `spread` (a shuffle with no artist twice in a row where the songs allow it)
+gives the same order for the same tracks and moves little as tracks come and
+go, unless one artist has much of the playlist, when it can be reordered more.
+A smart source takes `--order
+as-listed|newest-favourited|newest-release|by-artist|shuffle|spread`, the last
+two as above. Smart rules (all must hold): `--hires`/`--cd`,
+`--decades 1990s,2000s`, `--genres jazz,soul`,
 `--favourited-within DAYS`, `--min-length`/`--max-length M:SS`. Discovery
 keeps the same picks all week (or day, `--rotation day`), skips songs in your
 favourites (`--keep-favourite-tracks` to include them) and does not repeat a
