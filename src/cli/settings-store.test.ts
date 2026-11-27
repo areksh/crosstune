@@ -101,4 +101,49 @@ describe("fileSettings", () => {
     expect(first.problems[0]).toMatch(/never\.artists: "\/\(\/"/);
     expect(fileSettings(dir).update((s) => s).problems).toEqual([]);
   });
+  describe("sections", () => {
+    it("reads and writes one section without touching the rest", () => {
+      const store = fileSettings(dir);
+      store.update((s) => ({ ...s, offerNeverAfterRemove: false }));
+      store.section("notify").update(() => ({ channels: [] }));
+      expect(store.section("notify").read()).toEqual({ channels: [] });
+      expect(store.read().settings.offerNeverAfterRemove).toBe(false);
+      store.update((s) => ({ ...s, neverInManaged: true })); // a settings write keeps the section
+      expect(store.section("notify").read()).toEqual({ channels: [] });
+      expect(store.read().settings.neverInManaged).toBe(true);
+      store.section("notify").update(() => undefined); // and it can be removed
+      expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"))).not.toHaveProperty("notify");
+      expect(store.section("notify").read()).toBeUndefined();
+    });
+    it("reads nothing, and writes nothing, from a directory without a file", () => {
+      expect(fileSettings(dir).section("notify").read()).toBeUndefined();
+      expect(existsSync(join(dir, "settings.json"))).toBe(false);
+    });
+    it("passes the section's current value to the change", () => {
+      const store = fileSettings(dir);
+      store.section("notify").update(() => ({ n: 1 }));
+      store.section("notify").update((raw) => ({ n: (raw as { n: number }).n + 1 }));
+      expect(store.section("notify").read()).toEqual({ n: 2 });
+    });
+    it("keeps the private mode of the file", () => {
+      fileSettings(dir).section("notify").update(() => ({ channels: [] }));
+      expect(statSync(join(dir, "settings.json")).mode & 0o777).toBe(0o600);
+    });
+    it.each(["never", "neverBase", "version", "offerNeverAfterRemove", "neverInManaged"])("refuses a section named %s", (name) => {
+      expect(() => fileSettings(dir).section(name)).toThrow(/own settings/);
+    });
+    it("never overwrites an unreadable file through a section", () => {
+      const path = join(dir, "settings.json");
+      writeFileSync(path, "{ not json");
+      const store = fileSettings(dir);
+      expect(() => store.section("notify").read()).toThrow(SettingsFileError);
+      expect(() => store.section("notify").update(() => ({ channels: [] }))).toThrow(SettingsFileError);
+      expect(readFileSync(path, "utf8")).toBe("{ not json");
+    });
+    it("does not include a section in what read() answers", () => {
+      const store = fileSettings(dir);
+      store.section("notify").update(() => ({ channels: [{ id: "00000001", type: "desktop" }] }));
+      expect(JSON.stringify(store.read())).not.toContain("channels");
+    });
+  });
 });

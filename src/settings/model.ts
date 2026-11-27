@@ -291,4 +291,16 @@ export interface SettingsStore {
    * they were made from: the bad values the write dropped from the file.
    */
   update(change: (settings: Settings) => Settings): SettingsRead;
+  /**
+   * One top-level key of the file that is not a setting (notifications keep
+   * theirs in `notify`), as the raw value: `undefined` when absent. `update`
+   * writes what `change` returns under the same lock and the same rules as
+   * the settings' own `update`, and `undefined` removes the key; a file that
+   * cannot be read is never written. Settings writes carry every section
+   * through unchanged, and `read()` never includes one.
+   *
+   * @throws {Error} if `name` is one of the store's own keys.
+   * @throws {SettingsFileError} from `read` and `update`, if the file cannot be used.
+   */
+  section(name: string): { read(): unknown; update(change: (raw: unknown) => unknown): void };
 }

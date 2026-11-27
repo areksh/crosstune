@@ -14,6 +14,34 @@ export class MemorySettings implements SettingsStore {
     return { settings: this.settings, problems: this.problems };
   }
 
+  /** Sections, by name: raw values kept beside the settings. */
+  sections = new Map<string, unknown>();
+
+  section(name: string): { read(): unknown; update(change: (raw: unknown) => unknown): void } {
+    if (["version", "never", "neverBase", "offerNeverAfterRemove", "neverInManaged"].includes(name)) {
+      throw new Error(`${name} is one of the settings' own settings, not a section`);
+    }
+    return {
+      read: () => {
+        if (this.failWith !== undefined) {
+          throw this.failWith;
+        }
+        return this.sections.get(name);
+      },
+      update: (change) => {
+        if (this.failWith !== undefined) {
+          throw this.failWith;
+        }
+        const next = change(this.sections.get(name));
+        if (next === undefined) {
+          this.sections.delete(name);
+        } else {
+          this.sections.set(name, next);
+        }
+      },
+    };
+  }
+
   /** As the file store: checked, and the read's problems are what the write drops. */
   update(change: (settings: Settings) => Settings): SettingsRead {
     const { settings, problems } = this.read();
