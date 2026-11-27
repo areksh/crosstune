@@ -8,6 +8,7 @@
  * format.ts).
  */
 
+import { publicDefault } from "../defaults.js";
 import { shortId, type PlaylistId } from "../../services/ids.js";
 import {
   describeResult,
@@ -514,7 +515,8 @@ function openForm(job: Job | undefined): void {
   editingArtists = undefined;
   void loadPlaylists();
   const source = job?.source;
-  const target = job?.target ?? { type: "created", isPublic: false };
+  // A new playlist takes the saved default; an existing job shows its own.
+  const target = job?.target ?? { type: "created", isPublic: publicDefault() };
   setRadio("managed-target", target.type);
   if (target.type === "adopted") {
     void selectIn("managed-target-playlist", target.playlistId);

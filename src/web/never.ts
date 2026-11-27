@@ -8,6 +8,7 @@
 import { neverCount } from "../features/never-list.js";
 import type { Settings } from "../settings/model.js";
 import { api } from "./api.js";
+import { setPreferredService } from "./service.js";
 
 interface SettingsResponse {
   settings: Settings;
@@ -53,6 +54,7 @@ export async function loadSettings(): Promise<void> {
   try {
     const read = await api<SettingsResponse>("GET", "/api/settings");
     current = read.settings;
+    setPreferredService(read.settings.defaults?.service ?? null);
     currentProblems = read.problems;
     loadError = undefined;
   } catch (error) {

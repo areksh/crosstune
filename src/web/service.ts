@@ -5,6 +5,7 @@
  */
 
 import { isServiceName, type ServiceName } from "../services/names.js";
+import { fallbackService } from "../ui/defaults.js";
 import type { Tab } from "../ui/library.js";
 
 const STORAGE_KEY = "crosstune:service";
@@ -24,9 +25,31 @@ function readStored(): Choice | undefined {
 /** The choice as this page loaded it; another tab's later choice does not reach it. */
 let chosen: Choice | undefined = readStored();
 
-/** The service this page works on: read once per page load. */
+/**
+ * The saved default service ("Open tools on"), as the settings first read it:
+ * a later change applies when the page is next loaded, as views load once.
+ */
+let preferred: ServiceName | null = null;
+let preferredKnown = false;
+
+export function setPreferredService(service: ServiceName | null): void {
+  if (!preferredKnown) {
+    preferred = service;
+    preferredKnown = true;
+  }
+}
+
+export function preferredService(): ServiceName | null {
+  return preferred;
+}
+
+/**
+ * The service this page works on: the remembered one, read once per page load;
+ * with none remembered, the saved default when it is connected, so every call
+ * names the service it means (the server's own first is not relied on).
+ */
 export function chosenService(): Choice | undefined {
-  return chosen;
+  return chosen ?? (preferred !== null && connected.includes(preferred) ? preferred : undefined);
 }
 
 /** Remember the choice (for this page and the next load); undefined for the first that is connected. */
@@ -53,12 +76,33 @@ export function connectedServices(): readonly ServiceName[] {
 
 export function setConnectedServices(services: readonly ServiceName[]): void {
   connected = services;
+  known = true;
+  for (const listener of knownListeners.splice(0)) {
+    listener();
+  }
+}
+
+let known = false;
+const knownListeners: Array<() => void> = [];
+
+/**
+ * Run `listener` once the connected services and the saved default service are
+ * known (at once if they already are). A call made sooner would name no
+ * service, and the server would answer for its own first, not the one the page
+ * settles on.
+ */
+export function onServicesKnown(listener: () => void): void {
+  if (known) {
+    listener();
+  } else {
+    knownListeners.push(listener);
+  }
 }
 
 /** The one service the page works on: the remembered one if connected, else the first. */
 export function workingService(): ServiceName | undefined {
   const chosen = chosenService();
-  return connected.find((service) => service === chosen) ?? connected[0];
+  return connected.find((service) => service === chosen) ?? fallbackService(connected, preferred);
 }
 
 const TAB_KEY = "crosstune:tab";

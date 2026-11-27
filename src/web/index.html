@@ -2439,6 +2439,45 @@
             which albums you are looking at. While this is off, covers are drawn from
             the album's or playlist's name, and nothing leaves this computer.
           </p>
+          <h2 class="settings-head">Defaults</h2>
+          <p class="hint">
+            Answers crosstune uses when you do not give one: they fill the forms of the
+            tools that make a new playlist, and the command line's flags
+            (<code>crosstune settings</code>). A form you change by hand, a copy between
+            services, a linked or managed playlist and a scheduled run keep their own.
+          </p>
+          <p id="defaults-error" class="error" hidden></p>
+          <div class="filter-grid">
+            <label class="field field-inline">
+              <span>Of duplicates, keep the</span>
+              <select id="defaults-keep"></select>
+            </label>
+            <label class="field field-inline">
+              <span>then, if equal, the</span>
+              <select id="defaults-keep-then"></select>
+            </label>
+            <label class="field field-inline">
+              <span>Fit new playlists to</span>
+              <select id="defaults-fit"></select>
+            </label>
+            <label class="field field-inline">
+              <span>Open tools on</span>
+              <select id="defaults-service" aria-describedby="defaults-service-hint"></select>
+            </label>
+          </div>
+          <label class="checkbox">
+            <input id="defaults-public" type="checkbox" />
+            Make new playlists public
+          </label>
+          <p id="defaults-service-hint" class="hint">
+            The service a tool that works on one service opens on when the page shows all
+            of them or none is remembered; it takes effect when the page is next loaded.
+            The command line's library commands work on Qobuz only.
+          </p>
+          <div class="actions">
+            <button id="defaults-save" type="button">Save defaults</button>
+          </div>
+          <p id="defaults-result" class="result" role="status" hidden></p>
           <h2 class="settings-head">Never-list</h2>
           <p class="hint">
             Artists, and words in song or album titles, that crosstune never adds

@@ -25,12 +25,15 @@ import { VIEW_SHOWN } from "./route-state.js";
 import { initFavouritesView } from "./playlist-page.js";
 import { attentionBadge, linkAttention } from "../sync/wording.js";
 import { accountNotices, linkNotices, showNotices, type Notice } from "./notices.js";
-import { chosenService, connectedServices, rememberService, setConnectedServices, workingService } from "./service.js";
+import { chosenService, connectedServices, preferredService, rememberService, setConnectedServices, workingService } from "./service.js";
+import { fallbackService } from "../ui/defaults.js";
+import { initDefaults } from "./defaults.js";
 import { workingNotice } from "../ui/working-service.js";
 import { initAccountsView } from "./views/accounts.js";
 import { initBackupView } from "./views/backup.js";
 import { initNotificationsView } from "./views/notifications.js";
 import { initSettingsView } from "./views/settings.js";
+import { initDefaultsSettings } from "./views/defaults-settings.js";
 import { loadSettings } from "./never.js";
 import { initAlbumsView } from "./views/albums.js";
 import { initCombineView } from "./views/combine.js";
@@ -122,7 +125,7 @@ function route(stay?: () => void): void {
 }
 
 /** Read the accounts: which services the frame offers, and what needs attention. */
-async function loadAccounts(): Promise<void> {
+async function loadAccounts(settingsRead: Promise<void>): Promise<void> {
   let accounts: AccountView[];
   try {
     ({ accounts } = await api<{ accounts: AccountView[] }>("GET", "/api/accounts"));
@@ -131,15 +134,18 @@ async function loadAccounts(): Promise<void> {
     return;
   }
   const connected = accounts.filter((account) => account.status === "connected");
+  // The saved default service decides where the page falls back to: known before the views are told.
+  await settingsRead;
   setConnectedServices(connected.map((account) => account.service));
   initShell(connected.map((account) => account.service));
   askAboutArtwork(connected.length);
   initLibrary(connected.map((account) => account.service));
   const all = chosenService() === "all" && connected.length > 1;
-  const chosen = connected.find((account) => account.service === chosenService()) ?? connected[0];
-  if (!all && chosen?.service !== chosenService()) {
+  const fallback = fallbackService(connected.map((account) => account.service), preferredService());
+  const chosen = connected.find((account) => account.service === chosenService())?.service ?? fallback;
+  if (!all && chosen !== chosenService()) {
     // The remembered service is not connected: say so by falling back visibly.
-    rememberService(chosen?.service);
+    rememberService(chosen);
   }
   notices = accountNotices(accounts);
   renderNotices();
@@ -160,7 +166,7 @@ function renderNotices(): void {
   const decided =
     ((where.kind === "playlist" || where.kind === "favourites" || where.kind === "all") && where.tool !== undefined) ||
     (where.kind === "new" && currentTab() !== "all");
-  const working = workingNotice(chosenService(), connectedServices(), decided || ALL_VIEWS.includes(currentView()));
+  const working = workingNotice(chosenService(), connectedServices(), decided || ALL_VIEWS.includes(currentView()), preferredService());
   const one: Notice[] =
     working === undefined
       ? []
@@ -227,10 +233,14 @@ initLinksView();
 initHistoryView();
 initAccountsView();
 initSettingsView();
+initDefaultsSettings();
 initNotificationsView();
 initBackupView();
-// Not waited for: the page works without the settings; the tick-boxes appear when they are read.
-void loadSettings();
+// The fields the defaults fill are filled when the settings are read.
+initDefaults();
+// The accounts wait for the read (the saved default service decides where the page falls back to);
+// it never fails, so the page works without the settings.
+const settingsRead = loadSettings();
 initLastChange();
 // A new playlist is made on the tab's service: a tab change moves the tool there
 // (staying, if asked, puts the tab back).
@@ -252,7 +262,7 @@ window.addEventListener(LINKS_CHANGED, (event) => showLinks((event as CustomEven
 // Not available, or failing: no notices from links, and nothing else changes.
 void fetchLinks().then(showLinks, () => undefined);
 // The views load once the services are known, as they name them.
-void loadAccounts().finally(() => {
+void loadAccounts(settingsRead).finally(() => {
   lastTab = currentTab();
   window.addEventListener("hashchange", () => route());
   route();

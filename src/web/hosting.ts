@@ -13,7 +13,7 @@ import { serviceOf } from "../services/ids.js";
 import { SERVICE_LABELS, type ServiceName } from "../services/names.js";
 import { coverBackground, generatedCover, glowBackground } from "../ui/cover-art.js";
 import { parseRoute, routeHash, viewOf, type Route } from "../ui/routes.js";
-import { hostingDecision } from "../ui/hosting-decision.js";
+import { hostingDecision, newToolService } from "../ui/hosting-decision.js";
 import { sourceToolFill, toolLabel, type Fill, type Source } from "../ui/tools.js";
 import { artworkInto, tintFromCover } from "./artwork.js";
 import { writesInFlight } from "./api.js";
@@ -21,7 +21,7 @@ import { openDialog } from "./dialog.js";
 import { el } from "./dom.js";
 import { knownPlaylist, LIBRARY_LOADED } from "./library.js";
 import { applyPrefill, storePrefill } from "./prefill.js";
-import { chosenService, connectedServices, rememberService } from "./service.js";
+import { chosenService, connectedServices, preferredService, rememberService } from "./service.js";
 import { currentTab } from "./shell.js";
 import { editorHasUnsaved } from "./views/playlist-editor.js";
 
@@ -74,10 +74,16 @@ function hostedBy(route: Route): Hosted | undefined {
       };
     }
     case "new": {
-      const tab = currentTab();
       return {
-        // Under "All", Combine works on all of them; other tools on the page's own choice.
-        service: tab !== "all" ? tab : route.tool === "combine" ? "all" : undefined,
+        // Under "All", Combine works on all of them; other tools on the page's own choice
+        // (the saved default service when the page shows all of them).
+        service: newToolService({
+          tab: currentTab(),
+          tool: route.tool,
+          connected: connectedServices(),
+          ...(chosenService() !== undefined && { remembered: chosenService() }),
+          preferred: preferredService(),
+        }),
         back: "#/",
         name: "New playlist",
         title: toolLabel(route.tool),
@@ -186,6 +192,7 @@ export function prepareHosting(route: Route, stay: () => void = () => history.ba
     ...(hosted.service !== undefined && { target: hosted.service }),
     ...(chosenService() !== undefined && { remembered: chosenService() }),
     connected: connectedServices(),
+    preferred: preferredService(),
     ...(hostedHere.has(view) && { lastHere: hostedHere.get(view) }),
     hash: location.hash,
   });

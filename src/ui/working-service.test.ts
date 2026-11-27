@@ -26,4 +26,14 @@ describe("workingNotice", () => {
     expect(workingNotice("qobuz", ["qobuz"], false)).toBeUndefined();
     expect(workingNotice(undefined, [], false)).toBeUndefined();
   });
+
+  it("falls back to the preferred service, when connected, rather than the first", () => {
+    expect(workingNotice(undefined, ["qobuz", "tidal"], false, "tidal")).toEqual({ text: "This works on TIDAL.", switchTo: ["qobuz"] });
+    expect(workingNotice("spotify", ["qobuz", "tidal"], false, "tidal")).toEqual({ text: "This works on TIDAL.", switchTo: ["qobuz"] });
+  });
+
+  it("lets a remembered service win over the preferred one, and ignores one that is not connected", () => {
+    expect(workingNotice("qobuz", ["qobuz", "tidal"], false, "tidal")).toEqual({ text: "This works on Qobuz.", switchTo: ["tidal"] });
+    expect(workingNotice(undefined, ["qobuz", "tidal"], false, "spotify")).toEqual({ text: "This works on Qobuz.", switchTo: ["tidal"] });
+  });
 });

@@ -17,6 +17,7 @@ import { el, setStep, showError } from "../dom.js";
 import { trackRow } from "../tracks.js";
 import { describeTransfer, Destination, reviewTransfer, sendPicks } from "../transfer.js";
 import { keepUpdated } from "./managed.js";
+import { onServicesKnown } from "../service.js";
 
 type Source = { type: "favourites" } | { type: "playlist"; playlistId: PlaylistId };
 
@@ -77,7 +78,8 @@ export function initCombineView(): void {
   for (const radio of document.querySelectorAll('input[name="combine-target"]')) {
     radio.addEventListener("change", onTargetChange);
   }
-  void loadPlaylists();
+  // Which service it lists is settled once the accounts are read.
+  onServicesKnown(() => void loadPlaylists());
   window.addEventListener(VIEW_SHOWN, (event) => {
     if ((event as CustomEvent<string>).detail === "combine") {
       wantSources = true;

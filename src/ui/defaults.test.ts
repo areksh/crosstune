@@ -1,0 +1,95 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import type { Defaults } from "../settings/model.js";
+import { fallbackService, fieldValues, fitOptions, FIT_FIELDS, KEEP_FIELDS, mayFill, PUBLIC_FIELDS } from "./defaults.js";
+
+const page = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+const none: Defaults = { keep: [], publicPlaylists: false, fitMinutes: null, service: null };
+
+describe("the fields the defaults fill", () => {
+  it("each exists exactly once in the page", () => {
+    for (const id of [...PUBLIC_FIELDS, ...FIT_FIELDS, KEEP_FIELDS.first, KEEP_FIELDS.then]) {
+      expect(page.split(`id="${id}"`).length - 1, id).toBe(1);
+    }
+  });
+
+  it("the public ones are tick boxes and the fit ones are selects", () => {
+    for (const id of PUBLIC_FIELDS) {
+      expect(page, id).toMatch(new RegExp(`<input id="${id}" type="checkbox"`));
+    }
+    for (const id of [...FIT_FIELDS, KEEP_FIELDS.first, KEEP_FIELDS.then]) {
+      expect(page, id).toMatch(new RegExp(`<select id="${id}"`));
+    }
+  });
+});
+
+describe("fieldValues", () => {
+  it("with no defaults unticks every public box and sets no select", () => {
+    const { checked, values } = fieldValues(none);
+    expect(Object.keys(checked).sort()).toEqual([...PUBLIC_FIELDS, "health-orphans-public"].sort());
+    expect(Object.values(checked).every((on) => on === false)).toBe(true);
+    expect(values).toEqual({});
+  });
+
+  it("the public default ticks every public box, including the one made in code", () => {
+    const { checked } = fieldValues({ ...none, publicPlaylists: true });
+    expect(Object.values(checked).every((on) => on === true)).toBe(true);
+    expect(checked["playlist-public"]).toBe(true);
+    expect(checked["health-orphans-public"]).toBe(true);
+  });
+
+  it("the fit default sets every fit select to the minutes", () => {
+    const { values } = fieldValues({ ...none, fitMinutes: 60 });
+    expect(values).toEqual({ "playlist-fit": "60", "album-fit": "60", "similar-fit": "60" });
+  });
+
+  it("the keep default sets the two selects, the second to none when only one is saved", () => {
+    expect(fieldValues({ ...none, keep: ["highest-quality", "oldest"] }).values).toEqual({
+      "dedup-keep": "highest-quality",
+      "dedup-keep-then": "oldest",
+    });
+    expect(fieldValues({ ...none, keep: ["last-added"] }).values).toEqual({ "dedup-keep": "last-added", "dedup-keep-then": "" });
+  });
+
+  it("the service default fills no field", () => {
+    expect(fieldValues({ ...none, service: "tidal" })).toEqual(fieldValues(none));
+  });
+});
+
+describe("fitOptions", () => {
+  const offered = ["", "30", "45", "60", "80", "120"];
+  it("offers nothing when the length is offered or none is saved", () => {
+    expect(fitOptions(offered, 60)).toBeUndefined();
+    expect(fitOptions(offered, null)).toBeUndefined();
+  });
+  it("adds an option for a saved length the tools do not offer", () => {
+    expect(fitOptions(offered, 75)).toEqual({ value: "75", label: "About 75 minutes" });
+  });
+});
+
+describe("mayFill", () => {
+  it("fills a field the person has not touched", () => {
+    expect(mayFill("playlist-public", false)).toBe(true);
+  });
+  it("leaves a touched field alone", () => {
+    expect(mayFill("playlist-public", true)).toBe(false);
+  });
+  it("leaves alone the managed form's tick, which the form sets each time it opens", () => {
+    expect(mayFill("managed-public", false)).toBe(false);
+  });
+});
+
+describe("fallbackService", () => {
+  it("is the preferred service when it is connected", () => {
+    expect(fallbackService(["qobuz", "tidal"], "tidal")).toBe("tidal");
+  });
+  it("is the first connected when the preferred one is not", () => {
+    expect(fallbackService(["qobuz", "tidal"], "spotify")).toBe("qobuz");
+  });
+  it("is the first connected when none is preferred", () => {
+    expect(fallbackService(["tidal", "qobuz"], null)).toBe("tidal");
+  });
+  it("is nothing when none is connected", () => {
+    expect(fallbackService([], "tidal")).toBeUndefined();
+  });
+});

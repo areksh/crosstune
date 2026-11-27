@@ -13,7 +13,8 @@ import type { ServiceName } from "../services/names.js";
 import { api, type Playlist, type Track } from "./api.js";
 import { openDialog } from "./dialog.js";
 import { el } from "./dom.js";
-import { chosenService, connectedServices } from "./service.js";
+import { fallbackService } from "../ui/defaults.js";
+import { chosenService, connectedServices, preferredService } from "./service.js";
 import { songLine } from "../ui/song-line.js";
 import { choiceList } from "./song-choice.js";
 
@@ -89,7 +90,7 @@ export function describeTransfer(to: ServiceName, name: string, result: Transfer
 /** The service the page is on; with all of them shown, the first connected. */
 export function homeService(): ServiceName | undefined {
   const chosen = chosenService();
-  return chosen === undefined || chosen === "all" ? connectedServices()[0] : chosen;
+  return chosen === undefined || chosen === "all" ? fallbackService(connectedServices(), preferredService()) : chosen;
 }
 
 /** A new playlist, or one of the user's, as a tool's commit bar chooses. */

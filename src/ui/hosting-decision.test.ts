@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hostingDecision } from "./hosting-decision.js";
+import { hostingDecision, newToolService } from "./hosting-decision.js";
 
 const base = { connected: ["qobuz", "tidal"] as const, hash: "#/p/1/repeats" };
 
@@ -56,5 +56,46 @@ describe("hostingDecision", () => {
 
   it("leaves the page's service alone when the tool names none", () => {
     expect(hostingDecision({ ...base, remembered: "all" })).toEqual({ kind: "show", fill: true });
+  });
+
+  describe("with a preferred service", () => {
+    it("shows a one-service tool on the preferred service when nothing is remembered, without a reload", () => {
+      expect(hostingDecision({ ...base, target: "tidal", preferred: "tidal" })).toEqual({ kind: "show", fill: true });
+      // The page that results remembers it: still shown, no loop.
+      expect(hostingDecision({ ...base, target: "tidal", remembered: "tidal", preferred: "tidal" })).toEqual({ kind: "show", fill: true });
+    });
+
+    it("is as today when the preferred service is not connected", () => {
+      expect(hostingDecision({ ...base, target: "qobuz", preferred: "spotify" })).toEqual({ kind: "show", fill: true });
+      expect(hostingDecision({ ...base, target: "tidal", preferred: "spotify" })).toEqual({ kind: "switch", to: "tidal" });
+    });
+
+    it("lets a remembered service win over the preferred one", () => {
+      expect(hostingDecision({ ...base, target: "qobuz", remembered: "qobuz", preferred: "tidal" })).toEqual({ kind: "show", fill: true });
+      expect(hostingDecision({ ...base, target: "tidal", remembered: "qobuz", preferred: "tidal" })).toEqual({ kind: "switch", to: "tidal" });
+    });
+
+    it("on all services, a route naming a service still goes to it", () => {
+      expect(hostingDecision({ ...base, target: "qobuz", remembered: "all", preferred: "tidal" })).toEqual({ kind: "switch", to: "qobuz" });
+    });
+  });
+});
+
+describe("newToolService", () => {
+  const both = ["qobuz", "tidal"] as const;
+  it("is the tab's service when it is one", () => {
+    expect(newToolService({ tab: "qobuz", tool: "artists", connected: both, remembered: "all", preferred: "tidal" })).toBe("qobuz");
+  });
+  it("is every service for Combine under All", () => {
+    expect(newToolService({ tab: "all", tool: "combine", connected: both, preferred: "tidal" })).toBe("all");
+  });
+  it("is the preferred service for a one-service tool when the page is on all of them", () => {
+    expect(newToolService({ tab: "all", tool: "artists", connected: both, remembered: "all", preferred: "tidal" })).toBe("tidal");
+  });
+  it("leaves the page's service alone otherwise", () => {
+    expect(newToolService({ tab: "all", tool: "artists", connected: both, remembered: "all" })).toBeUndefined();
+    expect(newToolService({ tab: "all", tool: "artists", connected: both, remembered: "all", preferred: "spotify" })).toBeUndefined();
+    expect(newToolService({ tab: "all", tool: "artists", connected: both, remembered: "qobuz", preferred: "tidal" })).toBeUndefined();
+    expect(newToolService({ tab: "all", tool: "artists", connected: ["qobuz"], remembered: "all", preferred: "qobuz" })).toBeUndefined();
   });
 });

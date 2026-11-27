@@ -1278,6 +1278,62 @@ the other jobs run as usual. A single bad value is left out and reported
 (`settings` and the Settings page list it); the next change saved drops it
 from the file, and says so.
 
+#### Defaults
+
+Defaults are the answers you would otherwise give each time. They are kept in
+`settings.json` (set them here or in *Settings* in the web UI), and apply only
+where you could have given the answer yourself.
+
+```sh
+# Show them (with the never-list), set them, clear one
+npm run dev -- settings
+npm run dev -- settings default keep highest-quality,oldest   # one or two strategies; `none` clears
+npm run dev -- settings default public on                     # new playlists public; off is the default
+npm run dev -- settings default fit 60                        # minutes, 1 to 1440; `none` clears
+npm run dev -- settings default service tidal                 # `none` clears
+
+# Say "not this time" for one run
+npm run dev -- playlist-from-artists --name "Mix" --private --no-fit "Air"
+```
+
+- **keep** is the Deduplicator's chain: `deduplicate` takes it as `--keep`, and
+  the web page's two *Keep the* boxes start with it. It is not used by
+  `combine`, `backup` or `jobs create` (their `--keep` means something else),
+  nor by a tidy-up job, which stores its own.
+- **public** adds `--public` to every command that makes a new playlist:
+  `playlist-from-artists`, `playlist-from-albums`, `similar-artists` (with
+  `--name`, not `--playlist`), `combine`, `stats --decade-playlist`,
+  `health --orphans-playlist`, `split`, `word-play` (not with `--add-to`),
+  `new-releases --name`, `import --new-playlist` and `jobs create` (a new
+  playlist, not `--into` and not a tidy-up). The web forms' *Public* ticks
+  start ticked, and so does a new managed playlist's. Note that the three
+  playlist builders (from artists, from albums, similar artists) write without
+  an `--apply` step, so with this on their playlists are public at once; give
+  `--private` to keep one private.
+- **fit** adds `--fit <minutes>` to the same builders, to `jobs create`, and
+  to the web *Fit to length* boxes (a length the box does not list is added to
+  it).
+- **service** is for the web page: where a tool that works on one service
+  opens when the page shows all of them or none is remembered, falling back to
+  the first connected if that one is not. A service you remembered in this
+  browser wins over it, and it takes effect when the page is next loaded. The
+  command line's library commands work on Qobuz only, so it has no effect
+  there.
+
+A flag you give always wins: `--public`, `--fit` and `--keep` are used as
+given, `--private` and `--no-fit` say not this time (`--private` with
+`--public`, or `--no-fit` with `--fit`, is refused; so is either on a command
+that takes no such flag). When a default is applied, one line on stderr says
+so (`Using your saved defaults: --public, --fit 60`); it is left out of
+`--json` output. Defaults are never applied to a scheduled pass, an existing
+managed playlist, a copy between services, a linked playlist or a restore: those
+keep their own values. If `settings.json` cannot be read, the command goes on
+without defaults and says so on stderr.
+
+In the web UI, saving *Defaults* in *Settings* fills the forms at once, without a
+reload. A box you changed by hand is left alone, and a new managed playlist's
+form takes the defaults while an existing one shows its own.
+
 #### Notifications
 
 After each scheduled pass -- `run-due`, or the ticker in `serve` -- crosstune can
@@ -1427,7 +1483,7 @@ concerns one service.
 | `links.json`, `links-state/` | linked playlists and the state of each |
 | `jobs.json`, `jobs-state/`, `jobs-runs.jsonl`, `jobs-global.json` | managed playlists and tidy-ups, each one's state, the run log, and flags that stop every job |
 | `matches.json` | the matches you chose when copying between services |
-| `settings.json` | the never-list and the switches around it (see [Settings and the never-list](#settings-and-the-never-list)), the notification channels and event switches, whose addresses and tokens are never shown (see [Notifications](#notifications)), and the scheduled backup's settings |
+| `settings.json` | the never-list and the switches around it (see [Settings and the never-list](#settings-and-the-never-list)), your [defaults](#defaults), the notification channels and event switches, whose addresses and tokens are never shown (see [Notifications](#notifications)), and the scheduled backup's settings |
 | `notify-state.json` | which notices have been told and when, so a problem that lasts is told once and then weekly |
 | `upkeep-state.json` | what the scheduled backup last did and when it is next due (the backup's own settings are in `settings.json`) |
 | `history.jsonl` | History, for undo |
@@ -1549,6 +1605,10 @@ and every day or week with the time (see
 [A scheduled backup](#commands)): *Save*, *Turn off* (the files stay), and
 *Back up now*, with when it last ran, what it did for each service and when it
 next runs.
+
+*Settings* also has *Defaults* (see [Defaults](#defaults)): which copy of a
+duplicate to keep, whether new playlists are public, a length to fit them to
+and the service tools open on, with one *Save defaults* button.
 
 *Settings* also holds the never-list (see
 [Settings and the never-list](#settings-and-the-never-list)): one artist,

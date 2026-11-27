@@ -10,6 +10,7 @@
  * src/features/health.ts.
  */
 
+import { publicDefault } from "../defaults.js";
 import type { HealthReport } from "../../features/health.js";
 import type { PlaylistId, TrackId } from "../../services/ids.js";
 import {
@@ -366,6 +367,8 @@ function orphansControls(node: HTMLElement, trackIds: readonly TrackId[]): HTMLE
   publicTick.className = "checkbox";
   const isPublic = document.createElement("input");
   isPublic.type = "checkbox";
+  // Made in code, so the saved default is applied here (the page fills only what the markup holds).
+  isPublic.checked = publicDefault();
   publicTick.append(isPublic, " Public");
   const button = document.createElement("button");
   button.type = "button";

@@ -80,8 +80,8 @@ Layers, dependencies pointing downwards only:
   or only writes with `--apply`. Matching across services is `match.ts`
   (ISRC, then name; remembered choices; ADR-0012). Resolve fan-out goes through
   `mapWithConcurrency` (`concurrency.ts`), which preserves input order.
-- `src/settings/` -- the pure settings model (the never-list and two
-  switches; ADR-0018); the file is `src/cli/settings-store.ts`.
+- `src/settings/` -- the pure settings model (the never-list, two
+  switches and the saved defaults -- keep, public, fit, service; ADR-0018); the file is `src/cli/settings-store.ts`.
 - `src/notify/` -- what a scheduled pass tells the user (ADR-0019): `noticesOf`
   turns a pass's facts into notices with stable keys, `toSend` keeps a standing
   problem to once and then weekly (`notify-state.json`), `messageOf` and
