@@ -1202,17 +1202,19 @@ export async function collectCollection(
 export interface BackupOptions {
   now?: () => Date;
   /**
-   * The signed-in user. With it, a playlist is read only when it is the
-   * user's: no owner given, this one, or collaborative; the others are listed
-   * in `followed` (a service may not let them be read), and the backup names
-   * the account. Without it every playlist listed is read, as before.
+   * The signed-in user, or the users of several services backed up at once.
+   * With it, a playlist is read only when it is the user's: no owner given,
+   * one of these, or collaborative; the others are listed in `followed` (a
+   * service may not let them be read). The backup names the account only when
+   * there is exactly one owner. Without it every playlist listed is read, as
+   * before.
    */
-  owner?: UserId;
+  owner?: UserId | ReadonlySet<UserId>;
 }
 
 /** Whether a playlist is the user's own or one the user shares in. */
-function isOwnPlaylist(playlist: Playlist, owner: UserId): boolean {
-  return playlist.ownerId === undefined || playlist.ownerId === owner || playlist.isCollaborative === true;
+function isOwnPlaylist(playlist: Playlist, owners: ReadonlySet<UserId>): boolean {
+  return playlist.ownerId === undefined || owners.has(playlist.ownerId) || playlist.isCollaborative === true;
 }
 
 /**
@@ -1225,17 +1227,19 @@ export async function buildBackup(
   options: (() => Date) | BackupOptions = {},
 ): Promise<LibraryBackup> {
   const { now = () => new Date(), owner } = typeof options === "function" ? { now: options } : options;
+  const owners: ReadonlySet<UserId> | undefined = owner === undefined || typeof owner !== "string" ? owner : new Set([owner]);
+  const account = owners?.size === 1 ? [...owners][0] : undefined;
   const [tracks, albums, artists, listed] = await Promise.all([
     client.getFavoriteTracks(),
     client.getFavoriteAlbums(),
     client.getFavoriteArtists(),
     client.getUserPlaylists(),
   ]);
-  const playlists = owner === undefined ? listed : listed.filter((playlist) => isOwnPlaylist(playlist, owner));
+  const playlists = owners === undefined ? listed : listed.filter((playlist) => isOwnPlaylist(playlist, owners));
   const followed: FollowedPlaylist[] =
-    owner === undefined
+    owners === undefined
       ? []
-      : listed.filter((playlist) => !isOwnPlaylist(playlist, owner)).map((playlist) => ({ id: String(playlist.id), name: playlist.name }));
+      : listed.filter((playlist) => !isOwnPlaylist(playlist, owners)).map((playlist) => ({ id: String(playlist.id), name: playlist.name }));
   const exportPlaylists: ExportPlaylist[] = [];
   for (const playlist of playlists) {
     const playlistTracks = await client.getPlaylistTracks(playlist.id);
@@ -1247,7 +1251,7 @@ export async function buildBackup(
   return {
     formatVersion: BACKUP_FORMAT_VERSION,
     exportedAt: now().toISOString(),
-    ...(owner !== undefined && { account: { id: String(owner) } }),
+    ...(account !== undefined && { account: { id: String(account) } }),
     favourites: {
       tracks: tracks.map(toExportTrack),
       albums: albums.map(toExportAlbum),

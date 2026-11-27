@@ -553,7 +553,7 @@ async function route(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
     return upgradeCommit(req.body, deps);
   }
   if (req.method === "POST" && req.path === "/api/export") {
-    return exportData(req.body, deps);
+    return exportData(req.body, deps, req.headers.service === ALL_SERVICES);
   }
   if (req.method === "POST" && req.path === "/api/import/resolve") {
     return importResolve(req.body, deps);
@@ -990,7 +990,7 @@ async function upgradeCommit(body: unknown, deps: ApiDeps): Promise<ApiResponse>
  * and a suggested filename for the browser to download. Every playlist at once
  * comes back as a zip download (a file per playlist) instead.
  */
-async function exportData(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
+async function exportData(body: unknown, deps: ApiDeps, allServices: boolean): Promise<ApiResponse> {
   const input = parseExportInput(body);
   if (!input.ok) {
     return { status: 400, body: { error: input.error } };
@@ -1009,7 +1009,9 @@ async function exportData(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
     };
   }
   if (source.type === "account") {
-    const backup = await buildBackup(deps.service, deps.ownerId === undefined ? {} : { owner: deps.ownerId });
+    // On every service at once, the playlists of each signed-in account are the user's.
+    const owner = allServices && deps.ownerIds !== undefined && deps.ownerIds.size > 0 ? deps.ownerIds : deps.ownerId;
+    const backup = await buildBackup(deps.service, owner === undefined ? {} : { owner });
     return {
       status: 200,
       body: {

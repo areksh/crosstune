@@ -1186,6 +1186,44 @@ describe("a backup of the user's own playlists, and the ones only followed", () 
   });
 });
 
+describe("a backup of several services' playlists at once", () => {
+  const qobuzMe = tagId<UserId>("qobuz", 10);
+  const tidalMe = tagId<UserId>("tidal", "me");
+  const merged = (): ExportClient => ({
+    getFavoriteTracks: async () => [],
+    getFavoriteAlbums: async () => [],
+    getFavoriteArtists: async () => [],
+    getUserPlaylists: async () => [
+      { id: tagId<PlaylistId>("qobuz", 1), name: "Qobuz own", ownerId: qobuzMe },
+      { id: tagId<PlaylistId>("tidal", "p1"), name: "TIDAL own", ownerId: tidalMe },
+      { id: tagId<PlaylistId>("tidal", "p2"), name: "Someone's", ownerId: tagId<UserId>("tidal", "them") },
+    ],
+    getPlaylistTracks: async (id) => {
+      if (id === tagId<PlaylistId>("tidal", "p2")) throw new Error("not yours");
+      return [{ id: tagId<TrackId>(serviceOfTest(id), "s"), title: `In ${String(id)}` }];
+    },
+  });
+  const serviceOfTest = (id: PlaylistId) => (String(id).startsWith("qobuz:") ? "qobuz" : "tidal");
+
+  it("backs up the own playlists of every owner given, follows a third party's, and names no account", async () => {
+    const backup = await buildBackup(merged(), { owner: new Set([qobuzMe, tidalMe]) });
+    expect(backup.playlists).toEqual([
+      { name: "Qobuz own", tracks: [{ id: "qobuz:s", title: "In qobuz:1" }] },
+      { name: "TIDAL own", tracks: [{ id: "tidal:s", title: "In tidal:p1" }] },
+    ]);
+    expect(backup.followed).toEqual([{ id: "tidal:p2", name: "Someone's" }]);
+    expect(backup).not.toHaveProperty("account");
+  });
+
+  it("names the account when the set holds one owner", async () => {
+    const client = merged();
+    client.getUserPlaylists = async () => [{ id: tagId<PlaylistId>("qobuz", 1), name: "Qobuz own", ownerId: qobuzMe }];
+    const backup = await buildBackup(client, { owner: new Set([qobuzMe]) });
+    expect(backup.account).toEqual({ id: "qobuz:10" });
+    expect(backup.playlists).toHaveLength(1);
+  });
+});
+
 describe("a backup of each service's ids", () => {
   it.each(["qobuz", "tidal", "spotify"] as const)("gives back every collection of a %s backup whole", (service) => {
     const native = service === "qobuz" ? ["12", "0060254735156", "7", "13"] : ["a12", "b0060", "c7", "d13"];

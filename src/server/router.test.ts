@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { shortId, type ArtistId } from "../services/ids.js";
+import { shortId, tagId, type ArtistId, type PlaylistId, type TrackId, type UserId } from "../services/ids.js";
 import { qid } from "../services/ids.test-support.js";
 import {
   type Album,
@@ -22,6 +22,7 @@ import { MemorySettings, neverArtists } from "./settings-store.test-support.js";
 import { MemoryNotify } from "./notify-store.test-support.js";
 import { ServiceHub } from "../services/hub.js";
 import type { Accounts } from "../accounts/accounts.js";
+import type { MusicService } from "../services/service.js";
 import { handleApi, type ApiDeps, type QobuzApiService } from "./router.js";
 
 const NONCE = "test-nonce";
@@ -1425,6 +1426,40 @@ describe("POST /api/export", () => {
       followed: [{ id: "qobuz:4", name: "Theirs" }],
     });
     expect(getPlaylistTracks).not.toHaveBeenCalledWith(qid(4));
+  });
+
+  it("backs up every signed-in service's own playlists on the All view, naming no account", async () => {
+    const hub = new ServiceHub();
+    for (const [name, native, user] of [["qobuz", "1", "10"], ["tidal", "p1", "me"]] as const) {
+      hub.connect({
+        name,
+        capabilities: {},
+        account: () => ({ id: tagId<UserId>(name, user), displayName: name }),
+        getFavoriteTracks: async () => [],
+        getFavoriteAlbums: async () => [],
+        getFavoriteArtists: async () => [],
+        getUserPlaylists: async () => [{ id: tagId<PlaylistId>(name, native), name: `${name} own`, ownerId: tagId<UserId>(name, user) }],
+        getPlaylistTracks: async () => [{ id: tagId<TrackId>(name, 5), title: `${name} song` }],
+      } as unknown as MusicService);
+    }
+    const accounts = {
+      accounts: { rejected: () => {} } as unknown as Accounts,
+      hub,
+      listen: async () => ({ ok: true as const }),
+      forget: () => {},
+    } as unknown as NonNullable<ApiDeps["accounts"]>;
+    const res = await handleApi(
+      request("POST", "/api/export", { source: { type: "account" } }, { service: "all" }),
+      deps({ accounts }),
+    );
+    expect(res.status).toBe(200);
+    const backup = JSON.parse((res.body as { content: string }).content) as Record<string, unknown>;
+    expect(backup["playlists"]).toEqual([
+      { name: "qobuz own", tracks: [{ id: 5, title: "qobuz song" }] },
+      { name: "tidal own", tracks: [{ id: "tidal:5", title: "tidal song" }] },
+    ]);
+    expect(backup).not.toHaveProperty("followed");
+    expect(backup).not.toHaveProperty("account");
   });
 
   it("rejects an unknown source type", async () => {
