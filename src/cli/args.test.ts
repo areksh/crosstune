@@ -1111,6 +1111,17 @@ describe("parseUndoArgs", () => {
 });
 
 describe("parseJobsArgs", () => {
+  it("parses jobs digest and --days, and refuses a bad number", () => {
+    expect(parseJobsArgs(["digest"])).toEqual({ action: "digest" });
+    expect(parseJobsArgs(["digest", "--days", "30"])).toEqual({ action: "digest", days: 30 });
+    expect(parseJobsArgs(["digest", "--days", "90"])).toEqual({ action: "digest", days: 90 });
+    for (const bad of ["0", "91", "2.5", "abc", ""]) {
+      expect(() => parseJobsArgs(["digest", "--days", bad])).toThrow("--days must be a whole number from 1 to 90");
+    }
+    expect(() => parseJobsArgs(["digest", "--days"])).toThrow("--days must be a whole number from 1 to 90");
+    expect(() => parseJobsArgs(["digest", "--week"])).toThrow("Unknown argument: --week");
+  });
+
   it("parses the id actions", () => {
     expect(parseJobsArgs(["list"])).toEqual({ action: "list" });
     expect(parseJobsArgs([])).toEqual({ action: "list" });

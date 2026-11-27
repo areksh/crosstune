@@ -182,10 +182,12 @@ import {
 import { HISTORY_TOOLS, toSummary } from "../features/history.js";
 import type { Journal } from "../features/journal.js";
 import { applyUndo, describeStep, planUndo } from "../features/undo.js";
+import { DIGEST_DAYS, MAX_DIGEST_DAYS, digestOf } from "../jobs/digest.js";
 import type { ArtistRef } from "../jobs/model.js";
 import type { RefreshPreview } from "../jobs/refresh.js";
 import type { AcceptOutcome, RunSummary } from "../jobs/run-due.js";
 import { UnknownJobError, type JobsService } from "../jobs/service.js";
+import type { RunRecord } from "../jobs/stores.js";
 import { accountRoutes, ACCOUNTS_PREFIX, type AccountDeps } from "./account-routes.js";
 import { authorise, type RequestHeaders } from "./security.js";
 
@@ -286,6 +288,8 @@ export interface ApiDeps {
   /** Background jobs; without it the job routes answer 404. */
   jobs?: {
     service: JobsService;
+    /** Every record of the run log, newest first (the weekly digest reads them). */
+    readRuns(): RunRecord[];
     /** Run one job now (see runDue's onlyJobId). */
     runNow(id: string, dryRun: boolean): Promise<RunSummary>;
     /** What the first refresh of a not-yet-saved definition would do. */
@@ -304,6 +308,8 @@ export interface ApiRequest {
   };
   /** Parsed JSON body, or undefined. */
   body?: unknown;
+  /** The query string's parameters, when there are any. */
+  query?: Readonly<Record<string, string>>;
 }
 
 export interface ApiResponse {
@@ -2596,6 +2602,15 @@ async function jobsRoute(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
       if (req.method === "POST") {
         return { status: 200, body: { job: jobs.service.create(body["job"], new Date()) } };
       }
+    }
+    if (req.method === "GET" && req.path === "/api/jobs/digest") {
+      const raw = req.query?.["days"];
+      const days = raw === undefined ? DIGEST_DAYS : /^\d{1,3}$/.test(raw) ? Number(raw) : 0;
+      if (days < 1 || days > MAX_DIGEST_DAYS) {
+        return { status: 400, body: { error: `days must be a whole number from 1 to ${MAX_DIGEST_DAYS}` } };
+      }
+      const linked = new Set(deps.links?.list().links.map((view) => view.link.id));
+      return { status: 200, body: digestOf(jobs.readRuns(), { now: new Date(), days, linked }) };
     }
     if (req.method === "POST" && req.path === "/api/jobs/preview") {
       if (!isRecord(body["job"])) {

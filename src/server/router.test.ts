@@ -16,7 +16,10 @@ import { toolName } from "../features/history.js";
 import { Journal, recordingClient } from "../features/journal.js";
 import { emptyJobState, type JobsFile, type JobState } from "../jobs/model.js";
 import type { RefreshPreview } from "../jobs/refresh.js";
+import { type Digest } from "../jobs/digest.js";
 import type { AcceptOutcome, RunSummary } from "../jobs/run-due.js";
+import type { RunRecord } from "../jobs/stores.js";
+import type { LinksService } from "../sync/service.js";
 import { jobsService } from "../jobs/service.js";
 import { SettingsFileError } from "../settings/model.js";
 import { MemorySettings, neverArtists } from "./settings-store.test-support.js";
@@ -2588,11 +2591,35 @@ describe("job routes", () => {
       service: jobsSvc,
       runNow: vi.fn(async () => summary as RunSummary),
       preview: vi.fn(async () => preview as RefreshPreview),
+      readRuns: vi.fn((): RunRecord[] => []),
       accept: vi.fn(async () => ({ status: "accepted" as const, applied: 1, stale: 0, replaced: 1, removed: 0, notes: [] }) as AcceptOutcome),
       ...overrides,
     };
     return { jobs, states, account: history.account, journal: history.journal, d: { ...history.deps, jobs } };
   }
+
+  const withQuery = (path: string, query: Record<string, string>) => ({ ...request("GET", path), query });
+
+  it("GET /api/jobs/digest answers the digest and refuses bad days", async () => {
+    const at = new Date(Date.now() - 3_600_000).toISOString();
+    const run = (jobId: string): RunRecord => ({
+      at, jobId, jobName: `Name ${jobId}`, durationMs: 1,
+      result: { at, status: "ok", added: 2, removed: 0, dismissed: 0, notes: [] },
+    });
+    const { d } = jobDeps({ readRuns: () => [run("00000001"), run("0000000a")] });
+    const linked = { ...d, links: { list: () => ({ links: [{ link: { id: "0000000a" } }], invalid: [] }) } as unknown as LinksService };
+    const res = await handleApi(request("GET", "/api/jobs/digest"), linked);
+    expect(res.status).toBe(200);
+    const digest = res.body as Digest;
+    expect(digest.days).toBe(7);
+    expect(digest.rows.map((row) => [row.id, row.kind]).sort()).toEqual([["00000001", "managed"], ["0000000a", "linked"]]);
+    expect(((await handleApi(withQuery("/api/jobs/digest", { days: "30" }), d)).body as Digest).days).toBe(30);
+    for (const bad of ["0", "91", "2.5", "x", ""]) {
+      const refused = await handleApi(withQuery("/api/jobs/digest", { days: bad }), d);
+      expect(refused.status).toBe(400);
+      expect(refused.body).toEqual({ error: "days must be a whole number from 1 to 90" });
+    }
+  });
 
   it("answers 404 when jobs are not available", async () => {
     const res = await handleApi(request("GET", "/api/jobs"), deps());

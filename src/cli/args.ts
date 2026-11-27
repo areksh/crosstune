@@ -2442,6 +2442,7 @@ export interface JobCreateArgs {
 
 export type JobsArgs =
   | { action: "list" }
+  | { action: "digest"; days?: number }
   | { action: "show" | "pause" | "resume" | "suggestions"; id: string }
   | { action: "accept" | "ignore"; id: string; keys: string[] | "all" }
   | { action: "run"; id: string; dryRun: boolean }
@@ -2485,7 +2486,7 @@ function jobId(raw: string | undefined): string {
 }
 
 /**
- * Parse the arguments for `jobs`: `list` (default), `show <id>`,
+ * Parse the arguments for `jobs`: `list` (default), `digest [--days N]`, `show <id>`,
  * `pause <id>`, `resume <id>`, `run <id> [--dry-run]`,
  * `remove <id> [--delete-playlist]`, `suggestions <id>`,
  * `accept <id> <key...>|--all`, `ignore <id> <key...>|--all`, and
@@ -2501,6 +2502,17 @@ export function parseJobsArgs(argv: readonly string[]): JobsArgs {
         throw new Error(`Unknown argument: ${rest[0]}`);
       }
       return { action: "list" };
+    case "digest": {
+      let days: number | undefined;
+      for (let i = 0; i < rest.length; i++) {
+        if (rest[i] !== "--days") {
+          throw new Error(`Unknown argument: ${rest[i]}`);
+        }
+        i += 1;
+        days = positiveInteger("--days", rest[i], 90);
+      }
+      return days === undefined ? { action } : { action, days };
+    }
     case "show":
     case "pause":
     case "resume":
@@ -2556,7 +2568,7 @@ export function parseJobsArgs(argv: readonly string[]): JobsArgs {
       return parseJobCreate(rest);
     default:
       throw new Error(
-        `Unknown jobs action: ${action} (list, show, create, pause, resume, run, remove, suggestions, accept, ignore)`,
+        `Unknown jobs action: ${action} (list, digest, show, create, pause, resume, run, remove, suggestions, accept, ignore)`,
       );
   }
 }

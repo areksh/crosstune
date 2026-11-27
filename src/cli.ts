@@ -15,6 +15,10 @@
  *   crosstune ui
  *       Serve the local web UI and open it in the browser.
  *
+ *   crosstune jobs digest [--days N]
+ *       What the scheduled passes did in the last N days (7 by default, up to
+ *       90), and what needs attention. Needs no sign-in.
+ *
  *   crosstune check
  *       Vertical-slice smoke test (extraction -> sign-in -> one API call).
  *
@@ -498,9 +502,10 @@ import { backUpNow as backUpNowWith, onceWarnedConfig, runUpkeep, type UpkeepMem
 import { fileBackupFiles } from "./cli/backup-files.js";
 import { fileUpkeepState } from "./cli/upkeep-store.js";
 import { describeSchedule } from "./jobs/format.js";
+import { attentionOf, digestOf, formatDigest } from "./jobs/digest.js";
 import { notifyAfterPass, onceWarned, type NotifyDeps } from "./notify/pass.js";
 import { send, type SendDeps } from "./notify/send.js";
-import { signInFacts, type JobInfo, type PassFacts } from "./notify/notices.js";
+import { noticesOf, signInFacts, type JobInfo, type PassFacts } from "./notify/notices.js";
 import type { LinkConnect, LinksSummary } from "./sync/runner.js";
 import { linksService, type LinksService } from "./sync/service.js";
 import { qobuzConnector } from "./cli/qobuz-connector.js";
@@ -1334,6 +1339,18 @@ function runJobsOffline(args: JobsArgs): boolean {
       logger.info(formatJobList(list));
       return true;
     }
+    case "digest": {
+      const journal = openJournal("cli");
+      const links = openLinks(journal, undefined);
+      const digest = digestOf(fileRunLog(configDir()).read(), {
+        now: new Date(),
+        ...(args.days !== undefined && { days: args.days }),
+        linked: new Set(links.list().links.map(({ link }) => link.id)),
+      });
+      output.assign({ ...digest });
+      logger.info(formatDigest(digest, standingAttention(journal, links)));
+      return true;
+    }
     case "show": {
       const view = service.get(args.id);
       if (view === undefined) {
@@ -1482,6 +1499,7 @@ async function runJobsOnline(client: MusicService, journal: Journal, args: JobsA
 function jobsApi(deps: RunDueDeps, hub: ServiceHub): NonNullable<ApiDeps["jobs"]> {
   return {
     service: openJobsService(),
+    readRuns: () => fileRunLog(configDir()).read(),
     runNow: (id, dryRun) => runDue(deps, new Date(), { onlyJobId: id, dryRun }),
     preview: async (input) => {
       const now = new Date();
@@ -1797,6 +1815,16 @@ function passFacts(jobs: RunSummary, linksRun: LinksRun, links: LinksService, ac
     accounts: signInFacts(accounts.signInEnds(), Date.now()),
     ...backupFact(dir),
   };
+}
+
+/**
+ * What stands in the way, as lines: the standing notices a pass with nothing
+ * to report would raise, from what is saved (no sign-in, no network).
+ */
+function standingAttention(journal: Journal, links: LinksService): string[] {
+  const idle: RunSummary = { status: "nothing-due", reports: [], invalid: [] };
+  const accounts = openConnections(journal).accounts;
+  return attentionOf(noticesOf(passFacts(idle, { reports: [], blocked: [] }, links, accounts)));
 }
 
 /** The scheduled backup's failures in a row, whole and per service; nothing when none is set up or the state cannot be read. */
@@ -3545,6 +3573,7 @@ function printUsage(): void {
       "  crosstune health [--orphans-playlist [--name <name>] [--public | --private] | --favourite-albums | --follow-artists] [--apply]",
       "  crosstune history [--limit N]",
       "  crosstune undo [<id>] [--apply]",
+      "  crosstune jobs digest [--days N]",
       "  crosstune jobs [list | show <id> | pause <id> | resume <id> | run <id> [--dry-run] | remove <id> [--delete-playlist]]",
       "  crosstune jobs [suggestions <id> | accept <id> <key...>|--all | ignore <id> <key...>|--all]",
       '  crosstune jobs create new-releases ("Artist" ... | --favourites | --playlist <id>) --name "<name>" [--similar N] [--window last-days:N|since:YYYY-MM-DD|latest:N] [--include albums,eps,live,compilations] [--max-releases N] [--hide-favourites] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [--never-list apply|ignore] [shared options]',

@@ -200,6 +200,7 @@ async function handle(
         path,
         headers,
         body: read.body,
+        ...(url.searchParams.size > 0 && { query: Object.fromEntries(url.searchParams) }),
       },
       {
         service: options.service ?? NO_SERVICE,
