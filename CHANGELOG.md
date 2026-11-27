@@ -14,12 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   channel you add -- ntfy, Gotify, a Discord webhook, a JSON webhook, or the
   desktop (`notify-send` on Linux, `osascript` on macOS; skipped on Windows) --
   saying what changed and what needs you: playlists that gained, lost or
-  replaced tracks or have suggestions, a job or linked playlist that failed
-  three times in a row (and when it works again), a sign-in needed or ending
-  within 14 days, Qobuz changing its web player, and linked playlists in
-  conflict. Each of those four groups is a switch, on by default. A problem that
-  lasts is told when it appears and every 7 days after, remembered in the new
-  `notify-state.json`. Set up in *Settings* or with `notify`, `notify add
+  replaced tracks, suggestions waiting, a job or linked playlist that failed
+  three times in a row (and when it next works), a managed playlist paused
+  because its playlist was deleted, a sign-in needed, ending within 14 days or
+  ended, Qobuz changing its web player, and linked playlists in conflict. Each
+  of those four groups is a switch, on by default. A problem that lasts, and
+  suggestions that wait, are told when they appear and every 7 days after,
+  remembered in the new `notify-state.json`. A message never quotes an
+  error, which can hold ids and paths on this computer. Set up in *Settings* or with `notify`, `notify add
   ntfy|gotify|discord|webhook <address> [--token <t>] [--header "Name: value"]`,
   `notify add desktop`, `notify remove <id>`, `notify events
   changes|failures|sign-in|conflicts on|off` and `notify test [<id>]`. Addresses
@@ -27,9 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   added or removed, not edited), and an address may not contain a user name or
   password. Sending never fails or delays a pass (10 seconds a channel, all at
   once); if every channel fails, that pass's changes are lost and what lasts is
-  tried at the next pass. A managed playlist can say `--notify failures` or
-  `--notify off` (*Tell me about* on its form). Only scheduled passes notify
-  (ADR-0019).
+  tried again an hour later. A managed playlist can say `--notify failures` or
+  `--notify off` (*Tell me about* on its form). Only scheduled passes notify,
+  and not one that finds another crosstune running the jobs (ADR-0019).
 
 - **An order that shuffles and keeps artists apart**: `spread`, shown as
   "Shuffle, artists apart" -- a shuffle with no artist twice in a row where the

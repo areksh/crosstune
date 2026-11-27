@@ -86,8 +86,8 @@ Layers, dependencies pointing downwards only:
   turns a pass's facts into notices with stable keys, `toSend` keeps a standing
   problem to once and then weekly (`notify-state.json`), `messageOf` and
   `requestFor` shape one message per channel, `send` posts it (10 s, in
-  parallel, never throws, never repeats an address) and `notifyAfterPass` ties
-  them. Channels live in `settings.json` under `notify`; the masked
+  parallel, never throws; no result, name or error it produces carries an
+  address) and `notifyAfterPass` ties them. Channels live in `settings.json` under `notify`; the masked
   `publicNotify` is the only view of them.
 - `src/jobs/` -- managed playlists and tidy-ups run on a schedule (ADR-0007);
   which copies a job owns on Spotify is `ownership.ts` (by song and added date,

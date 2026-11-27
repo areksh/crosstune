@@ -1044,20 +1044,26 @@ channel, and then only for the four groups below, each of which you can switch
 off (all are on by default):
 
 - **changes**: a managed or linked playlist gained, lost or replaced tracks, or
-  has new suggestions waiting;
+  a managed playlist has suggestions waiting for you;
 - **failures**: a managed or linked playlist has failed three times in a row,
-  and later, when it runs again without failing;
+  and later, once it next runs and succeeds, that it works again; or a managed
+  playlist was paused because its playlist was deleted or cannot be read;
 - **sign-in**: a service needs you to sign in again, Qobuz changed its web
-  player (so crosstune needs updating), or a sign-in ends within 14 days;
+  player (so crosstune needs updating), or a sign-in ends within 14 days or
+  has ended (read from the saved sign-in, whether or not the pass used it);
 - **conflicts**: a linked playlist's copies disagree, so nothing is written
   until you settle it.
 
-A problem that lasts (failing, a sign-in needed, a conflict) is told when it
-first appears and again every 7 days while it stands, not at each pass. A pass
-with several things to say sends one message: the title says how many need you
-or how many playlists were updated, then one line each (the first 30, then "and
-k more"). Only scheduled passes send: `jobs run`, `sync`, a preview or a dry run
-never do.
+A problem that lasts (failing, a paused playlist, a sign-in needed or ending, a
+conflict) and suggestions that wait are told when they first appear and again
+every 7 days while they stand, not at each pass. A failing playlist's message
+says how many times it failed and to look in crosstune for why; it does not
+quote the error, which can hold ids, addresses and paths on this computer. A
+pass with several things to say sends one message: the title says how many need
+you or how many playlists were updated, then one line each (the first 30, then
+"and k more"). Only scheduled passes send: `jobs run`, `sync`, a preview or a
+dry run never do, and nor does a pass that finds another crosstune already
+running the jobs (that one tells).
 
 ```sh
 # Show the channels and the four switches
@@ -1104,10 +1110,10 @@ notification command) or failed, and exits with 1 if any failed.
 Sending never fails or holds up a pass: each channel has 10 seconds, they are
 tried at the same time, and one that fails is a warning in the log, without its
 address. If every channel fails, that pass's "changes" lines are lost, and the
-problems that last are tried again at the next pass (every minute under
-`serve`). The desktop channel runs `notify-send` on Linux and `osascript` on
-macOS, and needs your desktop session, which a cron job may not have; it is
-skipped on Windows. A managed playlist can quiet itself with `jobs create
+problems that last are tried again an hour later, not at every pass. The
+desktop channel runs `notify-send` on Linux and `osascript` on macOS, and needs
+your desktop session, which a cron job may not have; it is skipped on Windows,
+where a desktop channel alone is the same as having no channel. A managed playlist can quiet itself with `jobs create
 ... --notify failures` (its failures only) or `--notify off` (nothing); the
 default, `changes`, tells you everything. Linked playlists have no such
 setting.
