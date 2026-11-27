@@ -3,7 +3,8 @@
  */
 
 import type { BackupChange } from "../backup/change.js";
-import { isServiceName, type ServiceName } from "../services/names.js";
+import { isServiceName, SERVICES, type ServiceName } from "../services/names.js";
+import { MAX_FIT_MINUTES, type Defaults } from "../settings/model.js";
 import { serviceOf, type PlaylistId } from "../services/ids.js";
 import {
   COMBINE_KEEPS,
@@ -2048,12 +2049,56 @@ export function parseRemoveArtistsArgs(argv: readonly string[]): RemoveArtistsAr
   };
 }
 
+/** `default <name> <value>`: the one default to change, checked before anything is read. */
+function parseDefaultChange(argv: readonly string[]): Partial<Defaults> {
+  const [name, value, ...extra] = argv;
+  const none = value === "none";
+  switch (name) {
+    case "keep": {
+      const parts = (value ?? "").split(",");
+      if (none && extra.length === 0) {
+        return { keep: [] };
+      }
+      if (value === undefined || extra.length > 0 || parts.length > 2 || !parts.every(isKeepStrategy) || new Set(parts).size !== parts.length) {
+        throw new Error(`settings default keep needs one or two of: ${KEEP_STRATEGIES.join(", ")} (joined by a comma), or none`);
+      }
+      return { keep: parts as KeepStrategy[] };
+    }
+    case "public":
+      if ((value !== "on" && value !== "off") || extra.length > 0) {
+        throw new Error("settings default public takes on or off");
+      }
+      return { publicPlaylists: value === "on" };
+    case "fit": {
+      if (none && extra.length === 0) {
+        return { fitMinutes: null };
+      }
+      const minutes = value !== undefined && /^\d+$/.test(value) ? Number(value) : NaN;
+      if (extra.length > 0 || !(minutes >= 1 && minutes <= MAX_FIT_MINUTES)) {
+        throw new Error(`settings default fit needs a number of minutes from 1 to ${MAX_FIT_MINUTES}, or none`);
+      }
+      return { fitMinutes: minutes };
+    }
+    case "service":
+      if (none && extra.length === 0) {
+        return { service: null };
+      }
+      if (!isServiceName(value) || extra.length > 0) {
+        throw new Error(`settings default service needs one of: ${SERVICES.join(", ")}, or none`);
+      }
+      return { service: value };
+    default:
+      throw new Error("settings default needs one of: keep, public, fit, service");
+  }
+}
+
 /** What the `settings` command was asked to do. */
 export type SettingsArgs =
   | { action: "show" }
   | { action: "never-add" | "never-remove"; kind: NeverKind; terms: string[] }
   | { action: "never-clear" }
-  | { action: "offer-never" | "never-in-managed"; on: boolean };
+  | { action: "offer-never" | "never-in-managed"; on: boolean }
+  | { action: "default"; change: Partial<Defaults> };
 
 /**
  * Parse the arguments for the `settings` command: nothing (show), `never add
@@ -2112,6 +2157,8 @@ export function parseSettingsArgs(argv: readonly string[]): SettingsArgs {
       }
       return { action, on: value === "on" };
     }
+    case "default":
+      return { action: "default", change: parseDefaultChange(rest) };
     default:
       throw new Error(`Unknown settings action: ${action}`);
   }

@@ -9,9 +9,11 @@ import { dirname, join } from "node:path";
 
 import {
   checkSettings,
+  NO_DEFAULTS,
   readSettings,
   SETTINGS_VERSION,
   SettingsFileError,
+  type Defaults,
   type Settings,
   type SettingsRead,
   type SettingsStore,
@@ -19,9 +21,11 @@ import {
 import { configDir } from "./config-dir.js";
 import { withLockSync, type SyncLockOptions } from "./file-lock.js";
 
-const KNOWN_KEYS = new Set(["version", "never", "offerNeverAfterRemove", "neverInManaged"]);
+const KNOWN_KEYS = new Set(["version", "never", "offerNeverAfterRemove", "neverInManaged", "defaults"]);
 /** Keys a section may not take: the store's own, `neverBase` being one a change may carry. */
 const OWN_KEYS = new Set([...KNOWN_KEYS, "neverBase"]);
+
+const isNoDefaults = (d: Defaults): boolean => JSON.stringify(d) === JSON.stringify(NO_DEFAULTS);
 
 export function fileSettings(dir: string = configDir(), lockOptions: SyncLockOptions = {}): SettingsStore {
   const path = join(dir, "settings.json");
@@ -90,6 +94,8 @@ export function fileSettings(dir: string = configDir(), lockOptions: SyncLockOpt
           never: next.never,
           offerNeverAfterRemove: next.offerNeverAfterRemove,
           neverInManaged: next.neverInManaged,
+          // Nothing saved is nothing written: a file without it means the same.
+          ...(isNoDefaults(next.defaults) ? {} : { defaults: next.defaults }),
         };
         write(content);
         return { settings: next, problems };

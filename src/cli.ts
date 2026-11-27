@@ -97,6 +97,10 @@
  *   crosstune settings never clear
  *   crosstune settings offer-never on|off
  *   crosstune settings never-in-managed on|off
+ *   crosstune settings default keep <strategy>[,<strategy>]|none
+ *   crosstune settings default public on|off
+ *   crosstune settings default fit <minutes>|none
+ *   crosstune settings default service qobuz|tidal|spotify|none
  *       Show or change the never-list (artists, and song or album terms you
  *       never want added; plain terms or /patterns/) and the two switches
  *       around it. The never-list applies to the playlist builders,
@@ -330,6 +334,7 @@ import {
   enrichReleaseDates,
   formatAcrossPlaylistsReport,
   formatResolutionReport,
+  KEEP_LABELS,
   removePlaylistEntries,
   resolveDuplicateGroups,
   scanAllPlaylists,
@@ -369,7 +374,7 @@ import {
   type NeverList,
   type RemovedArtists,
 } from "./features/never-list.js";
-import type { Settings, SettingsStore } from "./settings/model.js";
+import { changeSettings, type Defaults, type Settings, type SettingsStore } from "./settings/model.js";
 import {
   commitUpgrades,
   formatUpgradeReport,
@@ -507,7 +512,7 @@ import { unflag } from "./jobs/stores.js";
 import { labelOf, ServiceError } from "./services/errors.js";
 import { fillGaps } from "./services/gap-filler.js";
 import { ServiceHub } from "./services/hub.js";
-import { isServiceName, SERVICES, type ServiceName } from "./services/names.js";
+import { isServiceName, SERVICE_LABELS, SERVICES, type ServiceName } from "./services/names.js";
 import { QobuzService } from "./services/qobuz/service.js";
 import type { Account, MusicService } from "./services/service.js";
 
@@ -2032,6 +2037,15 @@ function updateSettings(store: SettingsStore, change: (settings: Settings) => Se
   return settings;
 }
 
+/** The saved defaults, one line each. */
+function showDefaults(defaults: Defaults): void {
+  logger.info("Defaults:");
+  logger.info(`  Keep of duplicates: ${defaults.keep.length === 0 ? "(not saved)" : defaults.keep.map((k) => KEEP_LABELS[k]).join(", then ")}`);
+  logger.info(`  New playlists: ${defaults.publicPlaylists ? "public" : "private"}`);
+  logger.info(`  Fit to length: ${defaults.fitMinutes === null ? "(not saved)" : `${defaults.fitMinutes} minutes`}`);
+  logger.info(`  Service: ${defaults.service === null ? "(not saved)" : SERVICE_LABELS[defaults.service]}`);
+}
+
 /** `settings`: show or change the never-list and the two switches around it. */
 function runSettings(args: SettingsArgs): void {
   const store = fileSettings();
@@ -2048,6 +2062,14 @@ function runSettings(args: SettingsArgs): void {
     logger.info(`Never-list albums: ${list(settings.never.albums)}`);
     logger.info(`Offer to add removed artists to the never-list: ${onOff(settings.offerNeverAfterRemove)}`);
     logger.info(`Managed playlists follow the never-list: ${onOff(settings.neverInManaged)}`);
+    showDefaults(settings.defaults);
+    return;
+  }
+  if (args.action === "default") {
+    const { change } = args;
+    const saved = updateSettings(store, (settings) => changeSettings(settings, { defaults: change }));
+    output.set("defaults", saved.defaults);
+    showDefaults(saved.defaults);
     return;
   }
   if (args.action === "never-add" || args.action === "never-remove") {
@@ -3472,6 +3494,7 @@ function printUsage(): void {
       "  crosstune settings never clear",
       "  crosstune settings offer-never on|off",
       "  crosstune settings never-in-managed on|off",
+      "  crosstune settings default keep <strategy>[,<strategy>]|none | public on|off | fit <minutes>|none | service <service>|none",
       "  crosstune forget <qobuz|tidal|spotify>",
       "  crosstune copy (--playlist <id> | --favourites --from <service>) --to <service> [--name <name>] [--apply] [--accept-likely]",
       "  crosstune sync",

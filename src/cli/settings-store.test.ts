@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { addToNever } from "../features/never-list.js";
-import { changeSettings, DEFAULT_SETTINGS, SettingsError, SettingsFileError, type Settings } from "../settings/model.js";
+import { changeSettings, DEFAULT_SETTINGS, NO_DEFAULTS, SettingsError, SettingsFileError, type Settings } from "../settings/model.js";
 import { fileSettings } from "./settings-store.js";
 
 /** The settings with these artist terms added, as `settings never add` does it. */
@@ -45,7 +45,7 @@ describe("fileSettings", () => {
     two.update((s) => ({ ...s, never: { ...s.never, artists: ["A"] } }));
     one.update((s) => ({ ...s, offerNeverAfterRemove: false }));
     expect(fileSettings(dir).read().settings).toEqual({
-      never: { artists: ["A"], tracks: [], albums: [] }, offerNeverAfterRemove: false, neverInManaged: false,
+      never: { artists: ["A"], tracks: [], albums: [] }, offerNeverAfterRemove: false, neverInManaged: false, defaults: NO_DEFAULTS,
     });
   });
   it("keeps top-level keys it does not know", () => {
@@ -129,7 +129,7 @@ describe("fileSettings", () => {
       fileSettings(dir).section("notify").update(() => ({ channels: [] }));
       expect(statSync(join(dir, "settings.json")).mode & 0o777).toBe(0o600);
     });
-    it.each(["never", "neverBase", "version", "offerNeverAfterRemove", "neverInManaged"])("refuses a section named %s", (name) => {
+    it.each(["never", "neverBase", "version", "offerNeverAfterRemove", "neverInManaged", "defaults"])("refuses a section named %s", (name) => {
       expect(() => fileSettings(dir).section(name)).toThrow(/own settings/);
     });
     it("never overwrites an unreadable file through a section", () => {
@@ -144,6 +144,36 @@ describe("fileSettings", () => {
       const store = fileSettings(dir);
       store.section("notify").update(() => ({ channels: [{ id: "00000001", type: "desktop" }] }));
       expect(JSON.stringify(store.read())).not.toContain("channels");
+    });
+  });
+
+  describe("defaults", () => {
+    const setDefaults = (store: ReturnType<typeof fileSettings>) =>
+      store.update((s) => changeSettings(s, { defaults: { fitMinutes: 45, keep: ["oldest"] } }));
+    const addNever = (store: ReturnType<typeof fileSettings>) =>
+      store.update((s) => addToNeverSettings(s, ["Drake"]));
+    it.each([["defaults then never", true], ["never then defaults", false]])("two writers, %s: both are in the file", (_name, defaultsFirst) => {
+      const a = fileSettings(dir);
+      const b = fileSettings(dir);
+      if (defaultsFirst) {
+        setDefaults(a);
+        addNever(b);
+      } else {
+        addNever(a);
+        setDefaults(b);
+      }
+      const { settings } = fileSettings(dir).read();
+      expect(settings.never.artists).toEqual(["Drake"]);
+      expect(settings.defaults).toEqual({ keep: ["oldest"], publicPlaylists: false, fitMinutes: 45, service: null });
+      expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")).defaults.fitMinutes).toBe(45);
+    });
+    it("writes no defaults key when none are saved, and removes it when they are cleared", () => {
+      const store = fileSettings(dir);
+      store.update((s) => ({ ...s, offerNeverAfterRemove: false }));
+      expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"))).not.toHaveProperty("defaults");
+      setDefaults(store);
+      store.update((s) => changeSettings(s, { defaults: { fitMinutes: null, keep: [] } }));
+      expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"))).not.toHaveProperty("defaults");
     });
   });
 });

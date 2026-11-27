@@ -1,11 +1,11 @@
-import { checkSettings, cloneNever, DEFAULT_SETTINGS, type Settings, type SettingsRead, type SettingsStore } from "../settings/model.js";
+import { checkSettings, cloneDefaults, cloneNever, DEFAULT_SETTINGS, type Settings, type SettingsRead, type SettingsStore } from "../settings/model.js";
 
 /** A {@link SettingsStore} held in memory; `failWith` makes every use throw it. */
 export class MemorySettings implements SettingsStore {
   failWith: Error | undefined;
   problems: string[] = [];
 
-  constructor(public settings: Settings = { ...DEFAULT_SETTINGS, never: cloneNever(DEFAULT_SETTINGS.never) }) {}
+  constructor(public settings: Settings = { ...DEFAULT_SETTINGS, never: cloneNever(DEFAULT_SETTINGS.never), defaults: cloneDefaults(DEFAULT_SETTINGS.defaults) }) {}
 
   read(): SettingsRead {
     if (this.failWith !== undefined) {
@@ -18,7 +18,7 @@ export class MemorySettings implements SettingsStore {
   sections = new Map<string, unknown>();
 
   section(name: string): { read(): unknown; update(change: (raw: unknown) => unknown): void } {
-    if (["version", "never", "neverBase", "offerNeverAfterRemove", "neverInManaged"].includes(name)) {
+    if (["version", "never", "neverBase", "offerNeverAfterRemove", "neverInManaged", "defaults"].includes(name)) {
       throw new Error(`${name} is one of the settings' own settings, not a section`);
     }
     return {

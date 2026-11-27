@@ -3,6 +3,7 @@
  * live in is `src/cli/settings-store.ts`.
  */
 
+import { isKeepStrategy, KEEP_STRATEGIES, type KeepStrategy } from "../features/deduplicate.js";
 import {
   addToNever,
   EMPTY_NEVER,
@@ -11,6 +12,20 @@ import {
   type NeverKind,
   type NeverList,
 } from "../features/never-list.js";
+import { isServiceName, SERVICES, type ServiceName } from "../services/names.js";
+
+/** What a person has saved as the answer to a question a tool would otherwise ask. */
+export interface Defaults {
+  /** Which copy of a duplicate to keep: [] = none saved, else one or two strategies of the Deduplicator. */
+  keep: KeepStrategy[];
+  publicPlaylists: boolean;
+  /** A length to fit playlists to, in minutes (1..1440). */
+  fitMinutes: number | null;
+  service: ServiceName | null;
+}
+
+export const NO_DEFAULTS: Defaults = { keep: [], publicPlaylists: false, fitMinutes: null, service: null };
+export const MAX_FIT_MINUTES = 1440;
 
 export interface Settings {
   never: NeverList;
@@ -18,6 +33,7 @@ export interface Settings {
   offerNeverAfterRemove: boolean;
   /** Whether managed playlists follow the never-list (a source may override). */
   neverInManaged: boolean;
+  defaults: Defaults;
 }
 
 export const SETTINGS_VERSION = 1;
@@ -25,6 +41,7 @@ export const DEFAULT_SETTINGS: Settings = {
   never: EMPTY_NEVER,
   offerNeverAfterRemove: true,
   neverInManaged: false,
+  defaults: NO_DEFAULTS,
 };
 /** Per kind. */
 export const MAX_NEVER_TERMS = 2000;
@@ -42,7 +59,7 @@ export interface SettingsRead {
 }
 
 const KINDS: readonly NeverKind[] = ["artists", "tracks", "albums"];
-const KEYS = ["never", "neverBase", "offerNeverAfterRemove", "neverInManaged"] as const;
+const KEYS = ["never", "neverBase", "offerNeverAfterRemove", "neverInManaged", "defaults"] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -58,9 +75,27 @@ export function cloneNever(never: NeverList): NeverList {
 }
 
 /** The settings a file with nothing in it means: fresh lists each time. */
-function defaults(): Settings {
-  return { ...DEFAULT_SETTINGS, never: cloneNever(DEFAULT_SETTINGS.never) };
+function freshSettings(): Settings {
+  return { ...DEFAULT_SETTINGS, never: cloneNever(DEFAULT_SETTINGS.never), defaults: cloneDefaults(NO_DEFAULTS) };
 }
+
+/** A copy a caller may change. */
+export function cloneDefaults(defaults: Defaults): Defaults {
+  return { ...defaults, keep: [...defaults.keep] };
+}
+
+const KEEP_MESSAGE = `defaults.keep must be one or two of: ${KEEP_STRATEGIES.join(", ")}`;
+const FIT_MESSAGE = `defaults.fitMinutes must be a whole number from 1 to ${MAX_FIT_MINUTES}, or null`;
+const SERVICE_MESSAGE = `defaults.service must be one of: ${SERVICES.join(", ")}, or null`;
+const PUBLIC_MESSAGE = "defaults.publicPlaylists must be true or false";
+
+const isKeep = (value: unknown): value is KeepStrategy[] =>
+  Array.isArray(value) &&
+  value.length <= 2 &&
+  value.every(isKeepStrategy) &&
+  new Set(value).size === value.length;
+const isFit = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MAX_FIT_MINUTES;
 
 /**
  * Settings from a file's content, leniently: a bad value is dropped and
@@ -77,7 +112,7 @@ export function readSettings(raw: unknown): SettingsRead {
   if (typeof version === "number" && version > SETTINGS_VERSION) {
     throw new SettingsFileError(`from a newer version of crosstune (settings version ${version})`);
   }
-  const settings = defaults();
+  const settings = freshSettings();
   const problems: string[] = [];
 
   const stored = raw["never"];
@@ -127,6 +162,37 @@ export function readSettings(raw: unknown): SettingsRead {
       settings[key] = value;
     } else if (value !== undefined) {
       problems.push(`${key} must be true or false`);
+    }
+  }
+
+  const storedDefaults = raw["defaults"];
+  if (storedDefaults !== undefined && !isRecord(storedDefaults)) {
+    problems.push("defaults must be an object");
+  } else if (storedDefaults !== undefined) {
+    const target = settings.defaults;
+    const keep = storedDefaults["keep"];
+    if (isKeep(keep)) {
+      target.keep = [...keep];
+    } else if (keep !== undefined) {
+      problems.push(`defaults.keep: ${JSON.stringify(keep)} is not one or two different strategies of: ${KEEP_STRATEGIES.join(", ")}`);
+    }
+    const isPublic = storedDefaults["publicPlaylists"];
+    if (typeof isPublic === "boolean") {
+      target.publicPlaylists = isPublic;
+    } else if (isPublic !== undefined) {
+      problems.push("defaults.publicPlaylists must be true or false");
+    }
+    const fit = storedDefaults["fitMinutes"];
+    if (isFit(fit)) {
+      target.fitMinutes = fit;
+    } else if (fit !== undefined && fit !== null) {
+      problems.push(`defaults.fitMinutes: ${JSON.stringify(fit)} is not a whole number from 1 to ${MAX_FIT_MINUTES}`);
+    }
+    const service = storedDefaults["service"];
+    if (isServiceName(service)) {
+      target.service = service;
+    } else if (service !== undefined && service !== null) {
+      problems.push(`defaults.service: ${JSON.stringify(service)} is not one of: ${SERVICES.join(", ")}`);
     }
   }
   return { settings, problems };
@@ -223,6 +289,48 @@ function neverLists(value: unknown, name: string): Partial<NeverList> {
   return lists;
 }
 
+/** `current` with the defaults `change` names replaced, strictly. */
+function changeDefaults(current: Defaults, change: unknown): Defaults {
+  if (!isRecord(change)) {
+    throw new SettingsError("defaults must be an object");
+  }
+  const next = cloneDefaults(current);
+  for (const [key, value] of Object.entries(change)) {
+    if (value === undefined) {
+      continue;
+    }
+    switch (key) {
+      case "keep":
+        if (!isKeep(value)) {
+          throw new SettingsError(KEEP_MESSAGE);
+        }
+        next.keep = [...value];
+        break;
+      case "publicPlaylists":
+        if (typeof value !== "boolean") {
+          throw new SettingsError(PUBLIC_MESSAGE);
+        }
+        next.publicPlaylists = value;
+        break;
+      case "fitMinutes":
+        if (value !== null && !isFit(value)) {
+          throw new SettingsError(FIT_MESSAGE);
+        }
+        next.fitMinutes = value;
+        break;
+      case "service":
+        if (value !== null && !isServiceName(value)) {
+          throw new SettingsError(SERVICE_MESSAGE);
+        }
+        next.service = value;
+        break;
+      default:
+        throw new SettingsError(`unknown default: ${key}`);
+    }
+  }
+  return next;
+}
+
 /**
  * `current` with the keys of `change` replaced, strictly: anything wrong is
  * refused and nothing is applied. A `never` list given replaces that list,
@@ -240,7 +348,7 @@ export function changeSettings(current: Settings, change: unknown): Settings {
       throw new SettingsError(`unknown setting: ${key}`);
     }
   }
-  const next: Settings = { ...current, never: cloneNever(current.never) };
+  const next: Settings = { ...current, never: cloneNever(current.never), defaults: cloneDefaults(current.defaults) };
 
   if (change["neverBase"] !== undefined && change["never"] === undefined) {
     throw new SettingsError("neverBase needs never");
@@ -265,6 +373,10 @@ export function changeSettings(current: Settings, change: unknown): Settings {
           ? edited[kind]
           : mergeNever(current.never, { ...EMPTY_NEVER, [kind]: from }, edited)[kind];
     }
+  }
+
+  if (change["defaults"] !== undefined) {
+    next.defaults = changeDefaults(next.defaults, change["defaults"]);
   }
 
   for (const key of ["offerNeverAfterRemove", "neverInManaged"] as const) {

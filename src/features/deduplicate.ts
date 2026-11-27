@@ -399,6 +399,19 @@ export const KEEP_STRATEGIES: readonly KeepStrategy[] = [
   "newest",
 ];
 
+export function isKeepStrategy(value: unknown): value is KeepStrategy {
+  return (KEEP_STRATEGIES as readonly unknown[]).includes(value);
+}
+
+/** The words the Deduplicator's form uses for each strategy. */
+export const KEEP_LABELS: Record<KeepStrategy, string> = {
+  "first-added": "first added",
+  "last-added": "last added",
+  "highest-quality": "highest quality",
+  oldest: "oldest release",
+  newest: "newest release",
+};
+
 /**
  * Keep strategies applied in order: each later strategy only breaks the ties
  * left by the earlier ones (e.g. highest quality, then the oldest of the

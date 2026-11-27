@@ -6,6 +6,7 @@ import {
   checkSettings,
   DEFAULT_SETTINGS,
   mergeNever,
+  NO_DEFAULTS,
   readSettings,
   SettingsError,
   SettingsFileError,
@@ -33,7 +34,7 @@ describe("readSettings", () => {
       neverInManaged: 1,
     });
     expect(settings).toEqual({
-      never: { artists: ["Drake"], tracks: ["karaoke"], albums: [] }, offerNeverAfterRemove: true, neverInManaged: false,
+      never: { artists: ["Drake"], tracks: ["karaoke"], albums: [] }, offerNeverAfterRemove: true, neverInManaged: false, defaults: NO_DEFAULTS,
     });
     expect(problems).toHaveLength(5); // 7, "/(/", albums, offerNeverAfterRemove, neverInManaged
     expect(problems.join("\n")).toMatch(/never\.artists/);
@@ -67,7 +68,7 @@ describe("readSettings", () => {
 
 describe("changeSettings", () => {
   const current: Settings = {
-    never: { artists: ["A"], tracks: ["t"], albums: [] }, offerNeverAfterRemove: true, neverInManaged: false,
+    never: { artists: ["A"], tracks: ["t"], albums: [] }, offerNeverAfterRemove: true, neverInManaged: false, defaults: NO_DEFAULTS,
   };
   it("changes only the keys given", () => {
     expect(changeSettings(current, { offerNeverAfterRemove: false }))
@@ -120,7 +121,7 @@ describe("reading a long list", () => {
 });
 
 describe("checkSettings", () => {
-  const ok: Settings = { never: { artists: ["A"], tracks: [], albums: [] }, offerNeverAfterRemove: true, neverInManaged: false };
+  const ok: Settings = { never: { artists: ["A"], tracks: [], albums: [] }, offerNeverAfterRemove: true, neverInManaged: false, defaults: NO_DEFAULTS };
   it("accepts settings within the limits", () => {
     expect(() => checkSettings(ok)).not.toThrow();
   });
@@ -165,7 +166,7 @@ describe("mergeNever", () => {
 
 describe("changeSettings with neverBase", () => {
   const current: Settings = {
-    never: { artists: ["A", "B"], tracks: ["t"], albums: [] }, offerNeverAfterRemove: true, neverInManaged: false,
+    never: { artists: ["A", "B"], tracks: ["t"], albums: [] }, offerNeverAfterRemove: true, neverInManaged: false, defaults: NO_DEFAULTS,
   };
   it("merges a kind given in both never and neverBase", () => {
     expect(changeSettings(current, { never: { artists: ["A", "C"] }, neverBase: { artists: ["A"] } }).never)
@@ -184,5 +185,86 @@ describe("changeSettings with neverBase", () => {
   ])("refuses %j", (change, message) => {
     expect(() => changeSettings(current, change)).toThrow(SettingsError);
     expect(() => changeSettings(current, change)).toThrow(message);
+  });
+});
+
+describe("defaults", () => {
+  it("an old file reads as NO_DEFAULTS with no problem", () => {
+    expect(readSettings({ version: 1, never: {}, offerNeverAfterRemove: true }).settings.defaults).toEqual(NO_DEFAULTS);
+    expect(readSettings({ version: 1 }).problems).toEqual([]);
+    expect(NO_DEFAULTS).toEqual({ keep: [], publicPlaylists: false, fitMinutes: null, service: null });
+  });
+  it("reads good stored defaults", () => {
+    const stored = { keep: ["first-added", "highest-quality"], publicPlaylists: true, fitMinutes: 60, service: "tidal" };
+    expect(readSettings({ defaults: stored })).toEqual({ settings: { ...DEFAULT_SETTINGS, defaults: stored }, problems: [] });
+  });
+  it("drops each invalid value with a problem and keeps the others", () => {
+    const { settings, problems } = readSettings({
+      defaults: { keep: ["best"], publicPlaylists: "yes", fitMinutes: 0, service: "napster" },
+    });
+    expect(settings.defaults).toEqual(NO_DEFAULTS);
+    expect(problems).toHaveLength(4);
+    expect(problems[0]).toMatch(/^defaults\.keep: /);
+    const mixed = readSettings({ defaults: { keep: ["newest"], publicPlaylists: true, fitMinutes: 1.5, service: "spotify" } });
+    expect(mixed.settings.defaults).toEqual({ keep: ["newest"], publicPlaylists: true, fitMinutes: null, service: "spotify" });
+    expect(mixed.problems).toHaveLength(1);
+  });
+  it("drops a keep of three or a repeat, and a defaults that is not an object", () => {
+    expect(readSettings({ defaults: { keep: ["oldest", "newest", "last-added"] } }).problems).toHaveLength(1);
+    expect(readSettings({ defaults: { keep: ["oldest", "oldest"] } }).settings.defaults.keep).toEqual([]);
+    expect(readSettings({ defaults: [] })).toMatchObject({ problems: ["defaults must be an object"] });
+  });
+  it("never hands out defaults that alias NO_DEFAULTS or the stored ones", () => {
+    const { settings } = readSettings({});
+    settings.defaults.keep.push("oldest");
+    expect(NO_DEFAULTS.keep).toEqual([]);
+    expect(DEFAULT_SETTINGS.defaults.keep).toEqual([]);
+    expect(readSettings({}).settings.defaults.keep).toEqual([]);
+    const current = readSettings({ defaults: { keep: ["newest"] } }).settings;
+    const next = changeSettings(current, { offerNeverAfterRemove: false });
+    next.defaults.keep.push("oldest");
+    expect(current.defaults.keep).toEqual(["newest"]);
+    const changed = changeSettings(current, { defaults: { fitMinutes: 30 } });
+    changed.defaults.keep.push("oldest");
+    expect(current.defaults.keep).toEqual(["newest"]);
+  });
+
+  const current: Settings = {
+    ...DEFAULT_SETTINGS,
+    never: { artists: ["A"], tracks: [], albums: [] },
+    defaults: { keep: ["newest"], publicPlaylists: true, fitMinutes: 60, service: "qobuz" },
+  };
+  it("merges only the keys given, leaving the never-list and the other defaults", () => {
+    const next = changeSettings(current, { defaults: { fitMinutes: 90 } });
+    expect(next.defaults).toEqual({ keep: ["newest"], publicPlaylists: true, fitMinutes: 90, service: "qobuz" });
+    expect(next.never).toEqual(current.never);
+    expect(changeSettings(current, { defaults: { keep: ["oldest", "last-added"], publicPlaylists: false, service: "spotify" } }).defaults)
+      .toEqual({ keep: ["oldest", "last-added"], publicPlaylists: false, fitMinutes: 60, service: "spotify" });
+  });
+  it("clears keep with [] and fit and service with null", () => {
+    expect(changeSettings(current, { defaults: { keep: [], fitMinutes: null, service: null } }).defaults)
+      .toEqual({ keep: [], publicPlaylists: true, fitMinutes: null, service: null });
+  });
+  it.each([
+    [{ defaults: "x" }, /defaults must be an object/],
+    [{ defaults: { fitMinutes: 0 } }, /defaults\.fitMinutes must be a whole number from 1 to 1440, or null/],
+    [{ defaults: { fitMinutes: 1441 } }, /from 1 to 1440/],
+    [{ defaults: { fitMinutes: 2.5 } }, /whole number/],
+    [{ defaults: { fitMinutes: "60" } }, /whole number/],
+    [{ defaults: { keep: ["best"] } }, /defaults\.keep must be one or two of: first-added, last-added, highest-quality, oldest, newest/],
+    [{ defaults: { keep: ["oldest", "newest", "last-added"] } }, /one or two of/],
+    [{ defaults: { keep: ["oldest", "oldest"] } }, /one or two of/],
+    [{ defaults: { keep: "oldest" } }, /one or two of/],
+    [{ defaults: { service: "napster" } }, /defaults\.service must be one of: qobuz, tidal, spotify, or null/],
+    [{ defaults: { publicPlaylists: "yes" } }, /defaults\.publicPlaylists must be true or false/],
+    [{ defaults: { colour: "blue" } }, /unknown default: colour/],
+  ])("refuses %j", (change, message) => {
+    expect(() => changeSettings(current, change)).toThrow(SettingsError);
+    expect(() => changeSettings(current, change)).toThrow(message);
+  });
+  it("applies defaults and never-list keys of one change together", () => {
+    const next = changeSettings(current, { never: { artists: ["A", "B"] }, defaults: { fitMinutes: null } });
+    expect(next.never.artists).toEqual(["A", "B"]);
+    expect(next.defaults.fitMinutes).toBeNull();
   });
 });

@@ -1515,6 +1515,15 @@ describe("parseSettingsArgs", () => {
     [["never", "clear"], { action: "never-clear" }],
     [["offer-never", "off"], { action: "offer-never", on: false }],
     [["never-in-managed", "on"], { action: "never-in-managed", on: true }],
+    [["default", "keep", "first-added,highest-quality"], { action: "default", change: { keep: ["first-added", "highest-quality"] } }],
+    [["default", "keep", "oldest"], { action: "default", change: { keep: ["oldest"] } }],
+    [["default", "keep", "none"], { action: "default", change: { keep: [] } }],
+    [["default", "public", "on"], { action: "default", change: { publicPlaylists: true } }],
+    [["default", "public", "off"], { action: "default", change: { publicPlaylists: false } }],
+    [["default", "fit", "60"], { action: "default", change: { fitMinutes: 60 } }],
+    [["default", "fit", "none"], { action: "default", change: { fitMinutes: null } }],
+    [["default", "service", "tidal"], { action: "default", change: { service: "tidal" } }],
+    [["default", "service", "none"], { action: "default", change: { service: null } }],
   ])("parseSettingsArgs(%j)", (argv, expected) => expect(parseSettingsArgs(argv)).toEqual(expected));
 
   it.each([
@@ -1525,6 +1534,22 @@ describe("parseSettingsArgs", () => {
     [["offer-never", "maybe"], /on or off/],
     [["never-in-managed"], /on or off/],
     [["colour", "blue"], /Unknown settings action: colour/],
+    [["default"], /settings default needs one of: keep, public, fit, service/],
+    [["default", "colour", "x"], /settings default needs one of: keep, public, fit, service/],
+    [["default", "keep"], /settings default keep needs one or two of: first-added, .*, or none/],
+    [["default", "keep", "best"], /settings default keep needs one or two of: first-added, .*, or none/],
+    [["default", "keep", "oldest,newest,last-added"], /one or two of/],
+    [["default", "keep", "oldest,oldest"], /one or two of/],
+    [["default", "public", "maybe"], /settings default public takes on or off/],
+    [["default", "public"], /settings default public takes on or off/],
+    [["default", "fit"], /settings default fit needs a number of minutes from 1 to 1440, or none/],
+    [["default", "fit", "0"], /from 1 to 1440, or none/],
+    [["default", "fit", "1441"], /from 1 to 1440, or none/],
+    [["default", "fit", "1.5"], /from 1 to 1440, or none/],
+    [["default", "fit", "abc"], /from 1 to 1440, or none/],
+    [["default", "service", "napster"], /settings default service needs one of: qobuz, tidal, spotify, or none/],
+    [["default", "service"], /settings default service needs one of: qobuz, tidal, spotify, or none/],
+    [["default", "fit", "60", "extra"], /from 1 to 1440, or none/],
   ])("parseSettingsArgs(%j) throws", (argv, message) => expect(() => parseSettingsArgs(argv)).toThrow(message));
 });
 
