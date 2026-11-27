@@ -1306,29 +1306,42 @@ npm run dev -- playlist-from-artists --name "Mix" --private --no-fit "Air"
   `health --orphans-playlist`, `split`, `word-play` (not with `--add-to`),
   `new-releases --name`, `import --new-playlist` and `jobs create` (a new
   playlist, not `--into` and not a tidy-up). The web forms' *Public* ticks
-  start ticked, and so does a new managed playlist's. Note that the three
-  playlist builders (from artists, from albums, similar artists) write without
-  an `--apply` step, so with this on their playlists are public at once; give
-  `--private` to keep one private.
-- **fit** adds `--fit <minutes>` to the same builders, to `jobs create`, and
-  to the web *Fit to length* boxes (a length the box does not list is added to
-  it).
+  start ticked, and so do a new managed playlist's and the playlist editor's
+  *New playlist of N songs*.
+- **fit** adds `--fit <minutes>` to the same builders and to the web *Fit to
+  length* boxes (a length the box does not list is added to it). It is not
+  added to `jobs create`: a managed playlist would be trimmed again on every
+  pass, so give `--fit` there yourself.
 - **service** is for the web page: where a tool that works on one service
-  opens when the page shows all of them or none is remembered, falling back to
-  the first connected if that one is not. A service you remembered in this
-  browser wins over it, and it takes effect when the page is next loaded. The
+  opens when you have not chosen a service in this browser, falling back to
+  the first connected if that one is not. A service you chose (a tab while a
+  new playlist's tool is open, a *Use ...* link, an address that names one)
+  wins over it until the default is changed: saving a different service in
+  *Defaults* forgets that choice (but not *All*), and takes effect when the
+  page is next loaded. With the page on *All*, a tool that works on one service
+  opens on the default service, and the page stays on it afterwards. The
   command line's library commands work on Qobuz only, so it has no effect
   there.
 
+Note that the three playlist builders (`playlist-from-artists`,
+`playlist-from-albums`, `similar-artists --name`) write without an `--apply`
+step: with **public** on their playlists are public at once, and with **fit**
+set they are trimmed at once. Give `--private` or `--no-fit` to say not this
+time; the line that says a playlist was created ends its name with
+`(public)` when it is.
+
 A flag you give always wins: `--public`, `--fit` and `--keep` are used as
 given, `--private` and `--no-fit` say not this time (`--private` with
-`--public`, or `--no-fit` with `--fit`, is refused; so is either on a command
-that takes no such flag). When a default is applied, one line on stderr says
+`--public`, or `--no-fit` with `--fit`, is refused). Either is accepted
+wherever the command takes the flag it declines, even where no default is
+added (`jobs create` with `--into`, or a tidy-up), and refused where that flag
+would be. When a default is applied, one line on stderr says
 so (`Using your saved defaults: --public, --fit 60`); it is left out of
 `--json` output. Defaults are never applied to a scheduled pass, an existing
 managed playlist, a copy between services, a linked playlist or a restore: those
-keep their own values. If `settings.json` cannot be read, the command goes on
-without defaults and says so on stderr.
+keep their own values. `settings.json` is read only by a command a default
+could apply to as given; if it cannot be read, the command goes on without
+defaults and says so on stderr.
 
 In the web UI, saving *Defaults* in *Settings* fills the forms at once, without a
 reload. A box you changed by hand is left alone, and a new managed playlist's

@@ -14,15 +14,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   *Settings > Defaults* in the web UI) saves which copy of a duplicate to keep,
   whether new playlists are public, a length to fit them to, and the service
   tools open on. The command line adds `--keep`, `--public` and `--fit` where
-  you left them out, says so on stderr (`Using your saved defaults: --public,
-  --fit 60`), and takes `--private` and `--no-fit` for "not this time". The
-  web forms start from them (the Deduplicator's two boxes, the *Public* ticks,
-  *Fit to length*, a new managed playlist), a box you changed by hand is left
-  alone, and a saved service is where tools that work on one service open when
-  none is remembered or the page shows all of them. They are never applied to
-  scheduled passes, existing managed playlists, copies between services, linked
-  playlists or restores. Note that the playlist builders write without an
-  `--apply` step, so a public default makes their playlists public at once.
+  you left them out (`--fit` not to `jobs create`, which would trim a managed
+  playlist on every pass), says so on stderr (`Using your saved defaults:
+  --public, --fit 60`), and takes `--private` and `--no-fit` for "not this
+  time" wherever it takes the flag they decline. The web forms start from them
+  (the Deduplicator's two boxes, the *Public* ticks, *Fit to length*, a new
+  managed playlist, the editor's *New playlist of N songs*), a box you changed
+  by hand is left alone, and a saved service is where tools that work on one
+  service open while you have not chosen one in this browser, and when the
+  page shows all of them; saving a different one forgets the browser's choice.
+  They are never applied to scheduled passes, existing managed playlists,
+  copies between services, linked playlists or restores. Note that the three
+  playlist builders write without an `--apply` step, so a public default makes
+  their playlists public at once and a fit default trims them at once; their
+  *Created* line says `(public)` when a playlist is.
 - **Library health**: one read of your favourites and your own playlists
   reports what wants tidying: favourite songs in no playlist, albums with 3 or
   more favourite songs that are not favourited, artists you follow with nothing

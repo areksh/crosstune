@@ -80,8 +80,9 @@ Layers, dependencies pointing downwards only:
   or only writes with `--apply`. Matching across services is `match.ts`
   (ISRC, then name; remembered choices; ADR-0012). Resolve fan-out goes through
   `mapWithConcurrency` (`concurrency.ts`), which preserves input order.
-- `src/settings/` -- the pure settings model (the never-list, two
-  switches and the saved defaults -- keep, public, fit, service; ADR-0018); the file is `src/cli/settings-store.ts`.
+- `src/settings/` -- the pure settings model (the never-list, two switches
+  and the saved defaults -- keep, public, fit, service; ADR-0018); the file is
+  `src/cli/settings-store.ts`.
 - `src/notify/` -- what a scheduled pass tells the user (ADR-0019): `noticesOf`
   turns a pass's facts into notices with stable keys, `toSend` keeps a standing
   problem to once and then weekly (`notify-state.json`), `messageOf` and
@@ -116,9 +117,10 @@ Layers, dependencies pointing downwards only:
   addresses redirected), the tools each source offers and how each fills its
   view (`tools.ts`), whether opening a tool must reload the page
   (`hosting-decision.ts`), covers drawn from a name (`cover-art.ts`), what the
-  sidebar shows (`library.ts`), and which service a one-service tool names
-  (`working-service.ts`). `src/web/` imports it; logic the page needs goes here
-  rather than in the untested glue.
+  sidebar shows (`library.ts`), which service a one-service tool names
+  (`working-service.ts`), and where the saved defaults fill the forms and
+  which service the page falls back to (`defaults.ts`). `src/web/` imports it;
+  logic the page needs goes here rather than in the untested glue.
 - `src/web/` -- vanilla TypeScript, bundled by esbuild. The frame is a top bar
   (`shell.ts`: service tabs that only filter, + New) over a library sidebar
   (`library.ts`: playlists, ticks and group actions); `main.ts` routes hashes
@@ -132,7 +134,8 @@ Layers, dependencies pointing downwards only:
   `route-state.ts`); views ask `isViewShown(view)`, never compare the hash.
   Each tool has a view module in `views/` and a `<section id="view-...">` in
   `index.html`; `api.ts` is the only thing that calls the server, and takes the
-  service per call (a playlist's own).
+  service per call (a playlist's own); a call that names no service waits
+  until the page knows its own (the first reads of the settings and accounts).
 
 Logic belongs in the tested pure modules; the glue files (`src/cli.ts`,
 `src/web/**`, `src/server/http.ts`, `src/cli/oauth-login.ts`,
