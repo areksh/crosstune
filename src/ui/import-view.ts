@@ -205,7 +205,11 @@ export function requestFor(input: {
     const foreign = (FOREIGN_FORMATS as readonly string[]).includes(format);
     request = { format, content, kind, ...(foreign && list !== "" && { list }) };
   }
-  const tooMuch = tooLarge(utf8Length(JSON.stringify(request)), input.limit ?? UPLOAD_LIMIT);
+  const limit = input.limit ?? UPLOAD_LIMIT;
+  // A file too large as it is is told by its own size; else by what the request would be.
+  const tooMuch =
+    (format === "apple-xml" ? undefined : tooLarge(utf8Length(content), limit)) ??
+    tooLarge(utf8Length(JSON.stringify(request)), limit, "request");
   if (tooMuch !== undefined) return { error: manyLists ? `${tooMuch} Choose one list.` : tooMuch };
   return { request };
 }
@@ -216,11 +220,15 @@ function sizeOf(bytes: number): string {
   return `${bytes} B`;
 }
 
-/** What to tell the person when a file is more than can be sent; undefined when it can be. */
-export function tooLarge(bytes: number, limit: number): string | undefined {
-  return bytes > limit
-    ? `This file is ${sizeOf(bytes)}; the most that can be sent is ${sizeOf(limit)}.`
-    : undefined;
+/**
+ * What to tell the person when more than can be sent was measured; undefined
+ * when it can be. `measured` says whether `bytes` is the file as it is, or the
+ * request that would carry it (a library's songs, or a file grown by escaping).
+ */
+export function tooLarge(bytes: number, limit: number, measured: "file" | "request" = "file"): string | undefined {
+  if (bytes <= limit) return undefined;
+  const what = measured === "file" ? `This file is ${sizeOf(bytes)}` : `This would send ${sizeOf(bytes)}`;
+  return `${what}; the most that can be sent is ${sizeOf(limit)}.`;
 }
 
 /** The line in the text box in place of a file too large to show there. */

@@ -77,6 +77,11 @@ describe("tooLarge", () => {
     );
     expect(tooLarge(1500, 1000)).toBe("This file is 1.5 kB; the most that can be sent is 1000 B.");
   });
+  it("says what would be sent when the request was measured rather than the file", () => {
+    expect(tooLarge(1500, 1000, "request")).toBe("This would send 1.5 kB; the most that can be sent is 1000 B.");
+    expect(tooLarge(1500, 1000, "file")).toBe("This file is 1.5 kB; the most that can be sent is 1000 B.");
+    expect(tooLarge(1000, 1000, "request")).toBeUndefined();
+  });
   it("uses the server's request limit", () => {
     expect(UPLOAD_LIMIT).toBeLessThanOrEqual(MAX_BODY_BYTES);
     expect(UPLOAD_LIMIT).toBeGreaterThan(MAX_BODY_BYTES * 0.9);
@@ -197,7 +202,7 @@ describe("requestFor", () => {
     for (const kind of ["albums", "artists"] as const) {
       const open = opener(LIBRARY, "apple-xml");
       expect(requestFor({ format: "apple-xml", kind, content: LIBRARY, list: "", open })).toEqual({
-        error: "A Apple Music / iTunes library (XML) export holds tracks; import it into favourite tracks or a playlist",
+        error: "An Apple Music / iTunes library (XML) export holds tracks; import it into favourite tracks or a playlist",
       });
       expect(open).not.toHaveBeenCalled();
     }
@@ -242,7 +247,12 @@ describe("requestFor", () => {
   it("measures the request as sent, after JSON encoding, for every format", () => {
     const quotes = '"'.repeat(40);
     const result = requestFor({ format: "text", kind: "tracks", content: quotes, list: "", open: opener("", "shazam"), limit: 60 });
-    expect(result).toEqual({ error: expect.stringMatching(/^This file is \d+ B; the most that can be sent is 60 B\.$/) });
+    // 40 bytes of file, more than 60 once each quote is escaped: what would be sent is too much.
+    expect(result).toEqual({ error: expect.stringMatching(/^This would send \d+ B; the most that can be sent is 60 B\.$/) });
+    // A file too large as it is says so.
+    expect(requestFor({ format: "text", kind: "tracks", content: "a - b\n".repeat(20), list: "", open: opener("", "shazam"), limit: 60 })).toEqual({
+      error: "This file is 120 B; the most that can be sent is 60 B.",
+    });
     expect(requestFor({ format: "text", kind: "tracks", content: "a - b", list: "", open: opener("", "shazam"), limit: 60 })).toEqual({
       request: { format: "text", content: "a - b", kind: "tracks" },
     });
@@ -250,10 +260,10 @@ describe("requestFor", () => {
 
   it("asks for one list when a reduced library is still too large", () => {
     const result = requestFor({ format: "apple-xml", kind: "tracks", content: LIBRARY, list: "", open: opener(LIBRARY, "apple-xml"), limit: 100 });
-    expect(result).toEqual({ error: expect.stringMatching(/^This file is \d+ B; the most that can be sent is 100 B\. Choose one list\.$/) });
+    expect(result).toEqual({ error: expect.stringMatching(/^This would send \d+ B; the most that can be sent is 100 B\. Choose one list\.$/) });
     const bare = lib(4, "");
     expect(requestFor({ format: "apple-xml", kind: "tracks", content: bare, list: "", open: opener(bare, "apple-xml"), limit: 100 })).toEqual({
-      error: expect.stringMatching(/^This file is \d+ B; the most that can be sent is 100 B\.$/),
+      error: expect.stringMatching(/^This would send \d+ B; the most that can be sent is 100 B\.$/),
     });
   });
 });

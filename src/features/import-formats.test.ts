@@ -667,6 +667,15 @@ describe("decodeImportBytes, more", () => {
     expect(decodeImportBytes(LEGACY["windows-1252"]("Björk ½ live"))).toBe("Björk ½ live");
   });
 
+  it("known limit: a dash between two letters, and a lone capital that reads as punctuation, are not told apart", () => {
+    // "–" between two letters reads as a letter in the other table, which then wins (or ties to Windows).
+    expect(decodeImportBytes(LEGACY["windows-1252"]("Jay–Z"))).toBe("JayñZ");
+    expect(decodeImportBytes(LEGACY.macintosh("Jay–Z"))).toBe("JayÐZ");
+    // The Mac "Ö" is Windows' "…", odd in neither place: the tie goes to Windows.
+    expect(decodeImportBytes(LEGACY.macintosh("Blue Öyster Cult"))).toBe("Blue …yster Cult");
+    expect(decodeImportBytes(LEGACY["windows-1252"]("Blue Öyster Cult"))).toBe("Blue Öyster Cult");
+  });
+
   it("reads a table of cases exactly: ASCII, UTF-8 with accents or CJK, with a mark, UTF-16 of either order, and nothing", () => {
     const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
     const ascii = "title,artist\nHalo,Beyonce\n".repeat(20);
@@ -757,12 +766,12 @@ describe("describeRead", () => {
 
 describe("foreignKindRefusal", () => {
   it("refuses a foreign format for albums or artists with the existing message, and nothing else", () => {
-    expect(foreignKindRefusal("apple-xml", "albums")).toBe(
-      "A Apple Music / iTunes library (XML) export holds tracks; import it into favourite tracks or a playlist",
-    );
-    expect(foreignKindRefusal("shazam", "artists")).toBe(
-      "A Shazam library (CSV) export holds tracks; import it into favourite tracks or a playlist",
-    );
+    const tail = " export holds tracks; import it into favourite tracks or a playlist";
+    expect(foreignKindRefusal("apple-xml", "albums")).toBe(`An Apple Music / iTunes library (XML)${tail}`);
+    expect(foreignKindRefusal("apple-text", "artists")).toBe(`An Apple Music playlist (text)${tail}`);
+    expect(foreignKindRefusal("shazam", "artists")).toBe(`A Shazam library (CSV)${tail}`);
+    expect(foreignKindRefusal("tunemymusic", "albums")).toBe(`A TuneMyMusic (CSV)${tail}`);
+    expect(foreignKindRefusal("soundiiz", "albums")).toBe(`A Soundiiz (CSV)${tail}`);
     expect(foreignKindRefusal("apple-xml", "tracks")).toBeUndefined();
     for (const format of ["json", "csv", "text", "m3u", "spotify"] as const) {
       expect(foreignKindRefusal(format, "albums"), format).toBeUndefined();

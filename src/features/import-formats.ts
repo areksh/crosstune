@@ -49,9 +49,9 @@ const isForeign = (format: ImportFormat): format is ForeignFormat =>
  * artists (they hold tracks); undefined for tracks, or for any other format.
  */
 export function foreignKindRefusal(format: ImportFormat, kind: CollectionKind): string | undefined {
-  return isForeign(format) && kind !== "tracks"
-    ? `A ${IMPORT_FORMAT_LABELS[format]} export holds tracks; import it into favourite tracks or a playlist`
-    : undefined;
+  if (!isForeign(format) || kind === "tracks") return undefined;
+  const label = IMPORT_FORMAT_LABELS[format];
+  return `${/^[aeiou]/i.test(label) ? "An" : "A"} ${label} export holds tracks; import it into favourite tracks or a playlist`;
 }
 
 // --- Bytes to text ----------------------------------------------------------

@@ -856,7 +856,8 @@ is mostly UTF-8 with a stray invalid byte stays UTF-8, the byte shown as `�`.
 Anything else is read as the Windows or the old Mac encoding, whichever reads
 more like names (fewer symbols where letters belong, rare letters, capitals
 straight after small letters); that is a guess, and it can be wrong for a file
-whose only letter beyond ASCII is a single capital (`Œuvre`, `Ólafur`). A
+whose only letter beyond ASCII is a single capital (`Œuvre`, `Ólafur`), or
+whose only such character is a dash between two letters (`Jay–Z`). A
 TuneMyMusic file without its `Playlist name` and `Type` columns is taken for an
 Exportify one. The readers go by column *names*, not positions, so a tool adding
 or reordering columns does not break them; they were built from the tools'
