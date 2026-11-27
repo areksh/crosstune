@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   IMPORT_FORMAT_LABELS,
+  chooseImportFormat,
+  describeRead,
   openForeign,
   MAX_XML_DEPTH,
   decodeImportBytes,
@@ -579,4 +581,53 @@ describe("decodeImportBytes, more", () => {
       expect(decodeImportBytes(encode(text, macroman))).toBe(text);
     });
   }
+});
+
+describe("chooseImportFormat", () => {
+  it("lets the given format win over content and extension", () => {
+    expect(chooseImportFormat("json", SOUNDIIZ, "x.csv")).toBe("json");
+  });
+
+  it("recognises by content before the extension", () => {
+    expect(chooseImportFormat(undefined, SOUNDIIZ, "export.txt")).toBe("soundiiz");
+    expect(chooseImportFormat(undefined, LIBRARY, "library.csv")).toBe("apple-xml");
+  });
+
+  it("falls back to the extension, including .xml for an Apple library", () => {
+    expect(chooseImportFormat(undefined, "a - b", "songs.txt")).toBe("text");
+    expect(chooseImportFormat(undefined, "a - b", "songs.TEXT")).toBe("text");
+    expect(chooseImportFormat(undefined, "x", "list.m3u8")).toBe("m3u");
+    expect(chooseImportFormat(undefined, "{}", "data.json")).toBe("json");
+    expect(chooseImportFormat(undefined, "id\n", "data.csv")).toBe("csv");
+    expect(chooseImportFormat(undefined, "<x/>", "Library.xml")).toBe("apple-xml");
+  });
+
+  it("is undefined when nothing tells, or there is no file name", () => {
+    expect(chooseImportFormat(undefined, "a - b", "songs.dat")).toBeUndefined();
+    expect(chooseImportFormat(undefined, "a - b", undefined)).toBeUndefined();
+  });
+});
+
+describe("describeRead", () => {
+  it("says what the file was read as", () => {
+    expect(describeRead("soundiiz", [{ name: "", count: 2 }], undefined)).toEqual(["Read as: Soundiiz (CSV)"]);
+    expect(describeRead("json", undefined, undefined)).toEqual(["Read as: JSON"]);
+  });
+
+  it("adds the lists a file holds when none was chosen, the first three named", () => {
+    const lists = ["A", "B", "C", "D", "E"].map((name) => ({ name, count: 1 }));
+    expect(describeRead("apple-xml", lists, undefined)).toEqual([
+      "Read as: Apple Music / iTunes library (XML)",
+      'It holds 5 lists (A, B, C...); everything in it was read. Use --list "<name>" for one.',
+    ]);
+    expect(describeRead("tunemymusic", lists.slice(0, 2), undefined)[1]).toBe(
+      'It holds 2 lists (A, B); everything in it was read. Use --list "<name>" for one.',
+    );
+  });
+
+  it("adds nothing about lists when one was chosen or the file holds one", () => {
+    const lists = [{ name: "A", count: 1 }, { name: "B", count: 1 }];
+    expect(describeRead("apple-xml", lists, "A")).toHaveLength(1);
+    expect(describeRead("apple-xml", [lists[0]!], undefined)).toHaveLength(1);
+  });
 });

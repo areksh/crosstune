@@ -80,6 +80,7 @@ Layers, dependencies pointing downwards only:
   or only writes with `--apply`. Matching across services is `match.ts`
   (ISRC, then name; remembered choices; ADR-0012). Resolve fan-out goes through
   `mapWithConcurrency` (`concurrency.ts`), which preserves input order.
+  Other tools' import files are read by `import-formats.ts` (and `plist.ts`).
 - `src/settings/` -- the pure settings model (the never-list, two switches
   and the saved defaults -- keep, public, fit, service; ADR-0018); the file is
   `src/cli/settings-store.ts`.

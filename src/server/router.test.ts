@@ -1509,6 +1509,62 @@ describe("POST /api/export", () => {
 });
 
 describe("POST /api/import/resolve", () => {
+  const SOUNDIIZ_FILE = "Title,Artist,Album,ISRC,Platform\nStay,Rihanna,Unapologetic,USUM71300001,spotify\n";
+
+  it.each(["apple-xml", "apple-text", "shazam", "tunemymusic", "soundiiz"])(
+    "accepts the format %s",
+    async (format) => {
+      const res = await handleApi(
+        request("POST", "/api/import/resolve", { format, kind: "tracks", content: "not that format" }),
+        deps(),
+      );
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(res.body)).not.toMatch(/format must be one of/);
+    },
+  );
+
+  it("resolves a Soundiiz file by ISRC", async () => {
+    const searchTracks = vi.fn(async (q: string) =>
+      q === "USUM71300001" ? [{ id: qid(5), title: "Stay", artist: "Rihanna", isrc: q }] : [],
+    );
+    const res = await handleApi(
+      request("POST", "/api/import/resolve", { format: "soundiiz", kind: "tracks", content: SOUNDIIZ_FILE }),
+      deps({ service: service({ searchTracks }) }),
+    );
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ format: "soundiiz", matched: [{ id: qid(5) }] });
+  });
+
+  it("reads one list of a file when given list", async () => {
+    const file =
+      "Playlist name,Type,Track name,Artist name,Album,ISRC\nA,Playlist,One,X,,\nB,Playlist,Two,Y,,\n";
+    const searchTracks = vi.fn(async () => []);
+    const res = await handleApi(
+      request("POST", "/api/import/resolve", { format: "tunemymusic", kind: "tracks", content: file, list: "B" }),
+      deps({ service: service({ searchTracks }) }),
+    );
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ unmatched: ["Y - Two"] });
+  });
+
+  it("answers 400 for an unknown list name and for a list that is not a short string", async () => {
+    const file = "Playlist name,Type,Track name,Artist name\nA,Playlist,One,X\n";
+    const unknown = await handleApi(
+      request("POST", "/api/import/resolve", { format: "tunemymusic", kind: "tracks", content: file, list: "Z" }),
+      deps(),
+    );
+    expect(unknown.status).toBe(400);
+    expect(unknown.body).toMatchObject({ error: expect.stringContaining('No list called "Z"') });
+    for (const list of [5, "x".repeat(301), null]) {
+      const res = await handleApi(
+        request("POST", "/api/import/resolve", { format: "tunemymusic", kind: "tracks", content: file, list }),
+        deps(),
+      );
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(res.body)).toContain("list must be");
+    }
+  });
+
   it("resolves text tracks to a plan by search", async () => {
     const svc = service({
       searchTracks: vi.fn(async () => [{ id: qid(1), title: "Roads", artist: "Portishead" }]),

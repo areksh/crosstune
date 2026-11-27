@@ -1073,12 +1073,12 @@ async function importResolve(body: unknown, deps: ApiDeps): Promise<ApiResponse>
   if (!input.ok) {
     return { status: 400, body: { error: input.error } };
   }
-  const { content, kind } = input.value;
+  const { content, kind, list } = input.value;
   // Report the format actually read (a CSV may turn out to be a Spotify export).
   const format = effectiveImportFormat(content, input.value.format);
   let parsed;
   try {
-    parsed = parseCollection(content, format, kind);
+    parsed = parseCollection(content, format, kind, list === undefined ? {} : { list });
   } catch (error) {
     return {
       status: 400,
@@ -1790,7 +1790,12 @@ interface ImportResolveInput {
   format: ImportFormat;
   content: string;
   kind: CollectionKind;
+  /** The one list to read of a file that holds several. */
+  list?: string;
 }
+
+/** The longest list name a resolve request may name. */
+const MAX_LIST_NAME = 300;
 
 function parseImportResolveInput(body: unknown): Parsed<ImportResolveInput> {
   if (!isRecord(body)) {
@@ -1806,7 +1811,14 @@ function parseImportResolveInput(body: unknown): Parsed<ImportResolveInput> {
   if (kind !== "tracks" && kind !== "albums" && kind !== "artists") {
     return { ok: false, error: "kind must be tracks, albums or artists" };
   }
-  return { ok: true, value: { format: body["format"], content: body["content"], kind } };
+  const list = body["list"];
+  if (list !== undefined && (typeof list !== "string" || list.length > MAX_LIST_NAME)) {
+    return { ok: false, error: `list must be a string of at most ${MAX_LIST_NAME} characters` };
+  }
+  return {
+    ok: true,
+    value: { format: body["format"], content: body["content"], kind, ...(list !== undefined && { list }) },
+  };
 }
 
 interface ImportCommitInput {

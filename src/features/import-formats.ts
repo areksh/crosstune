@@ -292,6 +292,39 @@ export function recogniseImport(content: string): ImportFormat | undefined {
   return undefined;
 }
 
+/**
+ * The format of a file to import: the one given, else what its content is
+ * ({@link recogniseImport}), else its extension (`.json`, `.csv`, `.txt`,
+ * `.m3u`, `.m3u8`, and `.xml` for an Apple library); undefined when none tells.
+ * The command line and the page both choose this way.
+ */
+export function chooseImportFormat(
+  given: ImportFormat | undefined,
+  content: string,
+  fileName: string | undefined,
+): ImportFormat | undefined {
+  if (given !== undefined) return given;
+  const found = recogniseImport(content);
+  if (found !== undefined) return found;
+  if (fileName === undefined) return undefined;
+  switch (/\.([a-z0-9]+)$/i.exec(fileName.trim())?.[1]?.toLowerCase()) {
+    case "json":
+      return "json";
+    case "csv":
+      return "csv";
+    case "txt":
+    case "text":
+      return "text";
+    case "m3u":
+    case "m3u8":
+      return "m3u";
+    case "xml":
+      return "apple-xml";
+    default:
+      return undefined;
+  }
+}
+
 function isShazamFirstLine(line: string): boolean {
   const cells = line.split(/[,;]/);
   return (
@@ -666,4 +699,23 @@ export function parseForeign(
   options: { list?: string } = {},
 ): ParsedTrack[] {
   return openForeign(content, format).songs(options.list);
+}
+
+/**
+ * The lines the command line prints before its plan: what the file was read
+ * as and, when it holds several lists and none was chosen, which.
+ */
+export function describeRead(
+  format: ImportFormat,
+  lists: ImportList[] | undefined,
+  chosen: string | undefined,
+): string[] {
+  const lines = [`Read as: ${IMPORT_FORMAT_LABELS[format]}`];
+  if (lists !== undefined && lists.length > 1 && chosen === undefined) {
+    const names = lists.slice(0, 3).map((list) => (list.name === "" ? "(unnamed)" : list.name));
+    lines.push(
+      `It holds ${lists.length} lists (${names.join(", ")}${lists.length > 3 ? "..." : ""}); everything in it was read. Use --list "<name>" for one.`,
+    );
+  }
+  return lines;
 }

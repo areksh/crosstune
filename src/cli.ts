@@ -142,16 +142,19 @@
  *
  *   crosstune import (--favourites | --favourite-albums | --favourite-artists
  *       | --playlist <id> | --new-playlist <name> | --account)
- *       [--format <json|csv|text|m3u|spotify>] [--public | --private] [--apply]
+ *       [--format <json|csv|text|m3u|spotify|apple-xml|apple-text|shazam|tunemymusic|soundiiz>]
+ *       [--list <name>] [--public | --private] [--apply]
  *       [--accept-likely] <file>
  *       Import a file into favourites or a playlist, resolving each entry to a
  *       Qobuz item (by its id when present, else by its ISRC, else by search).
  *       A line with only a title is one to check (listed with "?"): it is left
  *       out unless --accept-likely takes the first song of that title.
  *       --account restores a full backup. Without --apply it resolves and
- *       reports only; the format is inferred from the filename when --format is
- *       omitted, and a CSV exported from Spotify by Exportify is recognised
- *       from its header.
+ *       reports only. Without --format the file is recognised from its content
+ *       (an Exportify CSV; an Apple Music, Shazam, TuneMyMusic or Soundiiz
+ *       file, whatever it is called), else by its extension. The file is read
+ *       as UTF-8, UTF-16 or a Windows/Mac text. --list <name> reads one list of
+ *       a file that holds several (an Apple library, a TuneMyMusic file).
  *
  *   crosstune similar-artists --name "<name>" [--similar N] [--depth D] \
  *       [--tracks M] [--max-artists A] [--seed-tracks K] [--public | --private] [--yes] \
@@ -262,6 +265,7 @@ import {
   parseExportArgs,
   parseHistoryArgs,
   parseImportArgs,
+  LIST_REFUSED,
   parseJobsArgs,
   parseLoginArgs,
   parseDoctorArgs,
@@ -399,6 +403,14 @@ import {
   planChanges,
   resolveUpgrades,
 } from "./features/upgrade.js";
+import {
+  FOREIGN_FORMATS,
+  chooseImportFormat,
+  decodeImportBytes,
+  describeRead,
+  listsIn,
+  type ForeignFormat,
+} from "./features/import-formats.js";
 import {
   buildBackup,
   collectCollection,
@@ -2959,7 +2971,7 @@ function resolveExportFormat(args: ExportArgs): Format {
  */
 function planImport(argv: string[]): (client: MusicService) => Promise<void> {
   const args = parseImportArgs(argv);
-  const content = readFileSync(args.file, "utf8");
+  const content = decodeImportBytes(readFileSync(args.file));
   output.assign({ file: args.file, target: args.target });
 
   if (args.target.type === "account") {
@@ -2971,13 +2983,23 @@ function planImport(argv: string[]): (client: MusicService) => Promise<void> {
     );
   }
 
-  const format = effectiveImportFormat(content, resolveImportFormat(args));
+  const format = effectiveImportFormat(content, resolveImportFormat(args, content));
   const kind = kindForTarget(args.target);
   const target = toImportTarget(args.target, args.isPublic);
+  const foreign = (FOREIGN_FORMATS as readonly string[]).includes(format);
+  if (args.list !== undefined && !foreign) {
+    throw new Error(LIST_REFUSED);
+  }
   // Parse before signing in, so a malformed file fails fast.
-  const parsed = parseCollection(content, format, kind);
+  const parsed = parseCollection(content, format, kind, args.list === undefined ? {} : { list: args.list });
+  const readLines = describeRead(
+    format,
+    foreign && kind === "tracks" ? listsIn(content, format as ForeignFormat) : undefined,
+    args.list,
+  );
 
   return async (client: MusicService): Promise<void> => {
+    for (const line of readLines) logger.info(line);
     if (format === "spotify") {
       logger.info("Reading a Spotify (Exportify) export: matching by ISRC first.");
     }
@@ -3081,18 +3103,15 @@ function planRestore(
   };
 }
 
-/** Format for an import: an explicit `--format`, else inferred from the filename. */
-function resolveImportFormat(args: ImportArgs): ImportFormat {
-  if (args.format !== undefined) {
-    return args.format;
-  }
-  const inferred = formatFromFilename(args.file);
-  if (inferred === undefined) {
+/** Format for an import: an explicit `--format`, else what the file's content is, else its extension. */
+function resolveImportFormat(args: ImportArgs, content: string): ImportFormat {
+  const chosen = chooseImportFormat(args.format, content, args.file);
+  if (chosen === undefined) {
     throw new Error(
       "Could not infer the format from the filename; pass --format <json|csv|text|m3u|spotify>",
     );
   }
-  return inferred;
+  return chosen;
 }
 
 /** Which collection kind a target imports (favourite albums/artists aside, tracks). */
@@ -3549,7 +3568,7 @@ function printUsage(): void {
       "  crosstune upgrade (--favourites | --playlist <id> | --all-playlists) [--allow-signature-match] [--remove-unplayable] [--apply]",
       "  crosstune export (--favourites | --favourite-albums | --favourite-artists | --playlist <id> | --account) [--format <json|csv|text|m3u>] [--out <file>]",
       "  crosstune export --all-playlists --out-dir <dir> [--format <json|csv|text|m3u>]",
-      "  crosstune import (--favourites | --favourite-albums | --favourite-artists | --playlist <id> | --new-playlist <name> | --account) [--format <json|csv|text|m3u|spotify>] [--public | --private] [--apply] [--accept-likely] <file>",
+      "  crosstune import (--favourites | --favourite-albums | --favourite-artists | --playlist <id> | --new-playlist <name> | --account) [--format <json|csv|text|m3u|spotify|apple-xml|apple-text|shazam|tunemymusic|soundiiz>] [--list <name>] [--public | --private] [--apply] [--accept-likely] <file>",
       "  crosstune combine --playlist <id> --playlist <id> [...] [--favourites] [--mode merge|only-first|common] [--order sequential|interleave|shuffle|spread] [--keep highest-quality|first] [--exact-ids-only] [--name <name>] [--public | --private] [--apply]",
       "  crosstune split (--favourites | --playlist <id or link>) --by <decade|genre|artist|year-added|quality|length|count> [--top N] [--no-rest] [--minutes N] [--tracks N] [--name-template <t>] [--public | --private] [--yes] [--apply]",
       "  crosstune stats (--favourites | --playlist <id> | --everything) [--json] [--decade-playlist <decade> [--name <name>] [--public | --private] [--apply]]",

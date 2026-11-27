@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **More import formats.** `import` (and the Import page) now reads an Apple
+  Music / iTunes library or playlist (XML, or a playlist exported as text), a
+  Shazam library CSV, and TuneMyMusic and Soundiiz exports. A file is recognised
+  by its content, whatever it is called (`--format` still wins), and the printed
+  plan says what it was read as. A file with several lists (a library XML, a
+  TuneMyMusic file) is read whole unless `--list <name>` (on the page, *Which
+  list*) picks one. Files are read as UTF-8, UTF-16 or a Windows/Mac text; a
+  large library XML is reduced in the page to its songs before it is sent.
 - **`crosstune doctor`, and *Check everything* in Settings.** One look at what
   crosstune needs in order to keep working by itself: Node's version, the config
   folder (it exists, can be written, is yours alone), each file it keeps can be

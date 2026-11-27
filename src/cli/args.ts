@@ -17,6 +17,7 @@ import {
   type CombineSource,
 } from "../features/combine.js";
 import type { NeverKind } from "../features/never-list.js";
+import { FOREIGN_FORMATS } from "../features/import-formats.js";
 import { isKeepStrategy, KEEP_STRATEGIES, type KeepStrategy } from "../features/deduplicate.js";
 import { DEFAULT_DISCOGRAPHY_INCLUDE, parseIncludeList } from "../features/discography.js";
 import {
@@ -798,6 +799,8 @@ export interface ImportArgs {
   file: string;
   /** Chosen input format; undefined lets the caller infer it from the filename. */
   format?: ImportFormat;
+  /** The one list to read from a file that holds several (`--list <name>`). */
+  list?: string;
   /** Whether a new playlist should be public. */
   isPublic: boolean;
   /** Whether to actually write (otherwise resolve and report only). */
@@ -809,6 +812,10 @@ export interface ImportArgs {
   acceptLikely: boolean;
 }
 
+/** Why `--list` is refused with a file of one list; the command repeats it once it knows the format. */
+export const LIST_REFUSED =
+  "--list is for a file that holds several lists (an Apple Music library, a TuneMyMusic file).";
+
 /**
  * Parse the arguments for the `import` command.
  *
@@ -818,7 +825,8 @@ export interface ImportArgs {
  * `--format` (one of the export formats, or `spotify` for an Exportify CSV)
  * overrides the format inferred from the filename; `--public` marks
  * a new playlist public; `--apply` performs the write (otherwise it is a dry run);
- * `--accept-likely` takes the first song offered for each title-only line.
+ * `--accept-likely` takes the first song offered for each title-only line;
+ * `--list <name>` reads one list of a file that holds several.
  *
  * @throws {Error} if the target, the file, or a given format is missing/invalid.
  */
@@ -826,6 +834,7 @@ export function parseImportArgs(argv: readonly string[]): ImportArgs {
   const targets: ImportTargetArg[] = [];
   const files: string[] = [];
   let format: ImportFormat | undefined;
+  let list: string | undefined;
   let isPublic = false;
   let apply = false;
   let acceptLikely = false;
@@ -887,6 +896,15 @@ export function parseImportArgs(argv: readonly string[]): ImportArgs {
         format = raw;
         break;
       }
+      case "--list": {
+        const raw = optionValue(argv, i);
+        i += 1;
+        if (raw === undefined || raw.length === 0) {
+          throw new Error("--list requires the name of a list");
+        }
+        list = raw;
+        break;
+      }
       case "--public":
         isPublic = true;
         break;
@@ -917,6 +935,9 @@ export function parseImportArgs(argv: readonly string[]): ImportArgs {
   if (files.length > 1) {
     throw new Error("Give only one file to import");
   }
+  if (list !== undefined && format !== undefined && !(FOREIGN_FORMATS as readonly string[]).includes(format)) {
+    throw new Error(LIST_REFUSED);
+  }
   return {
     target: targets[0]!,
     file: files[0]!,
@@ -924,6 +945,7 @@ export function parseImportArgs(argv: readonly string[]): ImportArgs {
     apply,
     acceptLikely,
     ...(format !== undefined && { format }),
+    ...(list !== undefined && { list }),
   };
 }
 

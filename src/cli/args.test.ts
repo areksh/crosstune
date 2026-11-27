@@ -413,6 +413,34 @@ describe("parseExportArgs", () => {
 });
 
 describe("parseImportArgs", () => {
+  it.each(["apple-xml", "apple-text", "shazam", "tunemymusic", "soundiiz"])(
+    "accepts --format %s",
+    (name) => {
+      expect(parseImportArgs(["--favourites", "--format", name, "f.dat"]).format).toBe(name);
+    },
+  );
+
+  it("lists every format name when one is unknown", () => {
+    expect(() => parseImportArgs(["--favourites", "--format", "nope", "f"])).toThrow(
+      /apple-xml, apple-text, shazam, tunemymusic, soundiiz/,
+    );
+  });
+
+  it("takes --list <name> for a foreign format or no format", () => {
+    expect(parseImportArgs(["--favourites", "--format", "tunemymusic", "--list", "Road trip", "f.csv"]).list).toBe(
+      "Road trip",
+    );
+    expect(parseImportArgs(["--favourites", "--list", "A", "f.csv"]).list).toBe("A");
+    expect(parseImportArgs(["--favourites", "f.csv"]).list).toBeUndefined();
+  });
+
+  it("refuses --list with one of crosstune's own formats, and without a name", () => {
+    expect(() => parseImportArgs(["--favourites", "--format", "json", "--list", "A", "f"])).toThrow(
+      "--list is for a file that holds several lists (an Apple Music library, a TuneMyMusic file).",
+    );
+    expect(() => parseImportArgs(["--favourites", "--list"])).toThrow(/--list/);
+  });
+
   it("parses a favourites target and a file", () => {
     expect(parseImportArgs(["--favourites", "tracks.csv"])).toEqual({
       target: { type: "favourites" },
