@@ -111,6 +111,10 @@ describe("planSplit", () => {
     expect(parts(plan)[2]).toEqual(["Other artists", [5, 7]]);
     const without = planSplit(lib("X", ...tracks), { way: "artist", top: 2, rest: false });
     expect(without.parts.map((p) => p.label)).toEqual(["Air", "Bjork"]);
+    expect(without.leftOut).toBe(2);
+    expect(plan.leftOut).toBe(0);
+    expect(planSplit(lib("X", ...tracks), { way: "count", tracks: 3 }).leftOut).toBe(0);
+    expect(planSplit(lib("X", t(1)), { way: "genre" }).leftOut).toBe(0);
   });
 
   it("splits by the year a song was added, falling back to when it was favourited", () => {
@@ -306,6 +310,33 @@ describe("commitSplit", () => {
     expect(w.createPlaylist).not.toHaveBeenCalled();
   });
 
+  it("refuses a song of another service before making anything", async () => {
+    const w = { ...writer(), name: "qobuz" as const };
+    const choices = [
+      { name: "A", trackIds: ["qobuz:1"] },
+      { name: "B", trackIds: ["qobuz:2"] },
+      { name: "C", trackIds: ["tidal:3"] },
+    ];
+    await expect(commitSplit(w as never, choices as never)).rejects.toThrow();
+    expect(w.createPlaylist).not.toHaveBeenCalled();
+  });
+
+  it("names the playlist that was made but could not be filled", async () => {
+    const w = writer();
+    w.addTracksToPlaylist.mockImplementation(async (id: string) => {
+      if (id === "p2") {
+        throw new Error("add failed");
+      }
+    });
+    const result = await commitSplit(w as never, [
+      { name: "A", trackIds: [x] },
+      { name: "B", trackIds: [x] },
+      { name: "C", trackIds: [y] },
+    ]);
+    expect(result.made.map((m) => m.name)).toEqual(["A", "C"]);
+    expect(result.failed).toEqual([{ name: "B", error: "add failed", playlistId: "p2" }]);
+  });
+
   it("refuses more than 50 parts before making anything", async () => {
     const w = writer();
     const choices = Array.from({ length: 51 }, (_, i) => ({ name: `P${i}`, trackIds: [x] }));
@@ -323,5 +354,11 @@ it("formatSplit lists the parts, the unknown count and the note", () => {
     ["  X: 1990s  2 songs, 1:05", "  X: Unknown decade  1 songs, 0:04", "1 songs have no decade."].join("\n"),
   );
   const one = planSplit(lib("X", t(1, { releaseDate: "1990" })), { way: "decade" });
+  const left = planSplit(lib("X", t(1, { artist: "Air" }), t(2, { artist: "Can" })), {
+    way: "artist",
+    top: 1,
+    rest: false,
+  });
+  expect(formatSplit(left)).toContain("1 songs by other artists are left out.");
   expect(formatSplit(one)).toContain("Everything would go into one playlist.");
 });

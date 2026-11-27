@@ -8,9 +8,9 @@
  * read; within a part the songs keep the source's order, repeats included.
  */
 
-import type { PlaylistId, TrackId } from "../services/ids.js";
+import { checkAllOn, type PlaylistId, type TrackId } from "../services/ids.js";
 import type { Track } from "../services/model.js";
-import { createPlaylistWithTracks, type PlaylistWriterClient } from "./playlist-from-artists.js";
+import type { PlaylistWriterClient } from "./playlist-from-artists.js";
 import {
   collectLibrary,
   decadeOf,
@@ -57,6 +57,8 @@ export interface SplitPlan {
   parts: SplitPart[];
   /** Songs that went to an "Unknown ..." part. */
   unknown: number;
+  /** Songs in no part: by other artists, when the artist split has no "Other artists" part. */
+  leftOut: number;
   /** Why there is nothing worth making, when so. */
   note?: string;
 }
@@ -277,6 +279,7 @@ export function planSplit(
     by,
     parts,
     unknown,
+    leftOut: by.way === "artist" ? library.tracks.length - parts.reduce((sum, p) => sum + p.count, 0) : 0,
     ...(finalNote !== undefined && { note: finalNote }),
   };
 }
@@ -298,7 +301,7 @@ export interface SplitChoice {
 
 export interface SplitResult {
   made: { name: string; playlistId: PlaylistId; count: number }[];
-  failed: { name: string; error: string }[];
+  failed: { name: string; error: string; playlistId?: PlaylistId }[];
 }
 
 /**
@@ -323,18 +326,25 @@ export async function commitSplit(
     }
     seen.add(nameKey(part.name));
   }
+  for (const part of parts) {
+    // Songs of another service would leave a playlist empty.
+    checkAllOn(client, part.trackIds);
+  }
   const result: SplitResult = { made: [], failed: [] };
   for (const part of parts) {
     const name = part.name.trim();
+    let playlistId: PlaylistId | undefined;
     try {
-      const playlist = await createPlaylistWithTracks(client, {
-        name,
-        trackIds: part.trackIds,
-        isPublic: options.isPublic ?? false,
-      });
+      const playlist = await client.createPlaylist(name, { isPublic: options.isPublic ?? false });
+      playlistId = playlist.id;
+      await client.addTracksToPlaylist(playlist.id, part.trackIds);
       result.made.push({ name, playlistId: playlist.id, count: part.trackIds.length });
     } catch (error) {
-      result.failed.push({ name, error: error instanceof Error ? error.message : String(error) });
+      result.failed.push({
+        name,
+        error: error instanceof Error ? error.message : String(error),
+        ...(playlistId !== undefined && { playlistId }),
+      });
     }
   }
   return result;
@@ -349,6 +359,9 @@ function clock(totalSeconds: number): string {
 /** The CLI's report of a plan. */
 export function formatSplit(plan: SplitPlan): string {
   const lines = plan.parts.map((p) => `  ${p.name}  ${p.count} songs, ${clock(p.seconds)}`);
+  if (plan.leftOut > 0) {
+    lines.push(`${plan.leftOut} songs by other artists are left out.`);
+  }
   if (plan.unknown > 0) {
     const what = plan.by.way === "decade" ? "decade" : plan.by.way === "genre" ? "genre" : "year";
     lines.push(`${plan.unknown} songs have no ${what}.`);
