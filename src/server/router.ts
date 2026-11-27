@@ -138,6 +138,14 @@ import {
 } from "../features/combine.js";
 import { collectLibrary, computeStats, type StatsSource } from "../features/stats.js";
 import {
+  MAX_PARTS,
+  SPLIT_WAYS,
+  commitSplit,
+  planSplit,
+  type SplitBy,
+  type SplitChoice,
+} from "../features/split.js";
+import {
   commitWordPlay,
   resolveWordPlay,
   DEFAULT_MATCH_OPTIONS,
@@ -432,6 +440,7 @@ export const WRITE_ROUTES: Record<string, string> = {
   "/api/import/commit": "import",
   "/api/restore": "restore",
   "/api/word-play/commit": "word-play",
+  "/api/split/commit": "split",
   [TRANSFER_COMMIT]: "transfer",
   ...Object.fromEntries(MANAGER_WRITES.map((path) => [path, "playlist-manager"])),
 };
@@ -549,6 +558,12 @@ async function route(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
   }
   if (req.method === "POST" && req.path === "/api/combine/resolve") {
     return combineResolve(req.body, deps);
+  }
+  if (req.method === "POST" && req.path === "/api/split/resolve") {
+    return splitResolve(req.body, deps);
+  }
+  if (req.method === "POST" && req.path === "/api/split/commit") {
+    return withWriteLock(deps, () => splitCommit(req.body, deps));
   }
   if (req.method === "POST" && req.path === "/api/stats") {
     return libraryStats(req.body, deps);
@@ -2032,6 +2047,126 @@ function parseCombineInput(body: unknown): Parsed<CombineInput> {
       seed: seed as number,
     },
   };
+}
+
+/**
+ * Split a playlist or the favourites (phase one): `{ source: { type:
+ * "favourites" } | { type: "playlist", playlistId }, by, template? }`. A
+ * playlist that is not the user's own is only read, so it may be split.
+ */
+async function splitResolve(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
+  const source = isRecord(body) ? body["source"] : undefined;
+  let parsed: Exclude<StatsSource, { type: "everything" }>;
+  const playlistId = isRecord(source) ? readId<PlaylistId>(source["playlistId"]) : undefined;
+  if (isRecord(source) && source["type"] === "favourites") {
+    parsed = { type: "favourites" };
+  } else if (isRecord(source) && source["type"] === "playlist" && playlistId !== undefined) {
+    parsed = { type: "playlist", playlistId };
+  } else {
+    return { status: 400, body: { error: "source must be favourites, or a playlist with a playlistId" } };
+  }
+  const by = parseSplitBy(isRecord(body) ? body["by"] : undefined);
+  if (!by.ok) {
+    return { status: 400, body: { error: by.error } };
+  }
+  const template = isRecord(body) ? body["template"] : undefined;
+  if (template !== undefined && typeof template !== "string") {
+    return { status: 400, body: { error: "template must be a string" } };
+  }
+  const library = await collectLibrary(deps.service, parsed);
+  try {
+    return { status: 200, body: planSplit(library, by.value, template) };
+  } catch (error) {
+    // planSplit's refusals (a bad template, too many parts, a number out of range).
+    return { status: 400, body: { error: error instanceof Error ? error.message : "cannot split" } };
+  }
+}
+
+/** Parse `{ way, top?, rest?, minutes?, tracks? }`; ranges are planSplit's to check. */
+function parseSplitBy(value: unknown): Parsed<SplitBy> {
+  const way = isRecord(value) ? value["way"] : undefined;
+  if (!isRecord(value) || typeof way !== "string" || !(SPLIT_WAYS as readonly string[]).includes(way)) {
+    return { ok: false, error: `by.way must be one of: ${SPLIT_WAYS.join(", ")}` };
+  }
+  const number = (key: string, fallback?: number): Parsed<number> => {
+    const raw = value[key] ?? fallback;
+    return typeof raw === "number" && Number.isFinite(raw)
+      ? { ok: true, value: raw }
+      : { ok: false, error: `by.${key} must be a number` };
+  };
+  switch (way) {
+    case "artist": {
+      const top = number("top", 10);
+      if (!top.ok) return top;
+      const rest = value["rest"] ?? true;
+      if (typeof rest !== "boolean") {
+        return { ok: false, error: "by.rest must be a boolean" };
+      }
+      return { ok: true, value: { way, top: top.value, rest } };
+    }
+    case "length": {
+      const minutes = number("minutes");
+      return minutes.ok ? { ok: true, value: { way, minutes: minutes.value } } : minutes;
+    }
+    case "count": {
+      const tracks = number("tracks");
+      return tracks.ok ? { ok: true, value: { way, tracks: tracks.value } } : tracks;
+    }
+    default:
+      return { ok: true, value: { way: way as "decade" | "genre" | "year-added" | "quality" } };
+  }
+}
+
+/**
+ * Split (phase two): `{ parts: [{ name, trackIds }], isPublic? }` makes one new
+ * playlist per part. All of it is checked before the first is made; the answer
+ * is the result even when some parts failed.
+ */
+async function splitCommit(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
+  const bad = (error: string): ApiResponse => ({ status: 400, body: { error } });
+  if (!isRecord(body)) {
+    return bad("expected a JSON object");
+  }
+  const raw = body["parts"];
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_PARTS) {
+    return bad(`parts must be a list of 1 to ${MAX_PARTS} playlists`);
+  }
+  const isPublic = body["isPublic"];
+  if (isPublic !== undefined && typeof isPublic !== "boolean") {
+    return bad("isPublic must be a boolean");
+  }
+  const parts: SplitChoice[] = [];
+  const services = new Set<string>();
+  for (const part of raw) {
+    const name = isRecord(part) && typeof part["name"] === "string" ? part["name"].trim() : "";
+    if (name.length === 0 || name.length > 200) {
+      return bad("each part needs a name of 1 to 200 characters");
+    }
+    const given = isRecord(part) ? part["trackIds"] : undefined;
+    if (!Array.isArray(given) || given.length === 0) {
+      return bad(`"${name}" has no songs`);
+    }
+    const trackIds = given.map((id: unknown) => readId<TrackId>(id));
+    if (!trackIds.every((id): id is TrackId => id !== undefined)) {
+      return bad(`"${name}": trackIds must be a list of ids`);
+    }
+    for (const id of trackIds) {
+      services.add(serviceOf(id));
+    }
+    parts.push({ name, trackIds });
+  }
+  if (services.size > 1) {
+    return bad("the songs must all be on one service");
+  }
+  try {
+    // commitSplit also checks the songs against the service the request is on (a bad-id, 400).
+    return { status: 200, body: await commitSplit(deps.service, parts, { isPublic: isPublic === true }) };
+  } catch (error) {
+    if (error instanceof ServiceError) {
+      throw error;
+    }
+    return bad(error instanceof Error ? error.message : "cannot split");
+  }
 }
 
 /**

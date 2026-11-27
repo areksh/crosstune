@@ -167,6 +167,15 @@
  *       by decade and the most-saved artists and albums. --decade-playlist
  *       (e.g. 1990s) makes a playlist of one decade's tracks (with --apply).
  *
+ *   crosstune split (--favourites | --playlist <id or link>) \
+ *       --by <decade|genre|artist|year-added|quality|length|count> \
+ *       [--top N] [--no-rest] [--minutes N] [--tracks N] \
+ *       [--name-template <t>] [--public] [--yes] [--apply]
+ *       Split a playlist, or your favourites, into several new playlists:
+ *       by decade, genre, top artists, the year added, quality, or into
+ *       parts of at most N minutes or N songs. The source is not changed.
+ *       Without --apply it only reports; more than 20 playlists need --yes.
+ *
  *   crosstune word-play (--sentence "<text>" [--split fewest|words|any] \
  *       [--max-span K] | --contains <word> [--count N] | --exact <word> \
  *       [--count N] | --acrostic <word> (--favourites | --playlist <id>) \
@@ -235,6 +244,7 @@ import {
   parseNotifyArgs,
   parseSettingsArgs,
   parseSimilarArgs,
+  parseSplitArgs,
   parseStatsArgs,
   parseUndoArgs,
   parseWordPlayArgs,
@@ -379,6 +389,7 @@ import {
   formatCombineReport,
   resolveCombine,
 } from "./features/combine.js";
+import { CONFIRM_PARTS, commitSplit, formatSplit, resolveSplit } from "./features/split.js";
 import {
   collectLibrary,
   computeStats,
@@ -712,6 +723,11 @@ async function main(): Promise<void> {
     }
     case "combine": {
       const plan = planCombine(args.slice(1));
+      run = (client) => plan(client);
+      break;
+    }
+    case "split": {
+      const plan = planSplitCommand(args.slice(1));
       run = (client) => plan(client);
       break;
     }
@@ -2834,6 +2850,47 @@ function planCombine(argv: string[]): (client: MusicService) => Promise<void> {
 }
 
 /**
+ * Validate the split command's arguments up front, returning an executor that
+ * reports the planned playlists and (with `--apply`) makes them, all inside the
+ * command's one history entry.
+ */
+function planSplitCommand(argv: string[]): (client: MusicService) => Promise<void> {
+  const args = parseSplitArgs(argv);
+  return async (client: MusicService): Promise<void> => {
+    const plan = await resolveSplit(client, args.source, args.by, args.template);
+    logger.info(formatSplit(plan));
+    output.assign({ plan, applied: false });
+    const parts = plan.parts.length;
+    if (parts === 0) {
+      logger.info(plan.note ?? "Nothing to split.");
+      return;
+    }
+    if (!args.apply) {
+      logger.info(`\n(dry run -- pass --apply to create these ${parts} playlists)`);
+      return;
+    }
+    if (parts > CONFIRM_PARTS && !args.yes) {
+      logger.error(`That would create ${parts} playlists; pass --yes to go ahead.`);
+      process.exitCode = 1;
+      return;
+    }
+    const result = await commitSplit(client, plan.parts, { isPublic: args.isPublic });
+    output.assign({ applied: true, result });
+    logger.info(`\nCreated ${count(result.made.length, "playlist")}.`);
+    for (const failure of result.failed) {
+      logger.error(
+        failure.playlistId === undefined
+          ? `Could not create "${failure.name}": ${failure.error}`
+          : `"${failure.name}" was created but could not be filled: ${failure.error}`,
+      );
+    }
+    if (result.failed.length > 0) {
+      process.exitCode = 1;
+    }
+  };
+}
+
+/**
  * Validate the stats command's arguments up front, returning an executor that
  * prints the stats (a report, or JSON on stdout) and, with --decade-playlist,
  * makes a playlist of one decade's tracks (only with --apply).
@@ -3121,6 +3178,7 @@ function printUsage(): void {
       "  crosstune export --all-playlists --out-dir <dir> [--format <json|csv|text|m3u>]",
       "  crosstune import (--favourites | --favourite-albums | --favourite-artists | --playlist <id> | --new-playlist <name> | --account) [--format <json|csv|text|m3u|spotify>] [--public] [--apply] [--accept-likely] <file>",
       "  crosstune combine --playlist <id> --playlist <id> [...] [--favourites] [--mode merge|only-first|common] [--order sequential|interleave|shuffle|spread] [--keep highest-quality|first] [--exact-ids-only] [--name <name>] [--public] [--apply]",
+      "  crosstune split (--favourites | --playlist <id or link>) --by <decade|genre|artist|year-added|quality|length|count> [--top N] [--no-rest] [--minutes N] [--tracks N] [--name-template <t>] [--public] [--yes] [--apply]",
       "  crosstune stats (--favourites | --playlist <id> | --everything) [--json] [--decade-playlist <decade> [--name <name>] [--public] [--apply]]",
       "  crosstune history [--limit N]",
       "  crosstune undo [<id>] [--apply]",
@@ -3162,6 +3220,7 @@ function printUsage(): void {
       "export writes to stdout unless --out is given; --account writes a full JSON backup; --all-playlists writes one file per playlist into --out-dir.",
       "import resolves and reports only unless --apply is given; --account restores a backup; a Spotify playlist exported with Exportify (CSV) is recognised and matched by ISRC first.",
       'combine reports only unless --apply is given; the new playlist is named "A + B" unless --name is given.',
+      'split reports only unless --apply is given; each new playlist is named "<source>: <part>" unless --name-template (with {name}, {part}, {n}) says otherwise; the source is only read.',
       'stats --decade-playlist takes a decade such as 1990s (or unknown); it creates "Favourites: 1990s" (or --name) only with --apply.',
       "Every change is recorded in history.jsonl beside the session (the last 200, up to 90 days); history lists them (--limit, default 20).",
       "undo shows how the latest change not yet undone (or the entry <id>) would be reversed, and reverses it only with --apply.",

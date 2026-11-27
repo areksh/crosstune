@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { qid } from "../services/ids.test-support.js";
 import {
+  parseSplitArgs,
   parseJobsArgs,
   parseNotifyArgs,
   parseLoginArgs,
@@ -1586,5 +1587,39 @@ describe("jobs create --notify", () => {
 
   it("refuses anything else", () => {
     expect(() => create("--notify", "loudly")).toThrow(/--notify must be one of changes, failures, off/);
+  });
+});
+
+describe("parseSplitArgs", () => {
+  it.each([
+    [["--playlist", "12345678", "--by", "decade"], { by: { way: "decade" } }],
+    [["--favourites", "--by", "artist"], { by: { way: "artist", top: 10, rest: true } }],
+    [["--favourites", "--by", "artist", "--top", "5", "--no-rest"], { by: { way: "artist", top: 5, rest: false } }],
+    [["--favourites", "--by", "length", "--minutes", "80"], { by: { way: "length", minutes: 80 } }],
+    [
+      ["--favourites", "--by", "count", "--tracks", "100", "--name-template", "{name} {n}", "--public", "--yes", "--apply"],
+      { by: { way: "count", tracks: 100 }, template: "{name} {n}", isPublic: true, yes: true, apply: true },
+    ],
+  ])("parseSplitArgs(%j)", (argv, expected) => {
+    expect(parseSplitArgs(argv)).toMatchObject(expected);
+  });
+
+  it.each([
+    [["--by", "decade"], /--favourites or --playlist/],
+    [["--favourites", "--playlist", "1", "--by", "decade"], /not both/],
+    [["--favourites"], /--by is required/],
+    [["--favourites", "--by", "mood"], /--by must be one of: decade, genre, artist, year-added, quality, length, count/],
+    [["--favourites", "--by", "length"], /--minutes is required with --by length/],
+    [["--favourites", "--by", "decade", "--minutes", "80"], /--minutes goes with --by length/],
+    [["--favourites", "--by", "count"], /--tracks is required with --by count/],
+    [["--favourites", "--by", "decade", "--tracks", "5"], /--tracks goes with --by count/],
+    [["--favourites", "--by", "decade", "--top", "3"], /--top goes with --by artist/],
+    [["--favourites", "--by", "decade", "--no-rest"], /--no-rest goes with --by artist/],
+    [["--favourites", "--by", "artist", "--top", "0"], /--top must be a whole number from 1 to 50/],
+    [["--favourites", "--by", "length", "--minutes", "1441"], /--minutes must be a whole number from 1 to 1440/],
+    [["--favourites", "--by", "count", "--tracks", "x"], /--tracks must be a whole number from 1 to 10000/],
+    [["--favourites", "--by", "decade", "--wat"], /Unknown argument: --wat/],
+  ])("parseSplitArgs(%j) throws", (argv, message) => {
+    expect(() => parseSplitArgs(argv)).toThrow(message);
   });
 });

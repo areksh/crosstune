@@ -45,6 +45,7 @@ import {
 import { parsePlaylistId } from "../features/music-links.js";
 import { SIMILAR_SETTINGS, type SettingBounds } from "../features/similar-artists.js";
 import type { StatsSource } from "../features/stats.js";
+import { SPLIT_WAYS, type SplitBy, type SplitWay } from "../features/split.js";
 import type { UpgradeSource } from "../features/upgrade.js";
 import {
   compileArtistTerm,
@@ -1348,6 +1349,146 @@ function oneOf<T extends string>(
     throw new Error(`${flag} must be one of: ${allowed.join(", ")} (got "${value}")`);
   }
   return value as T;
+}
+
+/** Arguments for the `split` command. */
+export interface SplitArgs {
+  source: { type: "favourites" } | { type: "playlist"; playlistId: PlaylistId };
+  by: SplitBy;
+  /** Name template with `{name}`, `{part}`, `{n}`; absent uses the default. */
+  template?: string;
+  isPublic: boolean;
+  /** Whether to create the playlists (otherwise report only). */
+  apply: boolean;
+  /** Go ahead with more playlists than the confirmation threshold. */
+  yes: boolean;
+}
+
+function wholeNumber(flag: string, value: string | undefined, min: number, max: number): number {
+  const number = value === undefined || value.trim() === "" ? NaN : Number(value);
+  if (!Number.isInteger(number) || number < min || number > max) {
+    throw new Error(`${flag} must be a whole number from ${min} to ${max} (got "${value}")`);
+  }
+  return number;
+}
+
+/**
+ * Parse the arguments for the `split` command: one of `--favourites` or
+ * `--playlist <id or link>`, `--by <way>`, the numbers the way takes (`--top`
+ * and `--no-rest` for artist, `--minutes` for length, `--tracks` for count),
+ * `--name-template`, `--public`, `--yes` and `--apply`.
+ *
+ * @throws {Error} on a missing or conflicting source, a missing or invalid
+ *   `--by`, a number out of range or given for another way, or an unknown argument.
+ */
+export function parseSplitArgs(argv: readonly string[]): SplitArgs {
+  let source: SplitArgs["source"] | undefined;
+  let both = false;
+  let way: SplitWay | undefined;
+  let top: number | undefined;
+  let noRest = false;
+  let minutes: number | undefined;
+  let tracks: number | undefined;
+  let template: string | undefined;
+  let isPublic = false;
+  let apply = false;
+  let yes = false;
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const value = argv[i + 1];
+    switch (arg) {
+      case "--favourites":
+      case "--favorites":
+        both = both || source !== undefined;
+        source = { type: "favourites" };
+        break;
+      case "--playlist": {
+        const id = parsePlaylistId(value);
+        if (id === undefined) {
+          throw new Error(`--playlist must be a numeric id or a playlist link, got "${value}"`);
+        }
+        both = both || source !== undefined;
+        source = { type: "playlist", playlistId: id };
+        i += 1;
+        break;
+      }
+      case "--by":
+        way = oneOf(arg, value, SPLIT_WAYS);
+        i += 1;
+        break;
+      case "--top":
+        top = wholeNumber(arg, value, 1, 50);
+        i += 1;
+        break;
+      case "--no-rest":
+        noRest = true;
+        break;
+      case "--minutes":
+        minutes = wholeNumber(arg, value, 1, 1440);
+        i += 1;
+        break;
+      case "--tracks":
+        tracks = wholeNumber(arg, value, 1, 10000);
+        i += 1;
+        break;
+      case "--name-template":
+        if (value === undefined || value.trim().length === 0) {
+          throw new Error("--name-template requires a template");
+        }
+        template = value;
+        i += 1;
+        break;
+      case "--public":
+        isPublic = true;
+        break;
+      case "--yes":
+        yes = true;
+        break;
+      case "--apply":
+        apply = true;
+        break;
+      default:
+        throw new Error(`Unknown argument: ${arg}`);
+    }
+  }
+
+  if (source === undefined) {
+    throw new Error("split needs --favourites or --playlist <id or link>");
+  }
+  if (both) {
+    throw new Error("split takes --favourites or --playlist, not both");
+  }
+  if (way === undefined) {
+    throw new Error(`--by is required (${SPLIT_WAYS.join(", ")})`);
+  }
+  if (way !== "artist" && top !== undefined) {
+    throw new Error("--top goes with --by artist");
+  }
+  if (way !== "artist" && noRest) {
+    throw new Error("--no-rest goes with --by artist");
+  }
+  if (way === "length" && minutes === undefined) {
+    throw new Error("--minutes is required with --by length");
+  }
+  if (way !== "length" && minutes !== undefined) {
+    throw new Error("--minutes goes with --by length");
+  }
+  if (way === "count" && tracks === undefined) {
+    throw new Error("--tracks is required with --by count");
+  }
+  if (way !== "count" && tracks !== undefined) {
+    throw new Error("--tracks goes with --by count");
+  }
+  const by: SplitBy =
+    way === "artist"
+      ? { way, top: top ?? 10, rest: !noRest }
+      : way === "length"
+        ? { way, minutes: minutes as number }
+        : way === "count"
+          ? { way, tracks: tracks as number }
+          : { way };
+  return { source, by, isPublic, apply, yes, ...(template !== undefined && { template }) };
 }
 
 /** Arguments for the `word-play` command. */

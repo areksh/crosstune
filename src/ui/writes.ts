@@ -14,6 +14,7 @@ const WRITES = new Set([
   "/api/import/commit",
   "/api/restore",
   "/api/word-play/commit",
+  "/api/split/commit",
   "/api/transfer/commit",
   "/api/history/undo",
   ...["save", "copy", "favourite", "update", "duplicate", "delete", "remove-artists/commit"].map((name) => `/api/manager/${name}`),

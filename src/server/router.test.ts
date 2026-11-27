@@ -2696,3 +2696,93 @@ describe("damaged ids inside lists", () => {
     }
   });
 });
+
+describe("split routes", () => {
+  const song = (n: number, releaseDate: string) => ({ id: qid(n), title: `Song ${n}`, artist: "A", releaseDate });
+  function splitService(overrides: Partial<QobuzApiService> = {}) {
+    return service({
+      getUserPlaylists: vi.fn(async () => [{ id: qid(7), name: "Mix", ownerId: 999 }] as Playlist[]),
+      getPlaylistTracks: vi.fn(async () => [song(1, "1994-01-01"), song(2, "2003-05-05"), song(3, "1999-09-09")]),
+      ...overrides,
+    });
+  }
+  const source = { type: "playlist", playlistId: qid(7) };
+
+  it("resolves a split of a playlist by decade", async () => {
+    const res = await handleApi(
+      request("POST", "/api/split/resolve", { source, by: { way: "decade" } }),
+      deps({ service: splitService() }),
+    );
+    expect(res.status).toBe(200);
+    const body = res.body as { parts: { name: string; count: number }[] };
+    expect(body.parts.map((p) => [p.name, p.count])).toEqual([
+      ["Mix: 1990s", 2],
+      ["Mix: 2000s", 1],
+    ]);
+  });
+
+  it("refuses a bad split with the reason", async () => {
+    const template = await handleApi(
+      request("POST", "/api/split/resolve", { source, by: { way: "decade" }, template: "{name}" }),
+      deps({ service: splitService() }),
+    );
+    expect(template.status).toBe(400);
+    expect(template.body).toMatchObject({ error: expect.stringMatching(/needs \{part\} or \{n\}/) });
+    const mood = await handleApi(
+      request("POST", "/api/split/resolve", { source, by: { way: "mood" } }),
+      deps({ service: splitService() }),
+    );
+    expect(mood.status).toBe(400);
+    const range = await handleApi(
+      request("POST", "/api/split/resolve", { source, by: { way: "length", minutes: 0 } }),
+      deps({ service: splitService() }),
+    );
+    expect(range.status).toBe(400);
+  });
+
+  it("lets a playlist that is not the user's own be split", async () => {
+    const res = await handleApi(
+      request("POST", "/api/split/resolve", { source, by: { way: "decade" } }),
+      deps({ service: splitService({ getUserPlaylists: vi.fn(async () => [{ id: qid(7), name: "Theirs", ownerId: 1 }] as Playlist[]) }) }),
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("commits the parts as one history entry called Split", async () => {
+    const { journal, account, deps: d } = historyDeps();
+    const res = await handleApi(
+      request("POST", "/api/split/commit", {
+        parts: [
+          { name: "Mix: 1990s", trackIds: [qid(1), qid(3)] },
+          { name: "Mix: 2000s", trackIds: [qid(2)] },
+        ],
+      }),
+      d,
+    );
+    expect(res.status).toBe(200);
+    expect((res.body as { made: unknown[] }).made).toHaveLength(2);
+    expect(journal.items()).toHaveLength(1);
+    expect(journal.items()[0]).toMatchObject({ tool: "split" });
+    expect(account.playlists.size).toBe(2);
+  });
+
+  it("refuses to commit an empty part, a 51st part, or ids of two services", async () => {
+    const createPlaylist = vi.fn(async (name: string) => ({ id: qid(1), name }));
+    const d = deps({ service: service({ createPlaylist }) });
+    const part = (n: number) => ({ name: `P${n}`, trackIds: [qid(n)] });
+    const bodies = [
+      { parts: [{ name: "A", trackIds: [] }] },
+      { parts: Array.from({ length: 51 }, (_, i) => part(i + 1)) },
+      { parts: [{ name: "A", trackIds: [qid(1), "tidal:5"] }] },
+      { parts: [{ name: "  ", trackIds: [qid(1)] }] },
+      { parts: [{ name: "x".repeat(201), trackIds: [qid(1)] }] },
+      { parts: [] },
+      { parts: [part(1)], isPublic: "yes" },
+    ];
+    for (const body of bodies) {
+      const res = await handleApi(request("POST", "/api/split/commit", body), d);
+      expect(res.status, JSON.stringify(body).slice(0, 60)).toBe(400);
+    }
+    expect(createPlaylist).not.toHaveBeenCalled();
+  });
+});
