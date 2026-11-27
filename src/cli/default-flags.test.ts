@@ -16,7 +16,7 @@ import {
   parseNewReleasesArgs,
   parseWordPlayArgs,
 } from "./args.js";
-import { takesDefaultFlags, usedLine, withDefaultFlags } from "./default-flags.js";
+import { needsDefaults, takesDefaultFlags, usedLine, withDefaultFlags } from "./default-flags.js";
 
 const ALL: Defaults = { keep: ["first-added", "highest-quality"], publicPlaylists: true, fitMinutes: 60, service: null };
 const PUBLIC: Defaults = { ...NO_DEFAULTS, publicPlaylists: true };
@@ -56,9 +56,7 @@ describe("withDefaultFlags", () => {
     expect(() => withDefaultFlags("stats", ["--favourites", "--private"], ALL)).toThrow("--private does not apply to stats");
     expect(() => withDefaultFlags("combine", ["--playlist", "1", "--no-fit"], ALL)).toThrow("--no-fit does not apply to combine");
     expect(() => withDefaultFlags("jobs", ["list", "--private"], ALL)).toThrow("--private does not apply to jobs list");
-    expect(() => withDefaultFlags("jobs", ["create", "tidy", "favourites", "--no-fit"], ALL)).toThrow(
-      "--no-fit does not apply to jobs create",
-    );
+    expect(() => withDefaultFlags("jobs", ["list", "--no-fit"], ALL)).toThrow("--no-fit does not apply to jobs list");
   });
 
   it("adds --fit only where --fit exists, and --keep only for the Deduplicator", () => {
@@ -223,14 +221,15 @@ describe("withDefaultFlags", () => {
         not: ["--favourite-albums"],
       },
       {
+        // A managed playlist is public by default, never trimmed (each pass would trim it again).
         command: "jobs",
         applies: ["create", "new-releases", "--favourites", "--name", "Fresh"],
         parse: parseJobsArgs,
         expected: {
-          used: both,
+          used: ["--public"],
           check: (p) => {
             expect(p.definition.target).toEqual({ type: "created", isPublic: true });
-            expect(p.definition.shape.maxMinutes).toBe(60);
+            expect(p.definition.shape?.maxMinutes).toBeUndefined();
           },
         },
         not: ["create", "tidy", "favourites", "--dedupe"],
@@ -240,7 +239,7 @@ describe("withDefaultFlags", () => {
         command: "jobs",
         applies: ["create", "combined", "--playlist", "1", "--playlist", "2", "--name", "N"],
         parse: parseJobsArgs,
-        expected: { used: both, check: (p) => expect(p.definition.source.keep).toBeUndefined() },
+        expected: { used: ["--public"], check: (p) => expect(p.definition.source.keep).toBeUndefined() },
         not: ["create", "combined", "--playlist", "1", "--playlist", "2", "--into", "3"],
       },
     ];
@@ -258,6 +257,81 @@ describe("withDefaultFlags", () => {
     }
     // The commands with another `--keep` still parse as they did.
     expect(() => parseBackupArgs(withDefaultFlags("backup", ["set", "--keep", "3"], ALL).argv)).not.toThrow();
+  });
+});
+
+describe("jobs create and the fit default", () => {
+  it("a new managed playlist gains --public and no --fit", () => {
+    const out = withDefaultFlags("jobs", ["create", "follow", "123", "--name", "Mirror"], ALL);
+    expect(out).toEqual({ argv: ["create", "follow", "123", "--name", "Mirror", "--public"], used: ["--public"] });
+    const parsed = parseJobsArgs(out.argv) as any;
+    expect(parsed.definition.target).toEqual({ type: "created", isPublic: true });
+    expect(parsed.definition.shape?.maxMinutes).toBeUndefined();
+  });
+});
+
+describe("--private and --no-fit where the parser takes the positive flag but no default applies", () => {
+  // Each: a mode where the parser accepts --public (or --fit), with no default added there.
+  const accepted: { command: string; argv: string[]; flag: "--private" | "--no-fit"; parse: (argv: string[]) => unknown }[] = [
+    { command: "jobs", argv: ["create", "combined", "--playlist", "1", "--playlist", "2", "--into", "3"], flag: "--private", parse: parseJobsArgs },
+    { command: "jobs", argv: ["create", "tidy", "favourites", "--dedupe"], flag: "--private", parse: parseJobsArgs },
+    { command: "jobs", argv: ["create", "tidy", "favourites", "--dedupe"], flag: "--no-fit", parse: parseJobsArgs },
+    { command: "jobs", argv: ["create", "follow", "123", "--name", "Mirror"], flag: "--no-fit", parse: parseJobsArgs },
+    { command: "jobs", argv: ["create", "combined", "--playlist", "1", "--playlist", "2", "--into", "3"], flag: "--no-fit", parse: parseJobsArgs },
+    { command: "import", argv: ["--playlist", "5", "list.json"], flag: "--private", parse: parseImportArgs },
+  ];
+  it.each(accepted)("$command $argv $flag is taken out and parses", ({ command, argv, flag, parse }) => {
+    const positive = flag === "--private" ? ["--public"] : ["--fit", "60"];
+    expect(() => parse([...argv, ...positive])).not.toThrow();
+    const out = withDefaultFlags(command, [...argv, flag], ALL);
+    // Only what the flag declines is held back: a new managed playlist still takes the public default.
+    expect(out.argv.filter((arg) => flag === "--private" || arg !== "--public")).toEqual(argv);
+    expect(() => parse(out.argv)).not.toThrow();
+  });
+
+  // Each: a mode where the parser refuses the positive flag, so the negative one is refused too.
+  const refused: { command: string; argv: string[]; flag: "--private" | "--no-fit"; parse: (argv: string[]) => unknown }[] = [
+    { command: "similar-artists", argv: ["--playlist", "123"], flag: "--private", parse: parseSimilarArgs },
+    { command: "stats", argv: ["--favourites"], flag: "--private", parse: parseStatsArgs },
+    { command: "health", argv: ["--follow-artists"], flag: "--private", parse: parseHealthArgs },
+    { command: "word-play", argv: ["--sentence", "hello world", "--add-to", "5"], flag: "--private", parse: parseWordPlayArgs },
+    { command: "new-releases", argv: ["--favourite-albums"], flag: "--private", parse: parseNewReleasesArgs },
+    { command: "combine", argv: ["--playlist", "1", "--playlist", "2"], flag: "--no-fit", parse: parseCombineArgs },
+    { command: "deduplicate", argv: ["--favourites"], flag: "--private", parse: parseDedupeArgs },
+    { command: "jobs", argv: ["list"], flag: "--private", parse: parseJobsArgs },
+  ];
+  it.each(refused)("$command $argv $flag is refused, as the positive flag is", ({ command, argv, flag, parse }) => {
+    const positive = flag === "--private" ? ["--public"] : ["--fit", "60"];
+    expect(() => parse([...argv, ...positive])).toThrow();
+    expect(() => withDefaultFlags(command, [...argv, flag], ALL)).toThrow(`${flag} does not apply to`);
+  });
+});
+
+describe("needsDefaults", () => {
+  it("is false where no default could apply in this mode", () => {
+    expect(needsDefaults("jobs", ["list"])).toBe(false);
+    expect(needsDefaults("stats", ["--favourites"])).toBe(false);
+    expect(needsDefaults("health", ["--follow-artists"])).toBe(false);
+    expect(needsDefaults("import", ["--account", "backup.json"])).toBe(false);
+    expect(needsDefaults("new-releases", ["--favourite-albums"])).toBe(false);
+    expect(needsDefaults("jobs", ["create", "tidy", "favourites", "--dedupe"])).toBe(false);
+    expect(needsDefaults("export", ["--favourites"])).toBe(false);
+  });
+  it("is true where one could", () => {
+    expect(needsDefaults("playlist-from-artists", ["--name", "Mix", "Radiohead"])).toBe(true);
+    expect(needsDefaults("deduplicate", ["--favourites"])).toBe(true);
+    expect(needsDefaults("stats", ["--favourites", "--decade-playlist", "1990s"])).toBe(true);
+    expect(needsDefaults("jobs", ["create", "follow", "1", "--name", "M"])).toBe(true);
+    expect(needsDefaults("playlist-from-artists", ["--name", "Mix", "--private"])).toBe(true);
+  });
+  it("is false when every default that could apply was given or declined", () => {
+    expect(needsDefaults("playlist-from-artists", ["--name", "Mix", "--private", "--no-fit"])).toBe(false);
+    expect(needsDefaults("playlist-from-artists", ["--name", "Mix", "--public", "--fit", "30"])).toBe(false);
+    expect(needsDefaults("deduplicate", ["--favourites", "--keep", "oldest"])).toBe(false);
+    expect(needsDefaults("jobs", ["create", "follow", "1", "--name", "M", "--private"])).toBe(false);
+  });
+  it("reads no flag after --", () => {
+    expect(needsDefaults("playlist-from-artists", ["--name", "Mix", "--", "--private", "--no-fit"])).toBe(true);
   });
 });
 

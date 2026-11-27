@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { count, shellWord } from "./text.js";
+import { count, publicNote, shellWord } from "./text.js";
 
 describe("count", () => {
   it("uses the singular for exactly one", () => {
@@ -31,5 +31,12 @@ describe("shellWord", () => {
     ["", "''"],
   ])("quotes %j as one shell word", (text, word) => {
     expect(shellWord(text)).toBe(word);
+  });
+});
+
+describe("publicNote", () => {
+  it("says a created playlist is public, and nothing for a private one", () => {
+    expect(publicNote(true)).toBe(" (public)");
+    expect(publicNote(false)).toBe("");
   });
 });

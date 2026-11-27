@@ -18,10 +18,10 @@
  *   crosstune check
  *       Vertical-slice smoke test (extraction -> sign-in -> one API call).
  *
- *   crosstune playlist-from-artists --name "<name>" [--tracks N] [--public] \
+ *   crosstune playlist-from-artists --name "<name>" [--tracks N] [--public | --private] \
  *       [--exclude-track <term>]... [--exclude-album <term>]... \
  *       [--exclude-artist <name>]... [--order by-artist|take-turns|shuffle|spread] \
- *       [--skip-favourites] [--one-copy] [--fit <minutes>] "Artist One" ...
+ *       [--skip-favourites] [--one-copy] [--fit <minutes> | --no-fit] "Artist One" ...
  *       Build a playlist from the given artists' top tracks. Artist names (or
  *       artist links) may also be piped on stdin, one per line. Tracks whose title, album's
  *       title or performer matches an exclude term -- or, with
@@ -32,7 +32,7 @@
  *       --order chooses how it plays (default by-artist).
  *
  *   crosstune playlist-from-albums --name "<name>" [--prefer <preference>] \
- *       [--public] [--discs <list>] [--exclude-track <term>]... \
+ *       [--public | --private] [--discs <list>] [--exclude-track <term>]... \
  *       [--exclude-album <term>]... [--exclude-artist <name>]... \
  *       "Artist One - Album One" ...
  *       Build a playlist from whole albums. Each entry is "Artist - Album" or
@@ -47,7 +47,7 @@
  *
  *   crosstune playlist-from-albums --name "<name>" --discography "<artist>" \
  *       [--include albums,eps,live,compilations] [--all-versions] \
- *       [--prefer <preference>] [--public] [filters]
+ *       [--prefer <preference>] [--public | --private] [filters]
  *       The same, from an artist's releases (oldest first) instead of album
  *       lines: studio albums unless --include names other kinds, and one
  *       version of each album (chosen by --prefer) unless --all-versions.
@@ -131,7 +131,7 @@
  *
  *   crosstune import (--favourites | --favourite-albums | --favourite-artists
  *       | --playlist <id> | --new-playlist <name> | --account)
- *       [--format <json|csv|text|m3u|spotify>] [--public] [--apply]
+ *       [--format <json|csv|text|m3u|spotify>] [--public | --private] [--apply]
  *       [--accept-likely] <file>
  *       Import a file into favourites or a playlist, resolving each entry to a
  *       Qobuz item (by its id when present, else by its ISRC, else by search).
@@ -143,7 +143,7 @@
  *       from its header.
  *
  *   crosstune similar-artists --name "<name>" [--similar N] [--depth D] \
- *       [--tracks M] [--max-artists A] [--seed-tracks K] [--public] [--yes] \
+ *       [--tracks M] [--max-artists A] [--seed-tracks K] [--public | --private] [--yes] \
  *       [--replace-repeats] [filters] "Artist" ...
  *   crosstune similar-artists --playlist <id> [--seeds S] [--similar N] \
  *       [--depth D] [--tracks M] [--max-artists A] [--yes] [--replace-repeats] \
@@ -166,19 +166,19 @@
  *   crosstune combine --playlist <id> --playlist <id> [...] [--favourites] \
  *       [--mode merge|only-first|common] [--order sequential|interleave|shuffle|spread] \
  *       [--keep highest-quality|first] [--exact-ids-only] [--name <name>] \
- *       [--public] [--apply]
+ *       [--public | --private] [--apply]
  *       Merge two or more playlists (and/or your favourites) into a new
  *       playlist, each song once; or keep only the songs of the first that the
  *       others lack, or only the songs all of them share. Remasters count as
  *       the same song unless --exact-ids-only. Without --apply it only reports.
  *
  *   crosstune stats (--favourites | --playlist <id> | --everything) [--json]
- *       [--decade-playlist <decade> [--name <name>] [--public] [--apply]]
+ *       [--decade-playlist <decade> [--name <name>] [--public | --private] [--apply]]
  *       Report track and artist counts, total length, quality split, tracks
  *       by decade and the most-saved artists and albums. --decade-playlist
  *       (e.g. 1990s) makes a playlist of one decade's tracks (with --apply).
  *
- *   crosstune health [--orphans-playlist [--name <name>] [--public] |
+ *   crosstune health [--orphans-playlist [--name <name>] [--public | --private] |
  *       --favourite-albums | --follow-artists] [--apply]
  *       Report what the library has that wants tidying: favourite songs in
  *       no playlist, albums with 3 or more favourite songs not favourited,
@@ -190,7 +190,7 @@
  *   crosstune split (--favourites | --playlist <id or link>) \
  *       --by <decade|genre|artist|year-added|quality|length|count> \
  *       [--top N] [--no-rest] [--minutes N] [--tracks N] \
- *       [--name-template <t>] [--public] [--yes] [--apply]
+ *       [--name-template <t>] [--public | --private] [--yes] [--apply]
  *       Split a playlist, or your favourites, into several new playlists:
  *       by decade, genre, top artists, the year added, quality, or into
  *       parts of at most N minutes or N songs. The source is not changed.
@@ -201,7 +201,7 @@
  *       [--count N] | --acrostic <word> (--favourites | --playlist <id>) \
  *       | --a-to-z (--favourites | --playlist <id>)) [--close-forms] \
  *       [--keep-punctuation] [--keep-versions] [--allow-repeat-artists] \
- *       [--prefer-hires] [--name <name>] [--public] [--add-to <id>] \
+ *       [--prefer-hires] [--name <name>] [--public | --private] [--add-to <id>] \
  *       [filters] [--apply]
  *       Make a playlist out of song titles: titles containing or equal to a
  *       word, titles that read as a sentence in order, or (from favourites or
@@ -210,7 +210,7 @@
  *
  *   crosstune new-releases [--since YYYY-MM-DD | --days N] [--playlist <id>] \
  *       [--include albums,eps,live,compilations] [filters] \
- *       [--name "<name>" [--public] --apply | --favourite-albums --apply]
+ *       [--name "<name>" [--public | --private] --apply | --favourite-albums --apply]
  *       List what your favourite artists (or a playlist's artists) released
  *       lately: by default albums, EPs and singles from the last 30 days,
  *       without releases already in your favourite albums or reissues of older
@@ -287,7 +287,7 @@ import { clearCredentials } from "./cli/bundle-store.js";
 import { fileHistoryStore } from "./cli/history-store.js";
 import { configDir } from "./cli/config-dir.js";
 import { fileCredentialStore, initClientWithCache } from "./cli/init.js";
-import { count, shellWord } from "./cli/text.js";
+import { count, publicNote, shellWord } from "./cli/text.js";
 import { commitHealthAll, fixIds, formatFixPlan, formatFixResult, formatHealth, resolveHealth } from "./features/health.js";
 import { createLogger, DEFAULT_LOG_LEVEL, defaultSinks, type Logger } from "./cli/logger.js";
 import { authenticateByPaste, authenticateViaBrowser } from "./cli/oauth-login.js";
@@ -471,7 +471,7 @@ import { TidalService } from "./services/tidal/service.js";
 import { fileAccountStore, fileTokenVault, hasSavedSignIn, removeTokens } from "./cli/account-store.js";
 import { fileLinkStateStore, fileLinkStore } from "./cli/link-store.js";
 import { fileMatches } from "./cli/match-store.js";
-import { takesDefaultFlags, usedLine, withDefaultFlags } from "./cli/default-flags.js";
+import { needsDefaults, takesDefaultFlags, usedLine, withDefaultFlags } from "./cli/default-flags.js";
 import { fileSettings } from "./cli/settings-store.js";
 import { fileNotify, fileNotifyState } from "./cli/notify-store.js";
 import { TEST_MESSAGE } from "./notify/message.js";
@@ -539,18 +539,20 @@ let output: CommandOutput = createOutput(false, "");
 
 /**
  * The command's arguments with the person's saved defaults added (see
- * `default-flags.ts`). Settings are read only for a command that takes one; an
- * unreadable file means no defaults, said once.
+ * `default-flags.ts`). Settings are read only where a default could apply to
+ * the command as given; an unreadable file means no defaults, said once.
  */
 function withSavedDefaults(command: string, args: string[], json: boolean): string[] {
   if (!takesDefaultFlags(command)) {
     return args;
   }
   let defaults: Defaults = NO_DEFAULTS;
-  try {
-    defaults = fileSettings().read().settings.defaults;
-  } catch {
-    logger.warn("settings.json could not be read; saved defaults were not applied.");
+  if (needsDefaults(command, args.slice(1))) {
+    try {
+      defaults = fileSettings().read().settings.defaults;
+    } catch {
+      logger.warn("settings.json could not be read; saved defaults were not applied.");
+    }
   }
   const { argv, used } = withDefaultFlags(command, args.slice(1), defaults);
   const line = usedLine(used);
@@ -2206,7 +2208,7 @@ function planPlaylistFromArtists(
     output.assign({ applied: true, order: parsed.plan?.order ?? "by-artist", result });
 
     logger.info(
-      `\nCreated "${result.playlist.name}" (id ${shortId(result.playlist.id)}) with ${count(result.trackCount, "track")} (${formatDuration(result.durationSeconds)}):`,
+      `\nCreated "${result.playlist.name}"${publicNote(parsed.isPublic)} (id ${shortId(result.playlist.id)}) with ${count(result.trackCount, "track")} (${formatDuration(result.durationSeconds)}):`,
     );
     for (const resolved of result.resolvedArtists) {
       logger.info(
@@ -2259,7 +2261,7 @@ function planPlaylistFromAlbums(
         ...withNeverFilter(parsed.filter, parsed.ignoreNever),
         ...parsed.plan,
       });
-      reportAlbumPlaylist(result, parsed.plan?.fitMinutes);
+      reportAlbumPlaylist(result, parsed.isPublic, parsed.plan?.fitMinutes);
       if (result.truncated) {
         logger.warn(
           `${result.artist.name} has more releases than were fetched; the oldest may be missing.`,
@@ -2307,15 +2309,15 @@ function planPlaylistFromAlbums(
       ...withNeverFilter(parsed.filter, parsed.ignoreNever),
       ...parsed.plan,
     });
-    reportAlbumPlaylist(result, parsed.plan?.fitMinutes);
+    reportAlbumPlaylist(result, parsed.isPublic, parsed.plan?.fitMinutes);
   };
 }
 
 /** Log the outcome of an album playlist build (from album lines or a discography). */
-function reportAlbumPlaylist(result: BuildAlbumPlaylistResult, fitMinutes?: number): void {
+function reportAlbumPlaylist(result: BuildAlbumPlaylistResult, isPublic: boolean, fitMinutes?: number): void {
   output.assign({ applied: true, result });
   logger.info(
-    `\nCreated "${result.playlist.name}" (id ${shortId(result.playlist.id)}) with ${count(result.trackCount, "track")} (${formatDuration(result.durationSeconds)}):`,
+    `\nCreated "${result.playlist.name}"${publicNote(isPublic)} (id ${shortId(result.playlist.id)}) with ${count(result.trackCount, "track")} (${formatDuration(result.durationSeconds)}):`,
   );
   for (const resolved of result.resolvedAlbums) {
     const version =
@@ -2438,7 +2440,7 @@ function planSimilarArtists(
       });
       output.assign({ applied: true, result: { playlist, trackCount: trackIds.length } });
       logger.info(
-        `\nCreated "${playlist.name}" (id ${shortId(playlist.id)}) with ${count(trackIds.length, "track")} (${formatDuration(shaped.seconds)}).`,
+        `\nCreated "${playlist.name}"${publicNote(source.isPublic)} (id ${shortId(playlist.id)}) with ${count(trackIds.length, "track")} (${formatDuration(shaped.seconds)}).`,
       );
       return;
     }

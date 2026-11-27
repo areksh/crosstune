@@ -17,3 +17,8 @@ export function count(n: number, noun: string, plural = `${noun}s`): string {
 export function shellWord(text: string): string {
   return `'${text.replace(/'/g, "'\\''")}'`;
 }
+
+/** What follows a created playlist's name: " (public)" when it is, else nothing. */
+export function publicNote(isPublic: boolean): string {
+  return isPublic ? " (public)" : "";
+}
