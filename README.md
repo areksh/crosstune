@@ -87,6 +87,11 @@ each item labelled with its service.
   split, tracks by decade, and your most-saved artists and albums. Any decade
   (or top artist, in the web UI) becomes a playlist in one step. Available on
   the CLI and in the web UI.
+- **Split** -- turn one playlist, or your favourites, into several new
+  playlists: by decade, by genre (Qobuz only), by the artists with the most
+  songs, by the year a song was added, by quality, or into parts of a length or
+  a number of songs. The source is left as it is. Available on the CLI and in
+  the web UI.
 - **New releases** -- what your favourite artists (or a playlist's artists)
   have released lately: albums, EPs and singles, and optionally live albums
   and compilations, without what you already have or reissues of older
@@ -576,6 +581,48 @@ tracks; `--json` prints the same as JSON instead (see [Output](#output)).
 of that decade's tracks, named like "Favourites: 1990s" unless `--name` is
 given; as elsewhere, it is only created with `--apply` (`--public` makes it
 public).
+
+```sh
+# Split a playlist into one playlist per decade (dry run, then --apply)
+npm run dev -- split --playlist 12345678 --by decade
+npm run dev -- split --playlist 12345678 --by decade --apply
+
+# Your favourites by their ten most-saved artists, the others left out
+npm run dev -- split --favourites --by artist --top 10 --no-rest --apply
+
+# A long playlist into parts of at most 90 minutes, named "Road Trip 1", ...
+npm run dev -- split --playlist 12345678 --by length --minutes 90 --name-template "Road Trip {n}" --apply
+```
+
+`split` takes one source, `--favourites` or `--playlist <id or link>`, and
+`--by` one of `decade`, `genre`, `artist`, `year-added`, `quality`, `length` or
+`count`. It lists the playlists it would make, each with its number of songs
+and its length (hours:minutes), and only makes them with `--apply`; the source
+is only read, and every new playlist is private unless you pass `--public`.
+Within a playlist the songs keep the order they have in the source, repeats
+included.
+
+- `--by artist` makes a playlist for each of the `--top N` artists with the
+  most songs (10 by default, up to 50), then one called "Other artists" for all
+  the rest; `--no-rest` leaves those songs out, and says how many.
+- `--by year-added` uses the year a song was added to the playlist, or
+  favourited.
+- `--by quality` makes up to three: hi-res, CD quality and other quality.
+- `--by length --minutes N` and `--by count --tracks N` cut the playlist, in
+  order, into parts of at most N minutes (1 to 1440) or N songs (1 to 10000).
+- Songs that cannot be placed (no release date, genre or date added) go into a
+  last playlist of their own, "Unknown decade", "Unknown genre" or "Unknown
+  year", and the report says how many. Only Qobuz gives a genre: on TIDAL and
+  Spotify a genre split makes nothing and says so.
+- Each playlist is named "<source name>: <part>" (as "Favourites: 1990s");
+  `--name-template` sets another, with `{name}` for the source's name, `{part}`
+  for the part's and `{n}` for its number from 1. It needs `{part}` or `{n}`,
+  and no two playlists may end up with the same name.
+- A split makes at most 50 playlists (choose fewer artists or longer parts),
+  and more than 20 need `--yes` as well as `--apply`. If one fails, the ones
+  already made stay, the report names what failed, and the command exits with
+  status 1. The whole split is one entry in [History](#history-and-undo), and
+  one undo deletes every playlist it made.
 
 ```sh
 # Report better-quality releases and unplayable tracks in your favourites
@@ -1236,6 +1283,7 @@ the write's `"result"`.
 | `similar-artists` | `source`, `plan`, `trackIds`, `applied`, `result` |
 | `new-releases` | `plan`, `applied`, `result` |
 | `word-play`, `combine` | `plan`, `name`, `trackIds`, `applied`, `result` |
+| `split` | `plan`, `applied`, `result` (`made` and `failed`) |
 | `stats` | the stats themselves (`label`, `trackCount`, `artistCount`, `totalDuration`, `quality`, `decades`, `topArtists`, `topArtistsShare`, `topAlbums`, `headline`), then `decadePlaylist` with `--decade-playlist` |
 | `playlist-from-artists`, `playlist-from-albums` | `applied`, `result` (the created playlist and per-artist or per-album details) |
 | `history` | `entries` (each `id`, `at`, `tool`, `toolName`, `source`, `label`, `added`, `removed`, and `undoes`, `undoneAt`, `error` when set) |
@@ -1261,7 +1309,7 @@ connected service (a dot in each service's colour, ⇄ on a linked one), then
 *Favourites* and *All playlists* for each service and *New releases*; the tabs
 at the top (*All*, *Qobuz*, *TIDAL*, *Spotify*) narrow it to one service.
 Open a playlist to edit its songs in place, or use the buttons over them:
-*Find repeats*, *Upgrade*, *Copy to...*, *Link...*, *Stats* and *Export*
+*Find repeats*, *Upgrade*, *Copy to...*, *Link...*, *Stats*, *Split* and *Export*
 (and, under *More*, *Similar artists* and *Combine*). Each opens that tool on
 the playlist, on its own service; *Favourites* and *All playlists* have the
 same buttons for the whole collection (finding repeats *across* playlists,
@@ -1491,6 +1539,21 @@ playlist tells you what its next refresh will do to your edits.
    the share of the tracks they make up.
 3. Press *Playlist* next to a decade or an artist, check the suggested name
    (e.g. "Favourites: 1990s"), and create the playlist.
+
+**Split:**
+
+1. Open *Split* on a playlist or on *Favourites* (not on *All playlists*) and
+   choose how: by decade, genre, artist, year added or quality, or into parts of
+   a length or a number of songs, with the number each of the last three needs.
+   Optionally give a name pattern ({name}, {part}, {n}).
+2. Preview: each playlist it would make is a row with a tick-box, a name you
+   can edit and its songs and length. Underneath, how many songs went into
+   the last "Unknown ..." playlist, or were left out (other artists), and a
+   note when there is nothing worth making. Changing the way of splitting
+   clears the preview.
+3. Tick *Public* if you want, and press *Create <n> playlists* (more than 20
+   ask first). The page says how many were made and which could not be, and why.
+   The source is not touched; History has one *Split* entry to undo them all.
 
 **New releases:**
 

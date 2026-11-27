@@ -1362,6 +1362,7 @@ function renderActions(): void {
     // Only the user's own playlists can be linked (a link writes to each copy).
     ...(owned ? [actionButton("Link...", () => void createLink(id))] : []),
     tool("stats"),
+    tool("split"),
     tool("export"),
   );
 }

@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Split**: turn one playlist, or your favourites, into several new playlists
+  -- by decade, by genre, by the artists with the most songs (the rest in one
+  "Other artists" playlist, or left out), by the year a song was added, by
+  quality (hi-res, CD quality, other), or into parts of at most so many minutes
+  or songs. Songs keep their order within a playlist. Songs that cannot be
+  placed (no release date, genre or date added) go into a last "Unknown ..."
+  playlist and are counted rather than left out. Only Qobuz gives a genre; on
+  TIDAL and Spotify a genre split says so instead of making one playlist. The
+  source is only read, every playlist is new and private unless you ask for
+  public, at most 50 are made and more than 20 ask first (`--yes`). One
+  History entry, "Split", undoes them all; if one playlist fails, the ones
+  already made stay and the report names what failed. On the command line,
+  `split (--favourites | --playlist <id>) --by ... [--top N] [--no-rest]
+  [--minutes N] [--tracks N] [--name-template <t>] [--public] [--yes]
+  [--apply]`; in the web UI, *Split* on a playlist or on *Favourites*, with
+  each playlist's name editable and unticked ones skipped.
+
 - **Notifications**: after each scheduled pass (`run-due`, and `serve`'s
   ticker) crosstune can send one message, from this computer straight to the
   channel you add -- ntfy, Gotify, a Discord webhook, a JSON webhook, or the

@@ -4,8 +4,8 @@ import { newToolView, sourceToolFill, toolLabel, toolsFor } from "./tools.js";
 
 describe("toolsFor", () => {
   it("offers each source its tools", () => {
-    expect(toolsFor("playlist")).toEqual(["repeats", "upgrade", "stats", "export", "similar", "combine"]);
-    expect(toolsFor("favourites")).toEqual(["repeats", "upgrade", "stats", "export"]);
+    expect(toolsFor("playlist")).toEqual(["repeats", "upgrade", "stats", "export", "similar", "combine", "split"]);
+    expect(toolsFor("favourites")).toEqual(["repeats", "upgrade", "stats", "export", "split"]);
     expect(toolsFor("all")).toEqual(["repeats", "upgrade", "stats", "export"]);
   });
 });
@@ -42,6 +42,13 @@ describe("sourceToolFill", () => {
       view: "deduplicate",
       radios: { "dedup-source": "all-playlists" },
     });
+  });
+
+  it("fills Split from the route, so it needs no fields", () => {
+    expect(sourceToolFill("split", { kind: "playlist", id: "tidal:x" as PlaylistId })).toEqual({ view: "split" });
+    expect(sourceToolFill("split", { kind: "favourites" })).toEqual({ view: "split" });
+    expect(sourceToolFill("split", { kind: "all" })).toBeUndefined();
+    expect(toolLabel("split")).toBe("Split");
   });
 
   it("offers nothing a source cannot do", () => {

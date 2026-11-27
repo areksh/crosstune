@@ -1526,6 +1526,77 @@
           </section>
         </section>
 
+        <!-- Split -->
+        <section id="view-split" class="view" hidden>
+          <header class="view-header">
+            <div class="view-title">
+              <h1>Split</h1>
+              <p class="lede">Make several new playlists from one. The source is left as it is.</p>
+            </div>
+          </header>
+
+          <section class="panel">
+            <div class="split-controls">
+              <label class="field">
+                <span>Split</span>
+                <select id="split-way"></select>
+              </label>
+              <label id="split-top-field" class="field field-inline" hidden>
+                <span>Top</span>
+                <input id="split-top" type="number" min="1" max="50" value="10" />
+                <span>artists</span>
+              </label>
+              <label id="split-rest-field" class="checkbox" hidden>
+                <input id="split-rest" type="checkbox" checked />
+                An "Other artists" playlist for the rest
+              </label>
+              <label id="split-minutes-field" class="field field-inline" hidden>
+                <span>At most</span>
+                <input id="split-minutes" type="number" min="1" max="1440" value="60" />
+                <span>minutes each</span>
+              </label>
+              <label id="split-tracks-field" class="field field-inline" hidden>
+                <span>At most</span>
+                <input id="split-tracks" type="number" min="1" max="10000" value="50" />
+                <span>songs each</span>
+              </label>
+              <label class="field field-inline">
+                <span>Names</span>
+                <input id="split-template" type="text" placeholder="{name}: {part}" />
+              </label>
+            </div>
+            <p class="hint">In a name, {name} is the source's, {part} the part's, and {n} its number.</p>
+            <div class="actions">
+              <button id="split-resolve" type="button">Preview</button>
+            </div>
+            <p id="split-resolve-error" class="error" hidden></p>
+          </section>
+
+          <section id="split-review" class="review" hidden>
+            <p id="split-note" class="hint" hidden></p>
+            <p id="split-unknown" class="hint" hidden></p>
+            <p id="split-left-out" class="hint" hidden></p>
+            <ul id="split-parts" class="split-parts"></ul>
+
+            <div class="commit-bar">
+              <p id="split-count" class="commit-count" aria-live="polite"></p>
+              <div class="destination">
+                <div class="target-fields">
+                  <label class="checkbox">
+                    <input id="split-public" type="checkbox" />
+                    Public
+                  </label>
+                </div>
+              </div>
+              <button id="split-commit" type="button"></button>
+              <p id="split-hint" class="hint" hidden></p>
+              <p id="split-commit-error" class="error" hidden></p>
+              <p id="split-commit-result" class="result" hidden></p>
+              <ul id="split-failed" class="error" hidden></ul>
+            </div>
+          </section>
+        </section>
+
         <!-- New releases -->
         <section id="view-new-releases" class="view" hidden>
           <header class="view-header">

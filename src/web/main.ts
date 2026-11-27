@@ -44,6 +44,7 @@ import { guardUnsavedPlaylist } from "./views/playlist-editor.js";
 import { initPlaylistsView } from "./views/playlists.js";
 import { initPlaylistView } from "./views/playlist.js";
 import { initSimilarView } from "./views/similar.js";
+import { initSplitView } from "./views/split.js";
 import { initStatsView } from "./views/stats.js";
 import { initWordPlayView } from "./views/word-play.js";
 import { initUpgradeView } from "./views/upgrade.js";
@@ -59,6 +60,7 @@ const VIEWS = [
   "combine",
   "upgrade",
   "stats",
+  "split",
   "new-releases",
   "managed",
   "import-export",
@@ -212,6 +214,7 @@ initPlaylistsView();
 initDeduplicateView();
 initCombineView();
 initStatsView();
+initSplitView();
 initUpgradeView();
 initImportExportView();
 initNewReleasesView();

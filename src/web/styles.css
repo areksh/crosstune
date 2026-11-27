@@ -4003,3 +4003,44 @@ ul.result {
 ul.result .is-failed {
   color: var(--error);
 }
+
+/* Split: the ways to split, and the parts to review. */
+
+.split-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+
+.split-controls .field {
+  margin: 0;
+}
+
+.split-controls input[type="text"] {
+  width: 14rem;
+}
+
+.split-parts {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.split-part {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.split-part input[type="text"] {
+  flex: 1 1 16rem;
+  max-width: 28rem;
+}
+
+.split-part .hint {
+  margin: 0;
+}

@@ -409,6 +409,7 @@ It gains from C2 and C3 (the album and artist matchers, linked favourites).
 | B1 never-list, with the Remove-artists offer | built on branch `never-list`; plan `docs/superpowers/plans/2026-11-26-never-list.md` |
 | B1 saved defaults | not started (its own plan) |
 | A1 artist-spread shuffle | built on branch `spread-shuffle`; plan `docs/superpowers/plans/2026-11-27-artists-apart-order.md` |
+| A2 split a playlist | built on branch `split-playlist`; plan `docs/superpowers/plans/2026-11-27-split-playlist.md` |
 | F2 attention | the notices are built as `noticesOf` in `src/notify/` (branch `notifications`); the page's own notices are not yet moved onto it |
 | B2 notifications | built on branch `notifications`; plan `docs/superpowers/plans/2026-11-27-notifications.md`; ADR-0019 |
 | everything else | not started |
