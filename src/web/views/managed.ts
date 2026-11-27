@@ -602,6 +602,8 @@ function openForm(job: Job | undefined): void {
   el<HTMLSelectElement>("managed-never").options[0]!.text = managedNeverLabel(settings()?.neverInManaged ?? false);
   setValue("managed-never", source?.type === "new-releases" || source?.type === "smart" || source?.type === "discovery" ? (source.never ?? "") : "");
 
+  setValue("managed-notify", job?.notify ?? "");
+
   // Tidy-ups.
   const tidy = job?.tidy ?? {};
   setChecked("managed-tidy-repair", tidy.repair !== undefined);
@@ -990,6 +992,7 @@ async function readForm(): Promise<Record<string, unknown>> {
   if (source !== undefined && never !== "" && (kind === "new-releases" || kind === "smart" || kind === "discovery")) {
     source["never"] = never;
   }
+  const notify = el<HTMLSelectElement>("managed-notify").value;
   const tidy = readTidy();
   if (source === undefined && Object.keys(tidy).length === 0) {
     throw new Error("Choose a source, a tidy-up, or both.");
@@ -1016,6 +1019,7 @@ async function readForm(): Promise<Record<string, unknown>> {
     edits: targetType === "created" ? radio("managed-edits") || "respect" : "respect",
     schedule,
     tidy,
+    ...(notify !== "" && { notify }),
     ...(source !== undefined && { source }),
     ...(source !== undefined && Object.keys(shaped).length > 0 && { shape: shaped }),
   };

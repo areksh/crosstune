@@ -1980,6 +1980,15 @@
                   </p>
                 </div>
 
+                <label class="field">
+                  <span>Tell me about</span>
+                  <select id="managed-notify">
+                    <option value="">Changes and failures</option>
+                    <option value="failures">Failures only</option>
+                    <option value="off">Nothing</option>
+                  </select>
+                </label>
+
                 <details id="managed-limits" class="filters">
                   <summary>Limits and filters</summary>
                   <div class="managed-row">
@@ -2350,6 +2359,48 @@
             <button id="never-save" type="button">Save</button>
           </div>
           <p id="never-result" class="result" role="status" hidden></p>
+          <h2 class="settings-head">Notifications</h2>
+          <p class="hint">
+            After each scheduled pass, crosstune can send one message saying what
+            changed and what needs you. It is sent from this computer straight to
+            the service you choose; addresses and tokens stay in settings.json and
+            are not shown again.
+          </p>
+          <p id="notify-error" class="error" hidden></p>
+          <ul id="notify-problems" class="error" hidden></ul>
+          <ul id="notify-channels" class="notify-channels"></ul>
+          <div class="filter-grid">
+            <label class="field">
+              <span>Add a channel</span>
+              <select id="notify-type">
+                <option value="ntfy">ntfy</option>
+                <option value="gotify">Gotify</option>
+                <option value="discord">Discord webhook</option>
+                <option value="webhook">Webhook (JSON)</option>
+                <option value="desktop">Desktop</option>
+              </select>
+            </label>
+            <label id="notify-url-field" class="field">
+              <span>Address</span>
+              <input id="notify-url" type="text" autocomplete="off" spellcheck="false" placeholder="https://..." />
+            </label>
+            <label id="notify-token-field" class="field" hidden>
+              <span id="notify-token-label">Token</span>
+              <input id="notify-token" type="password" autocomplete="off" />
+            </label>
+            <label id="notify-headers-field" class="field" hidden>
+              <span>Headers, one Name: value per line</span>
+              <textarea id="notify-headers" rows="3" autocomplete="off" spellcheck="false" placeholder="X-Key: abc"></textarea>
+            </label>
+          </div>
+          <div class="actions">
+            <button id="notify-add" type="button">Add</button>
+            <button id="notify-test-all" type="button" class="secondary">Send a test to all</button>
+          </div>
+          <ul id="notify-result" class="result" role="status" hidden></ul>
+          <fieldset id="notify-events" class="choice-group">
+            <legend>Tell me when</legend>
+          </fieldset>
           <h2 class="settings-head">Your data</h2>
           <p class="hint">
             <a href="#/import-export">Import, export or back up everything</a>.

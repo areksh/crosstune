@@ -880,6 +880,7 @@ a.action:hover {
 
 textarea,
 input[type="text"],
+input[type="password"],
 input[type="number"],
 select {
   background: var(--inset);
@@ -3970,4 +3971,35 @@ a.session:hover {
   grid-row: 1 / span 2;
   width: 100%;
   align-self: center;
+}
+
+/* Settings: notification channels */
+
+.notify-channels {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.notify-channel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+
+.notify-channel .account-actions {
+  margin-left: auto;
+}
+
+ul.result {
+  list-style: none;
+  padding-left: 0;
+}
+
+ul.result .is-failed {
+  color: var(--error);
 }
