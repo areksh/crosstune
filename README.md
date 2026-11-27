@@ -88,9 +88,9 @@ each item labelled with its service.
   (or top artist, in the web UI) becomes a playlist in one step. Available on
   the CLI and in the web UI.
 - **Library health** -- what your library has that wants tidying, found in
-  one read: favourite songs that are in none of your playlists, albums you have
-  saved song by song but not favourited, favourite artists with nothing saved,
-  artists you save a lot but do not follow, albums favourited in two editions,
+  one read: favourite songs that are in none of your playlists, albums with 3
+  or more of your favourite songs but not favourited, artists you follow with
+  nothing saved, artists you save a lot but do not follow, albums favourited in two editions,
   empty playlists and playlists that are nearly the same. Three findings have a
   fix (a playlist of the loose songs, the albums added to your favourites, the
   artists followed); nothing is deleted from here. Available on the CLI and in
@@ -852,7 +852,7 @@ npm run dev -- health --json > health.json
 npm run dev -- health --orphans-playlist
 npm run dev -- health --orphans-playlist --name "Loose songs" --public --apply
 
-# Add the mostly-saved albums to your favourites, or follow the much-saved artists
+# Add the albums to your favourites (not the compilations), or follow the much-saved artists
 npm run dev -- health --favourite-albums --apply
 npm run dev -- health --follow-artists --apply
 ```
@@ -863,36 +863,45 @@ with its full count (the printed report and the page show the first lines or ite
 - favourite songs that are in none of your playlists;
 - albums with 3 or more of your favourite songs but not in your favourite
   albums (with how many songs the album has, for the 50 albums with the most
-  saved songs; the rest are listed without a total);
-- favourite artists none of whose songs you have saved;
+  saved songs; the rest are listed without a total); an album whose favourite
+  songs are by several artists is listed as by Various Artists (a compilation);
+- artists you follow none of whose songs you have saved;
 - artists with 5 or more songs across your favourites and playlists whom you do
   not follow;
 - albums that are in your favourite albums in two editions;
 - empty playlists;
 - playlists that are nearly the same: each with at least 5 songs, and 90% of
-  the smaller one in the other (the same songs makes them identical).
+  the smaller one in the other (the same songs makes them identical). A song
+  that is in more than 50 of your playlists does not by itself make two
+  playlists candidates; it still counts in what they share.
 
 Only your own playlists are read and judged (a playlist is yours when it names no
 owner, you are the owner, or it is collaborative); playlists you follow
-are counted and named, not read. The same song on two releases counts as one,
+are counted and named, not read: the report says so above the loose songs, as
+songs that are only in a playlist you follow are listed as in no playlist. The same song on two releases counts as one,
 matched as Combine matches songs (by id, ISRC, or artist and title with the
 version). A playlist or an album that cannot be read is named and left out of
 the findings, and the report still finishes. `--json` prints the report as
-JSON, with `orphans.trackIds`, `partAlbums.albumIds` and
-`unfollowedArtists.artistIds` holding every id for the fixes (see
-[Output](#output)).
+JSON, with `orphans.trackIds`, `partAlbums.albumIds` (every album but the
+compilations, which are marked `various`) and `unfollowedArtists.artistIds`
+holding every id for the fixes, and `followed` naming the playlists you follow
+(see [Output](#output)).
 
 At most one fix flag. Without `--apply` it prints only that finding and what it
 would do; with `--apply` it does it: `--orphans-playlist` creates a playlist of
 all the loose songs (named "Favourites in no playlist" unless `--name` is
 given, `--public` makes it public), `--favourite-albums` adds the albums to your
-favourite albums and `--follow-artists` follows the artists (an artist without
-an id from the service cannot be followed and is skipped). Each fix is one
-[History](#history-and-undo) entry that can be undone; nothing is deleted.
-`--name` and `--public` go with `--orphans-playlist` only, and `--apply` needs a
-fix flag, else the command exits with an error. When some of your playlists
-could not be read, `--orphans-playlist --apply` is refused (exit status 1,
-nothing created): the loose songs may be in a playlist that was not read.
+favourite albums, leaving out the compilations (it says how many it left out;
+add those from the page, where each album can be ticked), and
+`--follow-artists` follows the artists (an artist without an id from the
+service cannot be followed and is skipped). The albums and artists are sent in
+batches of 500; if one fails, the error says how many were added before it.
+Each fix is one [History](#history-and-undo) entry that can be undone; nothing
+is deleted. `--name` and `--public` go with `--orphans-playlist` only, and
+`--apply` needs a fix flag, else the command exits with an error. When some of
+your playlists could not be read, the fix flags say so first, and
+`--orphans-playlist --apply` is refused (exit status 1, nothing created): the
+loose songs may be in a playlist that was not read.
 
 #### History and undo
 
@@ -1473,7 +1482,7 @@ the write's `"result"`.
 | `word-play`, `combine` | `plan`, `name`, `trackIds`, `applied`, `result` |
 | `split` | `plan`, `applied`, `result` (`made` and `failed`) |
 | `stats` | the stats themselves (`label`, `trackCount`, `artistCount`, `totalDuration`, `quality`, `decades`, `topArtists`, `topArtistsShare`, `topAlbums`, `headline`), then `decadePlaylist` with `--decade-playlist` |
-| `health` | the report (`counts`, `orphans`, `partAlbums`, `quietArtists`, `unfollowedArtists`, `doubleAlbums`, `emptyPlaylists`, `twinPlaylists`, `unread`; each finding has `total` and at most 200 `items`), then `applied`, and `playlist` or `added` with a fix |
+| `health` | the report (`counts`, `orphans`, `partAlbums`, `quietArtists`, `unfollowedArtists`, `doubleAlbums`, `emptyPlaylists`, `twinPlaylists`, `followed`, `unread`; each finding and `followed` has `total` and at most 200 `items`), then `applied`, and `playlist` or `added` with a fix |
 | `playlist-from-artists`, `playlist-from-albums` | `applied`, `result` (the created playlist and per-artist or per-album details) |
 | `history` | `entries` (each `id`, `at`, `tool`, `toolName`, `source`, `label`, `added`, `removed`, and `undoes`, `undoneAt`, `error` when set) |
 | `undo` | `entry`, `plan` (`steps`, `notes`, `warnings`, `blocked`), `applied`, `result` (`done`, `failed`, `notes`, `undone`, `entryId`) |
@@ -1743,14 +1752,22 @@ playlist tells you what its next refresh will do to your edits.
    library; the button waits meanwhile.
 2. Read the headline and a section for each finding that is not empty, each
    with its full count and the first 200 items. A warning above them names any
-   playlist that could not be read.
+   playlist that could not be read, and a line says how many playlists you
+   follow were not read (their names under it, folded).
 3. *Create playlist* (name prefilled, a *Public* tick) makes a playlist of
-   every favourite song in no playlist, not only those listed. *Add these
-   albums to my favourites* and *Follow these artists* each ask first how many
-   they will add, then do it, say how many were added (at most 500 at a time;
-   check again for the rest) and run the check again. Each is one entry in
-   *History*, where it can be undone. When playlists could not be read the
-   loose songs' playlist is not offered, as on the CLI.
+   every favourite song in no playlist, not only those listed; the section
+   then goes and the line at the top says what was made. Each album and each
+   artist listed has a tick box, ticked except the compilations (Various
+   Artists); an artist the service gives no id for has none and says it cannot
+   be followed from here. The button says how many are ticked (*Add 3 albums
+   to my favourites*, *Follow 4 artists*), asks first, and sends only the
+   ticked rows shown. The rows sent then leave the list, the count drops, and
+   the line at the top says how many were added and how many were already
+   there; when more remain than the page shows, *Check my library* again for
+   them. *Check my library* waits while a fix is sent. Each fix is one entry
+   in *History*, where it can be undone. When playlists could not be read the
+   loose songs' playlist is not offered, as on the CLI. Opening another view
+   drops the report.
 4. Empty playlists and the pairs of near-identical ones link to the playlists;
    *Compare in Combine* opens Combine with the two. Nothing is deleted from
    here.
