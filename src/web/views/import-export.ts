@@ -16,17 +16,17 @@ import { choiceList, type ChoiceSong } from "../song-choice.js";
 import { FOREIGN_FORMATS, IMPORT_FORMAT_LABELS, decodeImportBytes, openForeign, type ForeignFormat, type OpenedImport } from "../../features/import-formats.js";
 import type { ImportFormat } from "../../features/import-export.js";
 import {
-  AUTO_FORMAT,
   SHOWN_LIMIT,
-  UPLOAD_LIMIT,
-  asCollectionJson,
+  afterEdit,
   chosenFormat,
   formatOptions,
   largeFileNote,
   listOptions,
-  recognisedLine,
-  tooLarge,
+  readingLine,
+  recognition,
+  requestFor,
   type Option,
+  type RecognisedLine,
 } from "../../ui/import-view.js";
 
 interface ExportResponse {
@@ -57,10 +57,13 @@ let currentPicks: Array<TrackId | null> = [];
 /** The backup text the restore preview was read from: what is restored, whatever the box holds later. */
 let previewedBackup: string | undefined;
 
-/** The chosen file's decoded text when it is too large for the text box (the box then holds a note). */
+/** The chosen file's (or a large paste's) text when it is too large for the text box (the box then holds a note). */
 let largeContent: string | undefined;
-/** The chosen file's name and size, for choosing a format and for the messages. */
+/** The chosen file's name and size, for choosing a format and for the messages; kept when the box is edited. */
 let chosenFile: { name: string; size: number } | undefined;
+/** Detection waits for typing to pause. */
+let detectTimer: ReturnType<typeof setTimeout> | undefined;
+const DETECT_DELAY_MS = 300;
 /** A foreign file read once (for its lists), kept for the resolve that follows. */
 let opened: { content: string; format: ForeignFormat; file: OpenedImport } | undefined;
 /** The format the last previewed import was read as, for the summary. */
@@ -105,11 +108,11 @@ export function initImportExportView(): void {
   el("ie-commit").addEventListener("click", () => void onCommit());
   el<HTMLInputElement>("ie-import-file").addEventListener("change", () => void onFileChosen());
   el("ie-import-content").addEventListener("input", () => {
-    // Typing or pasting replaces a file kept aside.
+    // Typing or pasting replaces the text kept aside (the chosen file's name stays).
     largeContent = undefined;
-    chosenFile = undefined;
     resetImportPreview();
-    refreshDetection();
+    if (detectTimer !== undefined) clearTimeout(detectTimer);
+    detectTimer = setTimeout(onEdited, DETECT_DELAY_MS);
   });
   el("ie-import-format").addEventListener("change", () => {
     resetImportPreview();
@@ -118,32 +121,52 @@ export function initImportExportView(): void {
   el("ie-import-list").addEventListener("change", resetImportPreview);
 }
 
+/** After typing pauses: hold a large paste aside, then detect again. */
+function onEdited(): void {
+  detectTimer = undefined;
+  const box = el<HTMLTextAreaElement>("ie-import-content");
+  const edit = afterEdit(box.value, chosenFile?.name);
+  largeContent = edit.large;
+  if (edit.note !== undefined) box.value = edit.note;
+  refreshDetection();
+}
+
+/** Show the line under the format select (as text), or hide it. */
+function showRecognised(said: RecognisedLine | undefined): void {
+  const line = el("ie-import-recognised");
+  line.hidden = said === undefined;
+  line.textContent = said?.text ?? "";
+  line.classList.toggle("error", said?.error === true);
+}
+
 /** Say what the content is read as, and offer the lists of a file that holds several. */
 function refreshDetection(): void {
-  const line = el("ie-import-recognised");
-  const field = el("ie-import-list-field");
   const content = importContent();
-  const format = content.trim().length === 0 ? undefined : importFormat(content);
-  const detecting = el<HTMLSelectElement>("ie-import-format").value === AUTO_FORMAT;
-  line.hidden = !(detecting && chosenFile !== undefined);
-  line.textContent = format === undefined ? "Choose a format, or a file with a known extension." : recognisedLine(format);
-  line.classList.toggle("error", format === undefined);
+  const { format, line } = recognition(el<HTMLSelectElement>("ie-import-format").value, content, chosenFile?.name);
+  showRecognised(line);
   let options: Option[] = [];
   if (isForeign(format)) {
     try {
       opened = { content, format, file: openForeign(content, format) };
-      options = listOptions(opened.file.lists);
+      options = listOptions(opened.file.lists, opened.file.all, format, opened.file.library);
     } catch (error) {
       opened = undefined;
-      line.hidden = false;
-      line.classList.add("error");
-      line.textContent = (error as Error).message;
+      showRecognised({ text: (error as Error).message, error: true });
     }
   } else {
     opened = undefined;
   }
   fillSelect("ie-import-list", options);
-  field.hidden = options.length === 0;
+  el("ie-import-list-field").hidden = options.length === 0;
+}
+
+/** Wait until the page has painted what was just set. */
+function nextPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => setTimeout(resolve, 0));
+    // A page in the background gets no frames: go on anyway.
+    setTimeout(resolve, 100);
+  });
 }
 
 /** Drop the import preview: what it showed no longer matches the input or target. */
@@ -290,7 +313,14 @@ async function onFileChosen(): Promise<void> {
   if (file === undefined) {
     return;
   }
-  const text = decodeImportBytes(new Uint8Array(await file.arrayBuffer()));
+  if (detectTimer !== undefined) clearTimeout(detectTimer);
+  detectTimer = undefined;
+  showRecognised({ text: readingLine(file.name), error: false });
+  await nextPaint();
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  // Another file chosen while this one was read: that one's read takes over.
+  if (input.files?.[0] !== file) return;
+  const text = decodeImportBytes(bytes);
   chosenFile = { name: file.name, size: file.size };
   if (file.size > SHOWN_LIMIT) {
     largeContent = text;
@@ -312,6 +342,11 @@ async function onResolve(): Promise<void> {
   currentPlan = undefined;
   currentPicks = [];
   previewedBackup = undefined;
+  if (detectTimer !== undefined) {
+    // Typing has not paused yet: settle what is held and what is offered first.
+    clearTimeout(detectTimer);
+    onEdited();
+  }
 
   const content = largeContent ?? importContent().trim();
   if (content.trim().length === 0) {
@@ -331,26 +366,26 @@ async function onResolve(): Promise<void> {
     showError(errorNode, "Choose a format, or a file with a known extension.");
     return;
   }
-  const list = el<HTMLSelectElement>("ie-import-list").value;
+  const decided = requestFor({
+    format,
+    kind: kindForTarget(target),
+    content,
+    list: el<HTMLSelectElement>("ie-import-list").value,
+    open: () =>
+      opened?.content === content && opened.format === format
+        ? opened.file
+        : openForeign(content, format as ForeignFormat),
+  });
+  if ("error" in decided) {
+    showError(errorNode, decided.error);
+    return;
+  }
 
   button.disabled = true;
   button.textContent = "Resolving...";
   try {
-    let request: { format: string; content: string; list?: string };
-    if (format === "apple-xml") {
-      // A library file is mostly data Import does not use: only its songs are sent, whatever its size.
-      const file = opened?.content === content && opened.format === format ? opened.file : openForeign(content, format);
-      request = { format: "json", content: asCollectionJson(file.songs(list === "" ? undefined : list)) };
-    } else {
-      const refusal = tooLarge(new Blob([content]).size, UPLOAD_LIMIT);
-      if (refusal !== undefined) {
-        showError(errorNode, refusal);
-        return;
-      }
-      request = { format, content, ...(isForeign(format) && list !== "" && { list }) };
-    }
     readAs = format;
-    const plan = await api<ImportPlan>("POST", "/api/import/resolve", { ...request, kind: kindForTarget(target) });
+    const plan = await api<ImportPlan>("POST", "/api/import/resolve", decided.request);
     const toCheck = plan.toCheck ?? [];
     currentPlan = { kind: plan.kind, matched: plan.matched, unmatched: plan.unmatched, toCheck };
     currentPicks = toCheck.map(() => null);
