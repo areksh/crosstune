@@ -1530,7 +1530,7 @@ async function runScheduledPass(
   const summary = await runDue(deps, new Date());
   options.afterJobs?.(summary);
   const linksRun = await runLinksNow(links, options.exitCode === false ? { exitCode: false } : {});
-  await notifyAfterPass(passFacts(summary, linksRun, links, accounts), notifyDeps());
+  await notifyAfterPass(() => passFacts(summary, linksRun, links, accounts), notifyDeps());
   return summary;
 }
 
@@ -1583,11 +1583,13 @@ function realSendDeps(): SendDeps {
 }
 
 function notifyDeps(): NotifyDeps {
-  const dir = configDir();
-  const store = fileNotify(dir);
+  // Built lazily: nothing is opened or read until a pass has a channel to tell.
   return {
-    config: () => store.read(),
-    state: fileNotifyState(dir),
+    config: () => fileNotify(configDir()).read(),
+    state: {
+      load: () => fileNotifyState(configDir()).load(),
+      save: (state) => fileNotifyState(configDir()).save(state),
+    },
     send: (channels, message) => send(channels, message, realSendDeps()),
     now: () => new Date(),
     warn: (line) => logger.warn(line),

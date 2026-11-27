@@ -48,15 +48,34 @@ const withConflict = (): PassFacts =>
 describe("notifyAfterPass", () => {
   it("does nothing at all without a channel", async () => {
     const { deps } = setup([]);
-    expect(await notifyAfterPass(withChange(), deps)).toEqual({ sent: 0, results: [] });
+    expect(await notifyAfterPass(() => withChange(), deps)).toEqual({ sent: 0, results: [] });
     expect(deps.send).not.toHaveBeenCalled();
     expect(deps.state.save).not.toHaveBeenCalled();
     expect(deps.state.load).not.toHaveBeenCalled();
   });
 
+  it("does not gather the facts without a channel", async () => {
+    const { deps } = setup([]);
+    const gather = vi.fn(() => withChange());
+    await notifyAfterPass(gather, deps);
+    expect(gather).not.toHaveBeenCalled();
+  });
+
+  it("warns and resolves when the facts cannot be gathered", async () => {
+    const { deps } = setup([ntfy]);
+    const gather = vi.fn((): PassFacts => {
+      throw new Error("links.json cannot be read");
+    });
+    await expect(notifyAfterPass(gather, deps)).resolves.toEqual({ sent: 0, results: [] });
+    expect(deps.warn).toHaveBeenCalledTimes(1);
+    expect(deps.warn).toHaveBeenCalledWith("Notifications skipped: links.json cannot be read");
+    expect(deps.send).not.toHaveBeenCalled();
+    expect(deps.state.save).not.toHaveBeenCalled();
+  });
+
   it("sends one message for a pass with changes", async () => {
     const { deps } = setup([ntfy, webhook]);
-    const out = await notifyAfterPass(withChange(), deps);
+    const out = await notifyAfterPass(() => withChange(), deps);
     expect(deps.send).toHaveBeenCalledTimes(1);
     expect(deps.send.mock.calls[0]![0]).toEqual([ntfy, webhook]);
     expect(deps.send.mock.calls[0]![1].body).toContain("Fresh");
@@ -66,7 +85,7 @@ describe("notifyAfterPass", () => {
 
   it("remembers a standing notice once a channel took it", async () => {
     const { deps } = setup([ntfy]);
-    await notifyAfterPass(withConflict(), deps);
+    await notifyAfterPass(() => withConflict(), deps);
     expect(deps.state.save).toHaveBeenCalledTimes(1);
     expect(Object.keys(deps.state.save.mock.calls[0]![0].sent)).toEqual(["conflict:l1"]);
   });
@@ -74,7 +93,7 @@ describe("notifyAfterPass", () => {
   it("does not remember it when every channel failed, and warns per channel", async () => {
     const { deps } = setup([ntfy]);
     deps.send.mockResolvedValue([{ id: ntfy.id, name: "ntfy at ntfy.sh (1)", ok: false, error: "HTTP 500" }]);
-    const out = await notifyAfterPass(withConflict(), deps);
+    const out = await notifyAfterPass(() => withConflict(), deps);
     expect(deps.state.save).not.toHaveBeenCalled();
     expect(deps.warn).toHaveBeenCalledWith("Could not notify ntfy at ntfy.sh (1): HTTP 500");
     expect(out.sent).toBe(0);
@@ -86,7 +105,7 @@ describe("notifyAfterPass", () => {
       { id: ntfy.id, name: "n1", ok: false, error: "HTTP 500" },
       { id: webhook.id, name: "n2", ok: true },
     ]);
-    const out = await notifyAfterPass(withConflict(), deps);
+    const out = await notifyAfterPass(() => withConflict(), deps);
     expect(deps.state.save).toHaveBeenCalledTimes(1);
     expect(deps.warn).toHaveBeenCalledTimes(1);
     expect(out.sent).toBe(1);
@@ -97,7 +116,7 @@ describe("notifyAfterPass", () => {
     deps.config.mockImplementation(() => {
       throw new Error("/x/settings.json cannot be read; fix or remove it");
     });
-    await expect(notifyAfterPass(withChange(), deps)).resolves.toEqual({ sent: 0, results: [] });
+    await expect(notifyAfterPass(() => withChange(), deps)).resolves.toEqual({ sent: 0, results: [] });
     expect(deps.warn).toHaveBeenCalledTimes(1);
     expect(deps.warn).toHaveBeenCalledWith("Notifications skipped: /x/settings.json cannot be read; fix or remove it");
     expect(deps.send).not.toHaveBeenCalled();
@@ -106,20 +125,20 @@ describe("notifyAfterPass", () => {
   it("never throws, whatever breaks", async () => {
     const { deps } = setup([ntfy]);
     deps.send.mockRejectedValue(new Error("boom"));
-    await expect(notifyAfterPass(withChange(), deps)).resolves.toBeDefined();
+    await expect(notifyAfterPass(() => withChange(), deps)).resolves.toBeDefined();
     expect(deps.warn).toHaveBeenCalledWith("Could not notify: boom");
 
     const second = setup([ntfy]);
     second.deps.state.save.mockImplementation(() => {
       throw new Error("disk full");
     });
-    await expect(notifyAfterPass(withConflict(), second.deps)).resolves.toBeDefined();
+    await expect(notifyAfterPass(() => withConflict(), second.deps)).resolves.toBeDefined();
     expect(second.deps.warn).toHaveBeenCalledWith("Could not notify: disk full");
   });
 
   it("forgets a settled problem even when there is nothing to send", async () => {
     const { deps } = setup([ntfy], { sent: { "conflict:l1": { at: NOW.toISOString() } } });
-    await notifyAfterPass(facts(), deps);
+    await notifyAfterPass(() => facts(), deps);
     expect(deps.send).not.toHaveBeenCalled();
     expect(deps.state.save).toHaveBeenCalledWith({ sent: {} });
   });
@@ -130,7 +149,7 @@ describe("notifyAfterPass", () => {
       jobs: { status: "ran", invalid: [], reports: [{ jobId: "j1", name: "Fresh", result: result({ status: "partial" }) }] },
       jobInfo: new Map([["j1", { name: "Fresh", failures: 0 }]]),
     });
-    await notifyAfterPass(partial, deps);
+    await notifyAfterPass(() => partial, deps);
     expect(deps.send.mock.calls[0]![1].body).toContain("Fresh is working again.");
   });
 
@@ -140,7 +159,7 @@ describe("notifyAfterPass", () => {
       jobs: { status: "ran", invalid: [], reports: [{ jobId: "j1", name: "Fresh", result: result({ status: "paused" }) }] },
       jobInfo: new Map([["j1", { name: "Fresh", failures: 0 }]]),
     });
-    await notifyAfterPass(paused, deps);
+    await notifyAfterPass(() => paused, deps);
     expect(deps.send).not.toHaveBeenCalled();
   });
 });

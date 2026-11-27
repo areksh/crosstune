@@ -1546,6 +1546,24 @@ describe("parseNotifyArgs", () => {
     [["frob"], /Unknown notify action: frob/],
   ])("parseNotifyArgs(%j) throws", (argv, message) => expect(() => parseNotifyArgs(argv)).toThrow(message));
 
+  it("takes --token= and --header= as the spaced forms", () => {
+    expect(parseNotifyArgs(["add", "ntfy", "https://ntfy.sh/t", "--token=tk"])).toEqual(parseNotifyArgs(["add", "ntfy", "https://ntfy.sh/t", "--token", "tk"]));
+    expect(parseNotifyArgs(["add", "webhook", "https://e.org/h", "--header=X-Key: v"])).toEqual(
+      parseNotifyArgs(["add", "webhook", "https://e.org/h", "--header", "X-Key: v"]),
+    );
+  });
+
+  it("names only the flag of an unknown argument", () => {
+    let message = "";
+    try {
+      parseNotifyArgs(["add", "ntfy", "https://ntfy.sh/t", "--tokn=sekret"]);
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain("--tokn");
+    expect(message).not.toContain("sekret");
+  });
+
   it("does not echo a token or header value in its errors", () => {
     expect(() => parseNotifyArgs(["add", "discord", "https://d.example/x", "--token", "sekret"])).toThrow(/^(?!.*sekret)/);
     expect(() => parseNotifyArgs(["add", "webhook", "https://e.org", "--header", "sekretvalue"])).toThrow(/^(?!.*sekretvalue)/);

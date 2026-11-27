@@ -1943,10 +1943,17 @@ export function parseNotifyArgs(argv: readonly string[]): NotifyArgs {
       const headers: Record<string, string> = {};
       let url: string | undefined;
       for (let i = 0; i < args.length; i += 1) {
-        const arg = args[i] ?? "";
+        const whole = args[i] ?? "";
+        const equals = whole.startsWith("--") ? whole.indexOf("=") : -1;
+        const arg = equals === -1 ? whole : whole.slice(0, equals);
         if (arg === "--token" || arg === "--header") {
-          const given = args[i + 1];
-          i += 1;
+          let given: string | undefined;
+          if (equals === -1) {
+            given = args[i + 1];
+            i += 1;
+          } else {
+            given = whole.slice(equals + 1);
+          }
           if (given === undefined) {
             throw new Error(`${arg} requires a value`);
           }

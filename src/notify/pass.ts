@@ -27,8 +27,11 @@ function sameState(a: NotifyState, b: NotifyState): boolean {
   return JSON.stringify(a.sent) === JSON.stringify(b.sent);
 }
 
-/** Tell the channels what this pass has to say. Never throws; resolves when done. */
-export async function notifyAfterPass(facts: PassFacts, deps: NotifyDeps): Promise<{ sent: number; results: SendResult[] }> {
+/**
+ * Tell the channels what this pass has to say. Never throws; resolves when
+ * done. The facts are gathered only once there is a channel, inside the guard.
+ */
+export async function notifyAfterPass(facts: () => PassFacts, deps: NotifyDeps): Promise<{ sent: number; results: SendResult[] }> {
   let config: NotifyConfig;
   try {
     config = deps.config().config;
@@ -40,15 +43,18 @@ export async function notifyAfterPass(facts: PassFacts, deps: NotifyDeps): Promi
     return NOTHING;
   }
 
+  let gathered = false;
   try {
+    const passFacts = facts();
+    gathered = true;
     const ranOk = new Set(
-      [...facts.jobs.reports, ...facts.links.reports]
+      [...passFacts.jobs.reports, ...passFacts.links.reports]
         .filter((report) => report.result.status === "ok" || report.result.status === "partial")
         .map((report) => report.jobId),
     );
-    const known = new Set([...facts.jobInfo.keys(), ...facts.links.all.map((link) => link.id)]);
+    const known = new Set([...passFacts.jobInfo.keys(), ...passFacts.links.all.map((link) => link.id)]);
     const before = deps.state.load();
-    const outbox = toSend(noticesOf(facts), config.events, before, deps.now(), ranOk, known);
+    const outbox = toSend(noticesOf(passFacts), config.events, before, deps.now(), ranOk, known);
     const message = messageOf(outbox.send);
     if (message === undefined) {
       if (!sameState(before, outbox.state)) {
@@ -68,7 +74,7 @@ export async function notifyAfterPass(facts: PassFacts, deps: NotifyDeps): Promi
     }
     return { sent, results };
   } catch (error) {
-    deps.warn(`Could not notify: ${(error as Error).message}`);
+    deps.warn(`${gathered ? "Could not notify" : "Notifications skipped"}: ${(error as Error).message}`);
     return NOTHING;
   }
 }
