@@ -1213,7 +1213,7 @@ export interface BackupOptions {
 }
 
 /** Whether a playlist is the user's own or one the user shares in. */
-function isOwnPlaylist(playlist: Playlist, owners: ReadonlySet<UserId>): boolean {
+export function isOwnPlaylist(playlist: Playlist, owners: ReadonlySet<UserId>): boolean {
   return playlist.ownerId === undefined || owners.has(playlist.ownerId) || playlist.isCollaborative === true;
 }
 

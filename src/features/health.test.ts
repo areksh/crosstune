@@ -1,0 +1,342 @@
+import { describe, expect, it, vi } from "vitest";
+import type { AlbumId, ArtistId, PlaylistId, TrackId, UserId } from "../services/ids.js";
+import type { Album, Artist, Playlist, Track } from "../services/model.js";
+import { seededRandom } from "./combine.js";
+import {
+  ALBUM_READS,
+  LIST_LIMIT,
+  formatHealth,
+  healthOf,
+  resolveHealth,
+  type HealthClient,
+  type HealthLibrary,
+} from "./health.js";
+
+const tid = (n: number | string) => `qobuz:${n}` as TrackId;
+const aid = (n: number | string) => `qobuz:a${n}` as AlbumId;
+const rid = (n: number | string) => `qobuz:r${n}` as ArtistId;
+const pid = (n: number | string) => `qobuz:p${n}` as PlaylistId;
+const uid = (n: string) => `qobuz:u${n}` as UserId;
+
+function track(n: number | string, extra: Partial<Track> = {}): Track {
+  return { id: tid(n), title: `Song ${n}`, artist: `Artist ${n}`, ...extra };
+}
+function album(n: number | string, extra: Partial<Album> = {}): Album {
+  return { id: aid(n), title: `Album ${n}`, artist: `Artist ${n}`, ...extra };
+}
+function artist(n: number | string, name = `Artist ${n}`): Artist {
+  return { id: rid(n), name };
+}
+function playlist(n: number | string, tracks: Track[], extra: Partial<Playlist> = {}) {
+  return { playlist: { id: pid(n), name: `List ${n}`, ...extra } as Playlist, tracks };
+}
+function lib(overrides: Partial<HealthLibrary> = {}): HealthLibrary {
+  return {
+    favouriteTracks: [],
+    favouriteAlbums: [],
+    favouriteArtists: [],
+    playlists: [],
+    unread: [],
+    followed: [],
+    albumLengths: new Map(),
+    ...overrides,
+  };
+}
+const songs = (from: number, to: number, prefix = "s") =>
+  Array.from({ length: to - from }, (_, i) => track(`${prefix}${from + i}`, { artist: "X", title: `${prefix} ${from + i}` }));
+
+describe("orphans", () => {
+  it("finds favourite songs that are in no playlist, counting another release of a song as the same", () => {
+    const favouriteTracks = [
+      track(1, { artist: "Miles", title: "So What", album: "Kind of Blue" }),
+      track(2, { artist: "Coltrane", title: "Naima" }),
+      track(3, { artist: "Monk", title: "Round Midnight" }),
+    ];
+    const playlists = [
+      playlist(1, [
+        track(9, { artist: "Miles", title: "So What", version: "2009 Remaster" }),
+        track(3, { artist: "Monk", title: "Round Midnight" }),
+      ]),
+    ];
+    const report = healthOf(lib({ favouriteTracks, playlists }));
+    expect(report.orphans.total).toBe(1);
+    expect(report.orphans.items).toEqual([{ id: tid(2), title: "Naima", artist: "Coltrane" }]);
+    expect(report.orphans.trackIds).toEqual([tid(2)]);
+  });
+
+  it("does not call a song an orphan when only its id differs but its ISRC is in a playlist", () => {
+    const favouriteTracks = [track(1, { title: "A", artist: "B", isrc: "US-ABC-12-34567" })];
+    const playlists = [playlist(1, [track(2, { title: "Other title", artist: "Other", isrc: "usabc1234567" })])];
+    expect(healthOf(lib({ favouriteTracks, playlists })).orphans.total).toBe(0);
+  });
+
+  it("leaves episodes, videos and local files out of the orphans", () => {
+    const favouriteTracks = [
+      track(1, { other: "episode" }),
+      track(2, { other: "video" }),
+      track(3, { other: "local" }),
+      track(4),
+    ];
+    expect(healthOf(lib({ favouriteTracks })).orphans.trackIds).toEqual([tid(4)]);
+  });
+});
+
+describe("part albums", () => {
+  const three = (albumId: AlbumId, name: string) =>
+    [1, 2, 3].map((n) => track(`${name}${n}`, { albumId, album: name, artist: "Coltrane", title: `${name} ${n}` }));
+
+  it("finds albums with three or more favourite songs that are not favourite albums, most saved first, with the length when known", () => {
+    const favouriteTracks = [
+      ...three(aid(1), "Giant Steps"),
+      ...[1, 2, 3, 4, 5].map((n) => track(`b${n}`, { albumId: aid(2), album: "Blue Train", artist: "Coltrane", title: `Blue ${n}` })),
+      ...[1, 2].map((n) => track(`c${n}`, { albumId: aid(3), album: "Few", artist: "Coltrane", title: `Few ${n}` })),
+    ];
+    const report = healthOf(lib({ favouriteTracks, albumLengths: new Map([[aid(2), 7]]) }));
+    expect(report.partAlbums.items).toEqual([
+      { albumId: aid(2), title: "Blue Train", artist: "Coltrane", saved: 5, of: 7 },
+      { albumId: aid(1), title: "Giant Steps", artist: "Coltrane", saved: 3 },
+    ]);
+    expect(report.partAlbums.albumIds).toEqual([aid(2), aid(1)]);
+  });
+
+  it("lists an album whose every song is a favourite but which is not itself a favourite", () => {
+    const favouriteTracks = three(aid(1), "Giant Steps");
+    const report = healthOf(lib({ favouriteTracks, albumLengths: new Map([[aid(1), 3]]) }));
+    expect(report.partAlbums.items[0]).toMatchObject({ saved: 3, of: 3 });
+  });
+
+  it("does not list an album that is a favourite under another edition's id", () => {
+    const favouriteTracks = three(aid(1), "Giant Steps");
+    const favouriteAlbums = [album(99, { title: "Giant Steps (Remastered 2012)", artist: "Coltrane" })];
+    expect(healthOf(lib({ favouriteTracks, favouriteAlbums })).partAlbums.total).toBe(0);
+  });
+});
+
+describe("artists", () => {
+  it("finds favourite artists with nothing saved, by id and by name", () => {
+    const favouriteArtists = [artist(1), artist(2, "Nina Simone"), artist(3, "Silent One")];
+    const favouriteTracks = [track(1, { artistId: rid(1) }), track(2, { artist: "nina  SIMONE" })];
+    const report = healthOf(lib({ favouriteArtists, favouriteTracks }));
+    expect(report.quietArtists.items).toEqual([{ id: rid(3), name: "Silent One" }]);
+  });
+
+  it("orders quiet artists alphabetically", () => {
+    const report = healthOf(lib({ favouriteArtists: [artist(1, "Zed"), artist(2, "Abe")] }));
+    expect(report.quietArtists.items.map((a) => a.name)).toEqual(["Abe", "Zed"]);
+  });
+
+  it("finds artists with five or more songs who are not followed, and skips Various Artists and blank names", () => {
+    const by = (name: string | undefined, n: number, extra: Partial<Track> = {}) =>
+      Array.from({ length: n }, (_, i) => track(`${name}${i}`, { artist: name ?? "", title: `${name} ${i}`, ...extra }));
+    const favouriteTracks = [
+      ...by("Miles", 5, { artistId: rid(7) }),
+      ...by("Four", 4),
+      ...by("Various Artists", 6),
+      ...by("various", 6),
+      ...by("VA", 6),
+      ...by("", 6),
+      ...by("Followed", 6),
+      ...by("Plenty", 8),
+    ];
+    const report = healthOf(lib({ favouriteTracks, favouriteArtists: [artist(1, "followed")] }));
+    expect(report.unfollowedArtists.items).toEqual([
+      { name: "Plenty", saved: 8 },
+      { id: rid(7), name: "Miles", saved: 5 },
+    ]);
+    expect(report.unfollowedArtists.artistIds).toEqual([rid(7)]);
+  });
+
+  it("counts an artist's songs across favourites and playlists once each", () => {
+    const five = songs(1, 6).map((t) => ({ ...t, artist: "Duo" }));
+    const report = healthOf(lib({ favouriteTracks: five, playlists: [playlist(1, five), playlist(2, five.slice(0, 2))] }));
+    expect(report.unfollowedArtists.items).toEqual([{ name: "Duo", saved: 5 }]);
+    const four = five.slice(0, 4);
+    expect(healthOf(lib({ favouriteTracks: four, playlists: [playlist(1, four)] })).unfollowedArtists.total).toBe(0);
+  });
+});
+
+describe("double albums and empty playlists", () => {
+  it("finds an album favourited in two editions", () => {
+    const favouriteAlbums = [
+      album(1, { title: "Blue Train", artist: "Coltrane", releaseDate: "1958-01-01" }),
+      album(2, { title: "Blue Train (Remastered 2012)", artist: "Coltrane", version: "Remastered", releaseDate: "2012-01-01" }),
+      album(3, { title: "Other", artist: "Coltrane" }),
+    ];
+    const report = healthOf(lib({ favouriteAlbums }));
+    expect(report.doubleAlbums.items).toEqual([
+      {
+        title: "Blue Train",
+        artist: "Coltrane",
+        editions: [
+          { albumId: aid(1), releaseDate: "1958-01-01" },
+          { albumId: aid(2), version: "Remastered", releaseDate: "2012-01-01" },
+        ],
+      },
+    ]);
+  });
+
+  it("finds empty playlists", () => {
+    const report = healthOf(lib({ playlists: [playlist(1, []), playlist(2, [track(1)])] }));
+    expect(report.emptyPlaylists.items).toEqual([{ id: pid(1), name: "List 1" }]);
+  });
+});
+
+describe("twin playlists", () => {
+  it("finds identical and nearly identical playlists, and not ones that merely overlap", () => {
+    const base = songs(0, 10);
+    const playlists = [
+      playlist("a", base),
+      playlist("b", base),
+      playlist("c", [...base.slice(0, 9), ...songs(100, 101)]),
+      playlist("d", [...base.slice(0, 5), ...songs(200, 205)]),
+      playlist("e", base.slice(0, 4)),
+    ];
+    const { twinPlaylists } = healthOf(lib({ playlists }));
+    const pairs = twinPlaylists.items.map((p) => [p.a.id, p.b.id, p.shared, p.identical]);
+    expect(pairs).toEqual([
+      [pid("a"), pid("b"), 10, true],
+      [pid("a"), pid("c"), 9, false],
+      [pid("b"), pid("c"), 9, false],
+    ]);
+    expect(twinPlaylists.items[0]!.a.count).toBe(10);
+  });
+
+  it("pairs 300 playlists of 30 songs quickly", () => {
+    const random = seededRandom(7);
+    const pool = songs(0, 3000);
+    const playlists = Array.from({ length: 300 }, (_, i) =>
+      playlist(i, Array.from({ length: 30 }, () => pool[Math.floor(random() * pool.length)]!)),
+    );
+    // a handful of twins: playlist 300+k copies playlist k
+    for (let k = 0; k < 4; k++) playlists.push(playlist(300 + k, playlists[k]!.tracks));
+    const start = performance.now();
+    const report = healthOf(lib({ playlists }));
+    expect(performance.now() - start).toBeLessThan(500);
+    const identical = report.twinPlaylists.items.filter((p) => p.identical);
+    expect(identical.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("still finds twins whose songs are in more than 50 playlists", () => {
+    const popular = songs(0, 6);
+    const playlists = Array.from({ length: 60 }, (_, i) => playlist(i, popular));
+    const twins = healthOf(lib({ playlists })).twinPlaylists;
+    expect(twins.total).toBe((60 * 59) / 2);
+    expect(twins.items[0]).toMatchObject({ shared: 6, identical: true });
+  });
+});
+
+describe("limits", () => {
+  it("caps each list at 200 and keeps the total", () => {
+    const playlists = Array.from({ length: 250 }, (_, i) => playlist(i, []));
+    const { emptyPlaylists } = healthOf(lib({ playlists }));
+    expect(emptyPlaylists.total).toBe(250);
+    expect(emptyPlaylists.items).toHaveLength(LIST_LIMIT);
+  });
+
+  it("keeps every orphan's id for the fix, beyond the 200 shown", () => {
+    const favouriteTracks = songs(0, 250);
+    const { orphans } = healthOf(lib({ favouriteTracks }));
+    expect(orphans.total).toBe(250);
+    expect(orphans.items).toHaveLength(200);
+    expect(orphans.trackIds).toHaveLength(250);
+  });
+});
+
+describe("resolveHealth", () => {
+  function client(overrides: Partial<HealthClient> = {}): HealthClient {
+    return {
+      getFavoriteTracks: vi.fn(async () => []),
+      getFavoriteAlbums: vi.fn(async () => []),
+      getFavoriteArtists: vi.fn(async () => []),
+      getUserPlaylists: vi.fn(async () => []),
+      getPlaylistTracks: vi.fn(async () => []),
+      getAlbum: vi.fn(async (id: AlbumId) => album(String(id), { id })),
+      ...overrides,
+    };
+  }
+
+  it("reads own playlists only, and names the followed ones", async () => {
+    const getPlaylistTracks = vi.fn(async () => [track(1)]);
+    const c = client({
+      getPlaylistTracks,
+      getUserPlaylists: vi.fn(async () => [
+        { id: pid(1), name: "Mine", ownerId: uid("me") },
+        { id: pid(2), name: "Theirs", ownerId: uid("you") },
+        { id: pid(3), name: "Shared", ownerId: uid("you"), isCollaborative: true },
+        { id: pid(4), name: "No owner" },
+      ]),
+    });
+    const report = await resolveHealth(c, { owner: uid("me") });
+    expect(getPlaylistTracks).toHaveBeenCalledTimes(3);
+    expect(getPlaylistTracks).not.toHaveBeenCalledWith(pid(2));
+    expect(report.counts).toMatchObject({ playlists: 3, followed: 1 });
+  });
+
+  it("reads every listed playlist without an owner", async () => {
+    const getPlaylistTracks = vi.fn(async () => []);
+    await resolveHealth(client({ getPlaylistTracks, getUserPlaylists: async () => [{ id: pid(1), name: "A", ownerId: uid("x") }] }));
+    expect(getPlaylistTracks).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a playlist that cannot be read and goes on", async () => {
+    const c = client({
+      getUserPlaylists: async () => [
+        { id: pid(1), name: "Broken" },
+        { id: pid(2), name: "Fine" },
+      ],
+      getPlaylistTracks: async (id) => {
+        if (id === pid(1)) throw new Error("boom");
+        return [];
+      },
+    });
+    const report = await resolveHealth(c);
+    expect(report.unread).toEqual([{ id: pid(1), name: "Broken", error: "boom" }]);
+    expect(report.emptyPlaylists.items).toEqual([{ id: pid(2), name: "Fine" }]);
+  });
+
+  it("lets a failed favourites read propagate", async () => {
+    await expect(resolveHealth(client({ getFavoriteTracks: async () => { throw new Error("down"); } }))).rejects.toThrow("down");
+  });
+
+  const manyParts = (count: number) =>
+    Array.from({ length: count }, (_, a) =>
+      // album a has 3 + (count - a) saved songs, so lower numbers are more saved
+      Array.from({ length: 3 + (count - a) }, (_, s) =>
+        track(`${a}-${s}`, { albumId: aid(a), album: `Album ${a}`, artist: `Art ${a}`, title: `T ${a}-${s}` }),
+      ),
+    ).flat();
+
+  it("reads album lengths for the most-saved part albums only, at most 50", async () => {
+    const getAlbum = vi.fn(async (id: AlbumId) => album(String(id), { id, trackCount: 20 }));
+    const report = await resolveHealth(client({ getAlbum, getFavoriteTracks: async () => manyParts(60) }));
+    expect(getAlbum).toHaveBeenCalledTimes(ALBUM_READS);
+    expect(getAlbum).toHaveBeenCalledWith(aid(0));
+    expect(getAlbum).not.toHaveBeenCalledWith(aid(59));
+    expect(report.partAlbums.items[0]!.of).toBe(20);
+    expect(report.partAlbums.items[59]!.of).toBeUndefined();
+  });
+
+  it("goes on when an album cannot be read", async () => {
+    const getAlbum = vi.fn(async () => {
+      throw new Error("gone");
+    });
+    const report = await resolveHealth(client({ getAlbum, getFavoriteTracks: async () => manyParts(2) }));
+    expect(report.partAlbums.total).toBe(2);
+    expect(report.partAlbums.items[0]!.of).toBeUndefined();
+  });
+});
+
+describe("formatHealth", () => {
+  it("says what could not be read first, and 'Nothing to tidy here.' where a finding is empty", () => {
+    const report = healthOf(lib({ unread: [{ id: pid(1), name: "Broken", error: "boom" }] }));
+    const text = formatHealth(report);
+    expect(text.split("\n")[0]).toBe("1 playlists could not be read; songs only in them may be listed as in no playlist.");
+    expect(text).toContain("Nothing to tidy here.");
+    expect(formatHealth(healthOf(lib())).split("\n")[0]).not.toContain("could not be read");
+  });
+
+  it("shows ten lines of a long finding and says how many more", () => {
+    const text = formatHealth(healthOf(lib({ favouriteTracks: songs(0, 25) })));
+    expect(text).toContain("... and 15 more");
+  });
+});
