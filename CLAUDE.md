@@ -82,6 +82,13 @@ Layers, dependencies pointing downwards only:
   `mapWithConcurrency` (`concurrency.ts`), which preserves input order.
 - `src/settings/` -- the pure settings model (the never-list and two
   switches; ADR-0018); the file is `src/cli/settings-store.ts`.
+- `src/notify/` -- what a scheduled pass tells the user (ADR-0019): `noticesOf`
+  turns a pass's facts into notices with stable keys, `toSend` keeps a standing
+  problem to once and then weekly (`notify-state.json`), `messageOf` and
+  `requestFor` shape one message per channel, `send` posts it (10 s, in
+  parallel, never throws, never repeats an address) and `notifyAfterPass` ties
+  them. Channels live in `settings.json` under `notify`; the masked
+  `publicNotify` is the only view of them.
 - `src/jobs/` -- managed playlists and tidy-ups run on a schedule (ADR-0007);
   which copies a job owns on Spotify is `ownership.ts` (by song and added date,
   ADR-0017).
@@ -90,7 +97,7 @@ Layers, dependencies pointing downwards only:
 - `src/cli/` + `src/cli.ts` -- `args.ts` parses each command's flags (pure,
   tested); `cli.ts` is the dispatcher and glue. Everything kept lives under
   `$XDG_CONFIG_HOME/crosstune/` (`config-dir.ts`): sign-ins, accounts, jobs,
-  links, matches, settings, History.
+  links, matches, settings, notifications, History.
 - `src/server/` -- `router.ts` `handleApi` is a pure request -> response
   function (all `/api/*` routes, input validation, service errors mapped to
   4xx/502); route groups for accounts, links, playlists and transfer are in

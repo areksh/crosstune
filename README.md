@@ -924,6 +924,13 @@ playlist keeps its current picks until its next rotation, and similar artists
 are looked up again only every 30 days, so an artist taken off the list can take
 that long to come back among them.
 
+**Notifications.** When you have a [notification](#notifications) channel, a
+managed playlist's changes and failures are in each scheduled pass's message.
+`--notify failures` tells you only of its failures (not its changes) and
+`--notify off` of nothing; `--notify changes`, the default, is everything. The
+web form calls it *Tell me about*; `jobs` says "tells you of failures only" or
+"tells you nothing" on the job's line.
+
 **Your own playlists.** `--into <playlist>` gives a source to one of your
 playlists instead of making a new one. Tracks already in it count as yours, so
 nothing you put there is ever removed; strict mirror is only for playlists
@@ -1028,6 +1035,87 @@ the other jobs run as usual. A single bad value is left out and reported
 (`settings` and the Settings page list it); the next change saved drops it
 from the file, and says so.
 
+#### Notifications
+
+After each scheduled pass -- `run-due`, or the ticker in `serve` -- crosstune can
+send one message, from this computer straight to the service you choose,
+saying what changed and what needs you. Nothing is sent until you add a
+channel, and then only for the four groups below, each of which you can switch
+off (all are on by default):
+
+- **changes**: a managed or linked playlist gained, lost or replaced tracks, or
+  has new suggestions waiting;
+- **failures**: a managed or linked playlist has failed three times in a row,
+  and later, when it runs again without failing;
+- **sign-in**: a service needs you to sign in again, Qobuz changed its web
+  player (so crosstune needs updating), or a sign-in ends within 14 days;
+- **conflicts**: a linked playlist's copies disagree, so nothing is written
+  until you settle it.
+
+A problem that lasts (failing, a sign-in needed, a conflict) is told when it
+first appears and again every 7 days while it stands, not at each pass. A pass
+with several things to say sends one message: the title says how many need you
+or how many playlists were updated, then one line each (the first 30, then "and
+k more"). Only scheduled passes send: `jobs run`, `sync`, a preview or a dry run
+never do.
+
+```sh
+# Show the channels and the four switches
+npm run dev -- notify
+
+# A phone, through ntfy (the address ends with your topic) or your Gotify server
+npm run dev -- notify add ntfy https://ntfy.sh/my-secret-topic
+npm run dev -- notify add gotify https://gotify.example.com --token "<app token>"
+
+# A Discord webhook, any other service that takes JSON, or this computer's desktop
+npm run dev -- notify add discord "https://discord.com/api/webhooks/..."
+npm run dev -- notify add webhook https://example.com/hook --header "X-Key: abc"
+npm run dev -- notify add desktop
+
+# Send a test message to every channel, or to one; take one away
+npm run dev -- notify test
+npm run dev -- notify test a1b2c3d4
+npm run dev -- notify remove a1b2c3d4
+
+# Switch a group off or on
+npm run dev -- notify events changes off
+npm run dev -- notify events sign-in on
+```
+
+`notify add` takes the kind of channel and, for all but `desktop`, its address.
+`--token` goes with ntfy (optional, for a topic that needs a sign-in) and with
+Gotify (required); `--header "Name: value"` goes with `webhook` and may be
+repeated. A webhook gets a POST of `{"title", "body", "urgent"}` as JSON. An
+address must start with `http://` or `https://` (Discord: `https://`) and may
+not contain a user name or password; use a token or a header. At most 10
+channels, and one `desktop`. Each channel gets an id when it is added, and
+`notify test` and `notify remove` take it; `notify events` takes `changes`,
+`failures`, `sign-in` or `conflicts`, then `on` or `off`.
+
+An address is a secret like a token (an ntfy topic or a webhook address lets
+anyone who has it post), so it is never shown again: `notify`, the web page and
+the logs show a channel only as its kind, its host name and its id, as in `ntfy
+at ntfy.sh (a1b2c3d4)`. That is why a channel is added or removed and never
+edited. A token given with `--token` ends up in your shell's history; the
+Settings page asks for it in a password field and does not. `notify test` says
+for each channel whether it was sent, skipped (the desktop, where there is no
+notification command) or failed, and exits with 1 if any failed.
+
+Sending never fails or holds up a pass: each channel has 10 seconds, they are
+tried at the same time, and one that fails is a warning in the log, without its
+address. If every channel fails, that pass's "changes" lines are lost, and the
+problems that last are tried again at the next pass (every minute under
+`serve`). The desktop channel runs `notify-send` on Linux and `osascript` on
+macOS, and needs your desktop session, which a cron job may not have; it is
+skipped on Windows. A managed playlist can quiet itself with `jobs create
+... --notify failures` (its failures only) or `--notify off` (nothing); the
+default, `changes`, tells you everything. Linked playlists have no such
+setting.
+
+What has been told, and when, is in `notify-state.json`, so that a problem that
+lasts is not told again at every pass. It holds no address or token, and
+deleting it only makes crosstune tell you again of what still stands.
+
 #### Services, accounts and copying
 
 ```sh
@@ -1090,7 +1178,8 @@ concerns one service.
 | `links.json`, `links-state/` | linked playlists and the state of each |
 | `jobs.json`, `jobs-state/`, `jobs-runs.jsonl`, `jobs-global.json` | managed playlists and tidy-ups, each one's state, the run log, and flags that stop every job |
 | `matches.json` | the matches you chose when copying between services |
-| `settings.json` | the never-list and the switches around it (see [Settings and the never-list](#settings-and-the-never-list)) |
+| `settings.json` | the never-list and the switches around it (see [Settings and the never-list](#settings-and-the-never-list)), and the notification channels and event switches, whose addresses and tokens are never shown (see [Notifications](#notifications)) |
+| `notify-state.json` | which notices have been told and when, so a problem that lasts is told once and then weekly |
 | `history.jsonl` | History, for undo |
 
 #### Logging
@@ -1195,6 +1284,13 @@ repeats in the playlist that is open (or your Favourites). Enter picks the
 first suggestion. Nothing is looked up until the tool runs. The artists, albums
 and similar-artists lists take links as well as names (see [Links](#links)).
 With no playlist open, the page shows the playlists you changed most recently.
+
+*Settings* also has *Notifications*: add a channel (ntfy, Gotify, a Discord
+webhook, a JSON webhook or the desktop) with its address, and a token or
+headers where the kind takes them, send a test to all of them or to one, remove
+one, and tick which groups to be told of (see [Notifications](#notifications)).
+The address and token are not shown again once added. A managed playlist's form
+has *Tell me about*: changes and failures, failures only, or nothing.
 
 *Settings* also holds the never-list (see
 [Settings and the never-list](#settings-and-the-never-list)): one artist,
