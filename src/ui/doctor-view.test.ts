@@ -38,6 +38,10 @@ describe("statusWord", () => {
     expect(statusWord("fail")).toBe("Problem");
     expect(statusWord("skip")).toBe("Skipped");
   });
+  it("names a status it does not know Unknown", () => {
+    expect(statusWord("banana" as CheckStatus)).toBe("Unknown");
+    expect(statusWord("toString" as CheckStatus)).toBe("Unknown");
+  });
 });
 
 describe("visible", () => {
@@ -46,6 +50,13 @@ describe("visible", () => {
     const { shown, skipped } = visible(results);
     expect(shown.map((r) => r.id)).toEqual(["d", "f", "b", "g", "a", "e"]);
     expect(skipped.map((r) => r.id)).toEqual(["c", "h"]);
+  });
+
+  it("keeps a result whose status it does not know, after the ok ones", () => {
+    const odd = { ...result("x", "ok"), status: "banana" as CheckStatus };
+    const { shown, skipped } = visible([odd, result("a", "ok"), result("b", "fail"), result("c", "skip")]);
+    expect(shown.map((r) => r.id)).toEqual(["b", "a", "x"]);
+    expect(skipped.map((r) => r.id)).toEqual(["c"]);
   });
 
   it("does not change what it is given", () => {

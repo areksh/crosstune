@@ -22,14 +22,19 @@ export function summary(report: Pick<DoctorReport, "failed" | "warnings">): stri
 
 const WORDS: Record<CheckStatus, string> = { ok: "OK", warn: "Check", fail: "Problem", skip: "Skipped" };
 
+/** The word for a status; one it does not know (a newer server's) is "Unknown". */
 export function statusWord(status: CheckStatus): string {
-  return WORDS[status];
+  return Object.hasOwn(WORDS, status) ? WORDS[status] : "Unknown";
 }
 
-/** Problems first, then warnings, then the rest, each in the report's order; skipped ones apart. */
+/**
+ * Problems first, then warnings, then the rest, each in the report's order;
+ * skipped ones apart. A result whose status it does not know is kept, after the ok ones.
+ */
 export function visible(results: readonly CheckResult[]): { shown: CheckResult[]; skipped: CheckResult[] } {
   const of = (status: CheckStatus) => results.filter((r) => r.status === status);
-  return { shown: [...of("fail"), ...of("warn"), ...of("ok")], skipped: of("skip") };
+  const unknown = results.filter((r) => !Object.hasOwn(WORDS, r.status));
+  return { shown: [...of("fail"), ...of("warn"), ...of("ok"), ...unknown], skipped: of("skip") };
 }
 
 /** A failed request's message: a server without the doctor answers "not found". */

@@ -1,8 +1,8 @@
 /**
  * Settings' "Check everything": runs the doctor's checks on the server and
  * lists what it found, problems first. Everything is shown as text. The last
- * report stays on screen until the page is reloaded; it is a snapshot with
- * its time.
+ * report stays on screen until the page is reloaded or a rerun fails (then the
+ * error stands alone); it is a snapshot with its time.
  */
 
 import type { DoctorReport } from "../../cli/doctor.js";
@@ -41,6 +41,14 @@ function show(report: DoctorReport): void {
   el("doctor-skipped").hidden = skipped.length === 0;
 }
 
+/** Take the last report off the screen: a failed rerun must not leave an old list looking current. */
+function clear(): void {
+  el("doctor-list").replaceChildren();
+  el("doctor-list").hidden = true;
+  el("doctor-skipped-list").replaceChildren();
+  el("doctor-skipped").hidden = true;
+}
+
 async function onRun(): Promise<void> {
   const button = el<HTMLButtonElement>("doctor-run");
   const status = el("doctor-status");
@@ -53,6 +61,7 @@ async function onRun(): Promise<void> {
   } catch (error) {
     status.hidden = true;
     status.textContent = "";
+    clear();
     showError(el("doctor-error"), errorText((error as Error).message));
   } finally {
     button.disabled = false;
