@@ -2,11 +2,12 @@
  * Library health: what a library has that wants tidying.
  *
  * {@link healthOf} is a pure computation of the findings over a library read
- * into a {@link HealthLibrary}: favourite songs in no playlist, albums mostly
- * saved song by song, artists with nothing saved or much saved without being
- * followed, albums favourited twice, empty playlists and playlists that are
- * (nearly) the same. {@link resolveHealth} reads the library (the *resolve*
- * step: it writes nothing) and {@link formatHealth} prints a report for the CLI.
+ * into a {@link HealthLibrary}: favourite songs in no playlist, albums with
+ * several favourite songs but not favourited, artists with nothing saved or
+ * much saved without being followed, albums favourited twice, empty playlists
+ * and playlists that are (nearly) the same. {@link resolveHealth} reads the
+ * library (the *resolve* step: it writes nothing) and {@link formatHealth}
+ * prints a report for the CLI.
  *
  * Only the user's own playlists are read and judged ({@link isOwnPlaylist}, as
  * the backup does); followed ones are counted and named. The same song in two
@@ -20,10 +21,11 @@ import { normaliseIsrc } from "../services/isrc.js";
 import type { Album, Artist, Playlist, Track } from "../services/model.js";
 import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
 import { normalise, toDedupTrack, trackSignature } from "./deduplicate.js";
+import { followedText, HEALTH_TITLES, type FindingKey } from "./health-titles.js";
 import { isOwnPlaylist } from "./import-export.js";
 import { normaliseArtistName } from "./track-filter.js";
 
-/** An album counts as mostly saved with this many favourite songs from it. */
+/** An album is listed with this many favourite songs from it. */
 export const PART_ALBUM_MIN = 3;
 /** An artist counts as much saved with this many songs. */
 export const UNFOLLOWED_MIN = 5;
@@ -35,7 +37,12 @@ export const TWIN_MIN_TRACKS = 5;
 export const LIST_LIMIT = 200;
 /** At most this many albums are read for their length. */
 export const ALBUM_READS = 50;
-/** A song held by more playlists than this cannot tell playlists apart (see {@link twinsOf}). */
+/**
+ * A song held by more playlists than this cannot tell playlists apart and is
+ * left out of the pairing (see {@link twinsOf}). Pairs that share a popular
+ * song are still candidates, so one song in every playlist makes the pairing
+ * quadratic in the playlists (fine for hundreds).
+ */
 const POPULAR_SONG = 50;
 /** Lines of each finding the CLI prints. */
 const CLI_LINES = 10;
@@ -63,8 +70,14 @@ export interface HealthReport {
   counts: { favouriteTracks: number; favouriteAlbums: number; favouriteArtists: number; playlists: number; followed: number };
   /** `trackIds`: all of them, for the fix. */
   orphans: Listed<{ id: TrackId; title: string; artist?: string; album?: string }> & { trackIds: TrackId[] };
-  /** `albumIds`: all of them, in order, for the fix. */
-  partAlbums: Listed<{ albumId: AlbumId; title: string; artist: string; saved: number; of?: number }> & { albumIds: AlbumId[] };
+  /**
+   * `various`: shown as by Various Artists (a compilation). `albumIds`: every
+   * album that is not, in order, for the CLI's fix (the page sends the rows it
+   * shows that are ticked).
+   */
+  partAlbums: Listed<{ albumId: AlbumId; title: string; artist: string; saved: number; of?: number; various?: true }> & {
+    albumIds: AlbumId[];
+  };
   quietArtists: Listed<{ id: ArtistId; name: string }>;
   /** `artistIds`: all that have an id, in order, for the fix. */
   unfollowedArtists: Listed<{ id?: ArtistId; name: string; saved: number }> & { artistIds: ArtistId[] };
@@ -76,6 +89,8 @@ export interface HealthReport {
     shared: number;
     identical: boolean;
   }>;
+  /** Playlists the user follows: not read, so songs only in them count as in no playlist. */
+  followed: Listed<{ id: PlaylistId; name: string }>;
   unread: { id: PlaylistId; name: string; error: string }[];
 }
 
@@ -122,7 +137,10 @@ function songKey(track: Track): string {
 
 const isSong = (track: Track): boolean => track.other === undefined;
 
-const albumKey = (title: string, artist: string): string => `${normalise(title)}\u0000${normaliseArtistName(artist)}`;
+/** An album title compared: normalised, or as written when that leaves nothing ("Deluxe"), as {@link trackSignature} does. */
+const titleKey = (title: string): string => normalise(title) || title.trim().toLowerCase();
+
+const albumKey = (title: string, artist: string): string => `${titleKey(title)}\u0000${normaliseArtistName(artist)}`;
 
 const NOT_ARTISTS = new Set(["various artists", "various", "va"]);
 
@@ -154,7 +172,7 @@ export function healthOf(library: HealthLibrary): HealthReport {
   const favouriteAlbumIds = new Set<string>(favouriteAlbums.map((a) => a.id));
   const favouriteByTitle = new Map<string, Set<string>>(); // normalised title -> its artists, normalised
   for (const a of favouriteAlbums) {
-    const title = normalise(a.title);
+    const title = titleKey(a.title);
     const artists = favouriteByTitle.get(title) ?? new Set<string>();
     artists.add(normaliseArtistName(a.artist));
     favouriteByTitle.set(title, artists);
@@ -175,30 +193,32 @@ export function healthOf(library: HealthLibrary): HealthReport {
       if (saved < PART_ALBUM_MIN || favouriteAlbumIds.has(albumId)) return false;
       // Another edition is a favourite when its artist is one of this album's
       // saved songs' artists (Track has no album artist) or Various Artists.
-      const same = first.album === undefined ? undefined : favouriteByTitle.get(normalise(first.album));
+      const same = first.album === undefined ? undefined : favouriteByTitle.get(titleKey(first.album));
       return same === undefined || ![...same].some((artist) => artists.has(artist) || NOT_ARTISTS.has(artist));
     })
     .sort((a, b) => b[1].saved - a[1].saved); // stable: ties keep the order favourited
+  const partRows = part.map(([albumId, { first, saved, artists }]) => {
+    const of = library.albumLengths.get(albumId);
+    const various = artists.size > 1;
+    return {
+      albumId,
+      title: first.album ?? "",
+      artist: various ? "Various Artists" : (first.artist ?? ""),
+      saved,
+      ...(of !== undefined && { of }),
+      ...(various && { various: true as const }),
+    };
+  });
   const partAlbums = {
-    ...listed(
-      part.map(([albumId, { first, saved, artists }]) => {
-        const of = library.albumLengths.get(albumId);
-        return {
-          albumId,
-          title: first.album ?? "",
-          artist: artists.size > 1 ? "Various Artists" : (first.artist ?? ""),
-          saved,
-          ...(of !== undefined && { of }),
-        };
-      }),
-    ),
-    albumIds: part.map(([albumId]) => albumId),
+    ...listed(partRows),
+    albumIds: partRows.filter((row) => row.various !== true).map((row) => row.albumId),
   };
 
   // artists
+  const savedSongs = [...favouriteSongs, ...playlistSongs];
   const savedIds = new Set<string>();
   const savedNames = new Set<string>();
-  for (const song of [...favouriteSongs, ...playlistSongs]) {
+  for (const song of savedSongs) {
     if (song.artistId !== undefined) savedIds.add(song.artistId);
     if (song.artist !== undefined) savedNames.add(normaliseArtistName(song.artist));
   }
@@ -209,17 +229,29 @@ export function healthOf(library: HealthLibrary): HealthReport {
 
   const followedIds = new Set<string>(favouriteArtists.map((a) => a.id));
   const followedNames = new Set(favouriteArtists.map((a) => normaliseArtistName(a.name)));
+  // The ids each artist name is seen with: a song with no id goes with the
+  // one artist of its name that has an id, and stays apart when there are
+  // several (it cannot be told which) or none.
+  const idsByName = new Map<string, Set<ArtistId>>();
+  for (const song of savedSongs) {
+    if (song.artistId === undefined || song.artist === undefined) continue;
+    const named = normaliseArtistName(song.artist);
+    const ids = idsByName.get(named) ?? new Set<ArtistId>();
+    ids.add(song.artistId);
+    idsByName.set(named, ids);
+  }
   const perArtist = new Map<string, { name: string; id?: ArtistId; songs: SongSet; saved: number }>();
-  for (const song of [...favouriteSongs, ...playlistSongs]) {
+  for (const song of savedSongs) {
     const name = song.artist?.trim() ?? "";
     const named = normaliseArtistName(name);
     if (named === "" || NOT_ARTISTS.has(named)) continue;
-    // Same-named artists with different ids stay apart; a song with no id is
-    // not pooled with one that has (a service gives ids for all or none).
-    const key = song.artistId !== undefined ? `id:${song.artistId}` : `name:${named}`;
+    // Same-named artists with different ids stay apart.
+    const namedIds = idsByName.get(named);
+    const id = song.artistId ?? (namedIds?.size === 1 ? [...namedIds][0] : undefined);
+    const key = id !== undefined ? `id:${id}` : `name:${named}`;
     let entry = perArtist.get(key);
     if (entry === undefined) {
-      entry = { name, songs: new SongSet(), saved: 0, ...(song.artistId !== undefined && { id: song.artistId }) };
+      entry = { name, songs: new SongSet(), saved: 0, ...(id !== undefined && { id }) };
       perArtist.set(key, entry);
     }
     if (entry.songs.addNew(song)) entry.saved += 1;
@@ -240,6 +272,8 @@ export function healthOf(library: HealthLibrary): HealthReport {
   // double albums
   const editions = new Map<string, Album[]>();
   for (const a of favouriteAlbums) {
+    // TIDAL lists albums it no longer has as "Unavailable album" with no artist.
+    if (normaliseArtistName(a.artist) === "") continue;
     const key = albumKey(a.title, a.artist);
     const group = editions.get(key);
     if (group === undefined) editions.set(key, [a]);
@@ -279,6 +313,7 @@ export function healthOf(library: HealthLibrary): HealthReport {
     doubleAlbums,
     emptyPlaylists,
     twinPlaylists: listed(twinsOf(playlists)),
+    followed: listed(library.followed),
     unread: library.unread,
   };
 }
@@ -405,8 +440,10 @@ export async function resolveHealth(client: HealthClient, options: { owner?: Use
     if (album.trackCount !== undefined) albumLengths.set(album.id, album.trackCount);
   }
   const library: HealthLibrary = { favouriteTracks, favouriteAlbums, favouriteArtists, playlists, unread, followed, albumLengths };
+  // The most-saved part albums, compilations included (ALBUM_READS < LIST_LIMIT).
   const toRead = healthOf(library)
-    .partAlbums.albumIds.filter((id) => !albumLengths.has(id))
+    .partAlbums.items.map((row) => row.albumId)
+    .filter((id) => !albumLengths.has(id))
     .slice(0, ALBUM_READS);
   await mapWithConcurrency(toRead, DEFAULT_CONCURRENCY, async (albumId) => {
     try {
@@ -419,15 +456,7 @@ export async function resolveHealth(client: HealthClient, options: { owner?: Use
   return healthOf(library);
 }
 
-/** The findings a report lists, by their key in the {@link HealthReport}. */
-export type FindingKey =
-  | "orphans"
-  | "partAlbums"
-  | "quietArtists"
-  | "unfollowedArtists"
-  | "doubleAlbums"
-  | "emptyPlaylists"
-  | "twinPlaylists";
+export type { FindingKey };
 
 const FINDING_KEYS: readonly FindingKey[] = [
   "orphans",
@@ -439,11 +468,16 @@ const FINDING_KEYS: readonly FindingKey[] = [
   "twinPlaylists",
 ];
 
-/** One finding as text: its heading with the total, and up to ten lines. */
+/**
+ * One finding as text: its heading with the total, and up to ten lines. The
+ * orphans are preceded by the line about followed playlists, when there are any.
+ */
 export function formatFinding(report: HealthReport, key: FindingKey): string {
   const lines: string[] = [];
-  const section = <T>(heading: string, finding: Listed<T>, line: (item: T) => string): string => {
-    lines.push(`${heading} (${finding.total})`);
+  const section = <T>(finding: Listed<T>, line: (item: T) => string): string => {
+    const followed = followedText(report.followed.total);
+    if (key === "orphans" && followed !== "") lines.push(followed, "");
+    lines.push(`${HEALTH_TITLES[key]} (${finding.total})`);
     if (finding.total === 0) lines.push("  Nothing to tidy here.");
     for (const item of finding.items.slice(0, CLI_LINES)) lines.push(`  ${line(item)}`);
     if (finding.total > CLI_LINES) lines.push(`  ... and ${finding.total - CLI_LINES} more`);
@@ -451,34 +485,103 @@ export function formatFinding(report: HealthReport, key: FindingKey): string {
   };
   switch (key) {
     case "orphans":
-      return section("Favourite songs in no playlist", report.orphans, (s) => [s.artist, s.title].filter(Boolean).join(" - "));
+      return section(report.orphans, (s) => [s.artist, s.title].filter(Boolean).join(" - "));
     case "partAlbums":
-      return section("Albums mostly saved song by song", report.partAlbums, (a) =>
-        `${a.artist} - ${a.title}: ${a.saved}${a.of !== undefined ? ` of ${a.of}` : ""} songs`,
-      );
+      return section(report.partAlbums, (a) => `${a.artist} - ${a.title}: ${a.saved}${a.of !== undefined ? ` of ${a.of}` : ""} songs`);
     case "quietArtists":
-      return section("Followed artists with nothing saved", report.quietArtists, (a) => a.name);
+      return section(report.quietArtists, (a) => a.name);
     case "unfollowedArtists":
-      return section("Artists with many songs, not followed", report.unfollowedArtists, (a) => `${a.name}: ${a.saved} songs`);
+      return section(report.unfollowedArtists, (a) => `${a.name}: ${a.saved} songs`);
     case "doubleAlbums":
-      return section("Albums favourited twice", report.doubleAlbums, (a) => `${a.artist} - ${a.title}: ${a.editions.length} editions`);
+      return section(report.doubleAlbums, (a) => `${a.artist} - ${a.title}: ${a.editions.length} editions`);
     case "emptyPlaylists":
-      return section("Empty playlists", report.emptyPlaylists, (p) => p.name);
+      return section(report.emptyPlaylists, (p) => p.name);
     case "twinPlaylists":
-      return section("Playlists that are nearly the same", report.twinPlaylists, (t) =>
+      return section(report.twinPlaylists, (t) =>
         `${t.a.name} and ${t.b.name}: ${t.shared} songs shared${t.identical ? " (identical)" : ""}`,
       );
   }
 }
 
+function unreadText(report: HealthReport): string {
+  return report.unread.length === 0
+    ? ""
+    : `${report.unread.length} playlists could not be read; songs only in them may be listed as in no playlist.`;
+}
+
 /** The report as text for the CLI: up to ten lines a finding. */
 export function formatHealth(report: HealthReport): string {
   const parts: string[] = [];
-  if (report.unread.length > 0) {
-    parts.push(`${report.unread.length} playlists could not be read; songs only in them may be listed as in no playlist.`);
-  }
+  if (report.unread.length > 0) parts.push(unreadText(report));
   for (const key of FINDING_KEYS) parts.push(formatFinding(report, key));
   return parts.join("\n\n").trimEnd();
+}
+
+/** The CLI's fix flags. */
+export type HealthFixFlag = "orphans-playlist" | "favourite-albums" | "follow-artists";
+
+const FIX_FINDING: Record<HealthFixFlag, FindingKey> = {
+  "orphans-playlist": "orphans",
+  "favourite-albums": "partAlbums",
+  "follow-artists": "unfollowedArtists",
+};
+
+const DRY_RUN: Record<HealthFixFlag, string> = {
+  "orphans-playlist": "create the playlist",
+  "favourite-albums": "add these albums to your favourites",
+  "follow-artists": "follow these artists",
+};
+
+/** The ids the CLI's fix sends: every orphan, every album but the compilations, every artist with an id. */
+export function fixIds(report: HealthReport, fix: HealthFixFlag): (TrackId | AlbumId | ArtistId)[] {
+  return fix === "orphans-playlist"
+    ? report.orphans.trackIds
+    : fix === "favourite-albums"
+      ? report.partAlbums.albumIds
+      : report.unfollowedArtists.artistIds;
+}
+
+/** That the compilations are listed but not added; "" when none is. */
+function compilationsText(report: HealthReport): string {
+  const left = report.partAlbums.total - report.partAlbums.albumIds.length;
+  if (left === 0) return "";
+  return left === 1
+    ? "1 compilation is listed but not added from the command line."
+    : `${count(left, "compilation")} are listed but not added from the command line.`;
+}
+
+/**
+ * What a fix flag prints before it acts: the unread playlists, the finding,
+ * and, without `apply`, what the fix leaves out and that it is a dry run.
+ * "Nothing to add." instead when the fix has nothing to send.
+ */
+export function formatFixPlan(report: HealthReport, fix: HealthFixFlag, apply: boolean): string {
+  const parts = [unreadText(report), formatFinding(report, FIX_FINDING[fix])];
+  if (fixIds(report, fix).length === 0) {
+    parts.push("Nothing to add.");
+  } else if (!apply) {
+    if (fix === "favourite-albums") parts.push(compilationsText(report));
+    parts.push(`(dry run -- pass --apply to ${DRY_RUN[fix]})`);
+    if (fix === "orphans-playlist" && report.unread.length > 0) {
+      parts.push("With --apply nothing would be created until every playlist can be read.");
+    }
+  }
+  return parts.filter((part) => part !== "").join("\n\n");
+}
+
+/** What the CLI prints once the albums or artists fix is made. */
+export function formatFixResult(report: HealthReport, fix: Exclude<HealthFixFlag, "orphans-playlist">, added: number): string {
+  const done =
+    added === 0
+      ? "Nothing to add."
+      : fix === "favourite-albums"
+        ? `Added ${count(added, "album")} to your favourites.`
+        : `Now following ${count(added, "artist")}.`;
+  return [done, fix === "favourite-albums" ? compilationsText(report) : ""].filter((part) => part !== "").join("\n\n");
+}
+
+function count(n: number, noun: string): string {
+  return `${n.toLocaleString("en-US")} ${noun}${n === 1 ? "" : "s"}`;
 }
 
 /** What {@link commitHealth} needs of a service. */
@@ -515,4 +618,34 @@ export async function commitHealth(client: HealthFixClient, fix: HealthFix): Pro
   if (fix.type === "favourite-albums") await client.addFavoriteAlbums(fresh as AlbumId[]);
   else await client.addFavoriteArtists(fresh as ArtistId[]);
   return { added: fresh.length };
+}
+
+/**
+ * {@link commitHealth} for any number of ids: in batches of {@link FIX_LIMIT},
+ * adding up what each added. Every id is checked before the first write.
+ *
+ * @throws {ServiceError} as {@link commitHealth} on an empty list or an id of
+ *   another service; an error from the first batch as it is.
+ * @throws {Error} `Added <n> before this failed: <message>` when a later batch fails (the rest are not sent).
+ */
+export async function commitHealthAll(client: HealthFixClient, fix: HealthFix): Promise<{ added: number }> {
+  const ids: readonly (AlbumId | ArtistId)[] = fix.type === "favourite-albums" ? fix.albumIds : fix.artistIds;
+  checkAllOn(client, ids);
+  let added = 0;
+  for (let at = 0; at === 0 || at < ids.length; at += FIX_LIMIT) {
+    const batch = ids.slice(at, at + FIX_LIMIT);
+    const part: HealthFix =
+      fix.type === "favourite-albums"
+        ? { type: "favourite-albums", albumIds: batch as AlbumId[] }
+        : { type: "follow-artists", artistIds: batch as ArtistId[] };
+    try {
+      added += (await commitHealth(client, part)).added;
+    } catch (error) {
+      if (at === 0) throw error;
+      throw new Error(`Added ${added} before this failed: ${error instanceof Error ? error.message : String(error)}`, {
+        cause: error,
+      });
+    }
+  }
+  return { added };
 }

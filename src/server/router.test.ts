@@ -2963,6 +2963,7 @@ describe("POST /api/health and /api/health/apply", () => {
     expect(res.body).toMatchObject({
       counts: { favouriteTracks: 1, playlists: 0, followed: 1 },
       orphans: { total: 1, trackIds: [qid(1)] },
+      followed: { total: 1, items: [{ id: qid(7), name: "Theirs" }] },
     });
     expect(svc.getPlaylistTracks).not.toHaveBeenCalled();
     expect((await handleApi(request("POST", "/api/health"), deps({ service: svc }))).status).toBe(200);
