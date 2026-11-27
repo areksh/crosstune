@@ -315,12 +315,32 @@ describe("signInFacts", () => {
 });
 
 describe("backup notice", () => {
-  it("tells of a failed backup, once it has failed", () => {
-    const text = "The scheduled backup has failed; see crosstune for why.";
-    expect(noticesOf(facts({ backup: { failures: 1 } }))).toEqual([
-      { key: "backup", kind: "backup", event: "failures", standing: true, urgent: true, text },
-    ]);
-    expect(noticesOf(facts({ backup: { failures: 0 } }))).toEqual([]);
+  const notice = (text: string) => [{ key: "backup", kind: "backup", event: "failures", standing: true, urgent: true, text }];
+
+  it("tells of a failed backup once it has failed twice running, not after one blip", () => {
+    expect(noticesOf(facts({ backup: { failures: 1, failedServices: [] } }))).toEqual([]);
+    expect(noticesOf(facts({ backup: { failures: 2, failedServices: [] } }))).toEqual(
+      notice("The scheduled backup has failed; see crosstune for why."),
+    );
+    expect(noticesOf(facts({ backup: { failures: 0, failedServices: [] } }))).toEqual([]);
     expect(noticesOf(facts())).toEqual([]);
+  });
+
+  it("names a service whose backup has failed twice running while the others work", () => {
+    expect(noticesOf(facts({ backup: { failures: 0, failedServices: ["tidal"] } }))).toEqual(
+      notice("The scheduled backup of TIDAL failed; see crosstune for why."),
+    );
+    expect(noticesOf(facts({ backup: { failures: 0, failedServices: ["qobuz", "tidal"] } }))).toEqual(
+      notice("The scheduled backup of Qobuz and TIDAL failed; see crosstune for why."),
+    );
+    expect(noticesOf(facts({ backup: { failures: 0, failedServices: ["qobuz", "tidal", "spotify"] } }))).toEqual(
+      notice("The scheduled backup of Qobuz, TIDAL and Spotify failed; see crosstune for why."),
+    );
+  });
+
+  it("tells of the whole backup failing rather than of its services", () => {
+    expect(noticesOf(facts({ backup: { failures: 3, failedServices: ["qobuz", "tidal"] } }))).toEqual(
+      notice("The scheduled backup has failed; see crosstune for why."),
+    );
   });
 });

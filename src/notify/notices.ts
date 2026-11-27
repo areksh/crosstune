@@ -4,6 +4,7 @@
  */
 
 import { SIGN_IN_WARN_MS } from "../accounts/accounts.js";
+import { TELL_AFTER_FAILURES } from "../backup/plan.js";
 import { describeChanges } from "../jobs/format.js";
 import type { JobNotify, RunResultSummary } from "../jobs/model.js";
 import type { JobRunReport, RunSummary } from "../jobs/run-due.js";
@@ -40,8 +41,11 @@ export interface PassFacts {
   flags: GlobalFlags;
   /** Each saved sign-in that is known to end; `ended` once it has. */
   accounts: { service: ServiceName; endsSoon: boolean; endsAt?: number; ended?: boolean }[];
-  /** The scheduled backup, when there is one: runs that failed in a row. */
-  backup?: { failures: number };
+  /**
+   * The scheduled backup, when there is one: whole runs that failed in a row,
+   * and the services whose backup failed twice running or more.
+   */
+  backup?: { failures: number; failedServices: ServiceName[] };
 }
 
 export type NoticeKind =
@@ -91,6 +95,18 @@ export function signInFacts(ends: readonly { service: ServiceName; endsAt: numbe
     endsSoon: endsAt - now < SIGN_IN_WARN_MS,
     ...(endsAt <= now && { ended: true }),
   }));
+}
+
+function backupFailure(backup: NonNullable<PassFacts["backup"]>): string | undefined {
+  if (backup.failures >= TELL_AFTER_FAILURES) {
+    return "The scheduled backup has failed; see crosstune for why.";
+  }
+  if (backup.failedServices.length === 0) {
+    return undefined;
+  }
+  const labels = backup.failedServices.map(labelOf);
+  const names = labels.length === 1 ? labels[0] : `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
+  return `The scheduled backup of ${names} failed; see crosstune for why.`;
 }
 
 export function noticesOf(facts: PassFacts): Notice[] {
@@ -232,15 +248,9 @@ export function noticesOf(facts: PassFacts): Notice[] {
     }
   }
 
-  if (facts.backup !== undefined && facts.backup.failures >= 1) {
-    notices.push({
-      key: "backup",
-      kind: "backup",
-      event: "failures",
-      standing: true,
-      urgent: true,
-      text: "The scheduled backup has failed; see crosstune for why.",
-    });
+  const backupText = facts.backup === undefined ? undefined : backupFailure(facts.backup);
+  if (backupText !== undefined) {
+    notices.push({ key: "backup", kind: "backup", event: "failures", standing: true, urgent: true, text: backupText });
   }
 
   return [...notices.filter((notice) => notice.urgent), ...notices.filter((notice) => !notice.urgent)];

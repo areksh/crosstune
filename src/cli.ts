@@ -472,7 +472,7 @@ import {
 import { changedBackup } from "./backup/change.js";
 import { BackupBusy, type BackupDeps } from "./server/backup-routes.js";
 import { backupConfig, BackupError, readBackupConfig, type BackupConfig, type BackupOutcome, type UpkeepState } from "./backup/model.js";
-import { afterScheduleChange, describeOutcome, sameSchedule } from "./backup/plan.js";
+import { afterScheduleChange, describeOutcome, failedServices, sameSchedule } from "./backup/plan.js";
 import type { ExportClient } from "./features/import-export.js";
 import { runBackup, type ServiceToBackUp } from "./backup/run.js";
 import { withUnconnected } from "./backup/unconnected.js";
@@ -1745,14 +1745,14 @@ function passFacts(jobs: RunSummary, linksRun: LinksRun, links: LinksService, ac
   };
 }
 
-/** The scheduled backup's failures in a row; nothing when none is set up or the state cannot be read. */
-function backupFact(dir: string): { backup?: { failures: number } } {
+/** The scheduled backup's failures in a row, whole and per service; nothing when none is set up or the state cannot be read. */
+function backupFact(dir: string): Pick<PassFacts, "backup"> {
   try {
     if (readBackupConfig(fileSettings(dir).section("backup").read(), isAbsolute).config === undefined) {
       return {};
     }
-    const failures = fileUpkeepState(dir).load().backup?.failures;
-    return typeof failures === "number" ? { backup: { failures } } : {};
+    const backup = fileUpkeepState(dir).load().backup;
+    return typeof backup?.failures === "number" ? { backup: { failures: backup.failures, failedServices: failedServices(backup) } } : {};
   } catch {
     return {};
   }
