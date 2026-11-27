@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { startServer, type RunningServer } from "./http.js";
+import { shared } from "./shared.js";
 
 interface Reply {
   status: number;
@@ -92,5 +93,45 @@ describe("the web server", () => {
       body: "x".repeat(500),
     });
     expect(chunked.status).toBe(413);
+  });
+});
+
+describe("POST /api/doctor over the wire", () => {
+  it("runs the checks once for two overlapping requests, and again for a later one", async () => {
+    const staticDir = mkdtempSync(join(tmpdir(), "crosstune-static-"));
+    writeFileSync(join(staticDir, "index.html"), "<html></html>");
+    let release!: () => void;
+    let runs = 0;
+    const report = { at: "2026-11-27T10:00:00.000Z", results: [], failed: 0, warnings: 0 };
+    const running = await startServer({
+      staticDir,
+      doctor: shared(() => {
+        runs += 1;
+        return new Promise((resolve) => (release = () => resolve(report)));
+      }),
+    });
+    try {
+      const ask = () =>
+        send(running.port, {
+          method: "POST",
+          path: "/api/doctor",
+          headers: { Host: `127.0.0.1:${running.port}`, Origin: `http://127.0.0.1:${running.port}`, "X-Crosstune-Nonce": running.nonce, "Content-Type": "application/json" },
+          body: "{}",
+        });
+      const both = Promise.all([ask(), ask()]);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      release();
+      const [a, b] = await both;
+      expect([a.status, b.status]).toEqual([200, 200]);
+      expect(JSON.parse(a.text)).toEqual(report);
+      expect(runs).toBe(1);
+      const later = ask();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      release();
+      expect((await later).status).toBe(200);
+      expect(runs).toBe(2);
+    } finally {
+      await running.close();
+    }
   });
 });

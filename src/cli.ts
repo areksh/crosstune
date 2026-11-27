@@ -19,6 +19,13 @@
  *       What the scheduled passes did in the last N days (7 by default, up to
  *       90), and what needs attention. Needs no sign-in.
  *
+ *   crosstune doctor [--offline]
+ *       Check the setup: Node, the config folder and the files in it, locks,
+ *       the Qobuz web player, each service's sign-in, scheduled passes, the
+ *       backup folder, the sign-in port and the web page's files. Changes
+ *       nothing; needs no sign-in. Exits 1 when a check failed. --offline
+ *       skips what reaches the network.
+ *
  *   crosstune check
  *       Vertical-slice smoke test (extraction -> sign-in -> one API call).
  *
@@ -257,6 +264,8 @@ import {
   parseImportArgs,
   parseJobsArgs,
   parseLoginArgs,
+  parseDoctorArgs,
+  type DoctorArgs,
   parseCopyArgs,
   type CopyArgs,
   type LoginArgs,
@@ -318,6 +327,9 @@ import { acceptNow, runDue, type JobRunReport, type RunDueDeps, type RunSummary 
 import { randomBytes } from "node:crypto";
 import { scheduleSnippet } from "./jobs/schedule-print.js";
 import { jobsService, type JobsService } from "./jobs/service.js";
+import { formatDoctor, runDoctor, type DoctorReport } from "./cli/doctor.js";
+import { realProbes } from "./cli/doctor-probes.js";
+import { shared } from "./server/shared.js";
 import { openInBrowser } from "./cli/open-browser.js";
 import {
   createOutput,
@@ -578,6 +590,13 @@ async function main(): Promise<void> {
   output = createOutput(json, command);
   if (command === "--help" || command === "-h") {
     printUsage();
+    return;
+  }
+
+  // `doctor` reads what is kept and changes nothing: no sign-in, whatever is broken.
+  if (command === "doctor") {
+    await runDoctorCommand(parseDoctorArgs(args.slice(1)));
+    output.flush();
     return;
   }
 
@@ -961,6 +980,30 @@ async function runUndo(client: MusicService, journal: Journal, args: UndoArgs): 
   }
 }
 
+/**
+ * The accounts the doctor asks: resumed as a normal start resumes them (a
+ * refreshed sign-in is saved), but a sign-in is never dropped, the bundle cache
+ * never written or cleared and no job unflagged, whatever the answer.
+ */
+function doctorAccounts(): Accounts {
+  const store = fileAccountStore();
+  return new Accounts({ hub: new ServiceHub(), store, connectors: connectors(store, true), wrap: (service) => service, onChange: () => {} });
+}
+
+/** `crosstune doctor`'s checks, over the real probes. */
+function doctorReport(offline: boolean, ownsSignInPort: boolean): Promise<DoctorReport> {
+  return runDoctor(realProbes({ dir: configDir(), offline, accounts: doctorAccounts(), fetch, ownsSignInPort }));
+}
+
+async function runDoctorCommand(args: DoctorArgs): Promise<void> {
+  const report = await doctorReport(args.offline, false);
+  logger.info(formatDoctor(report));
+  output.assign({ ...report });
+  if (report.failed > 0) {
+    process.exitCode = 1;
+  }
+}
+
 /** The connected services and the sign-ins to them, for the web UI and jobs. */
 interface Connections {
   hub: ServiceHub;
@@ -1011,7 +1054,8 @@ function redirectUri(service: ServiceName): string {
 }
 
 /** How each service is signed in to. A new service is one entry here. */
-function connectors(store: AccountStore): Connector[] {
+function connectors(store: AccountStore, readOnly = false): Connector[] {
+  const keep = <T extends { save(...args: never[]): void; clear(): void }>(kept: T): T => (readOnly ? { ...kept, save: () => {}, clear: () => {} } : kept);
   const oauth = (
     service: ServiceName,
     settings: Pick<OAuthConnectorOptions, "authorizeUrl" | "tokenUrl" | "scopes" | "lifetimeMs" | "load">,
@@ -1022,13 +1066,13 @@ function connectors(store: AccountStore): Connector[] {
       redirectUri: redirectUri(service),
       clientId: () => store.clientId(service),
       vault: fileTokenVault(service),
-      dropTokens: () => removeTokens(service),
+      dropTokens: () => (readOnly ? undefined : removeTokens(service)),
     });
   return [
     qobuzConnector({
       newClient: () => new QobuzClient({ logger }),
-      credentials: fileCredentialStore(),
-      tokens: fileTokenStore(),
+      credentials: keep(fileCredentialStore()),
+      tokens: keep(fileTokenStore()),
       port: DEFAULT_SIGN_IN_PORT,
     }),
     oauth("tidal", {
@@ -1133,6 +1177,8 @@ async function startUi(
       test: (channels) => send(channels, TEST_MESSAGE, realSendDeps()),
     },
     backup: backupApi(jobs.connect),
+    // One run at a time; the port is the server's own while a sign-in holds it.
+    doctor: shared(() => doctorReport(false, listener.listening())),
     jobs: jobsApi(jobs, hub),
     acquireWriteLock: () => acquireLockWithin(jobsLockPath(), WRITE_LOCK_WAIT_MS),
     ...(options.port !== undefined && { port: options.port }),
@@ -3575,6 +3621,7 @@ function printUsage(): void {
       "  crosstune logout",
       "  crosstune login [tidal|spotify] [--client-id <id>] [--print-url]",
       "  crosstune accounts",
+      "  crosstune doctor [--offline]",
       "  crosstune notify",
       '  crosstune notify add ntfy|gotify|discord|webhook <address> [--token <t>] [--header "Name: value"]...',
       "  crosstune notify add desktop",

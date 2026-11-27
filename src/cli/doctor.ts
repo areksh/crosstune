@@ -31,7 +31,7 @@ export interface DoctorProbes {
   locks(): Promise<{ name: string; holder?: { pid: number; startedAt: string; host: string }; alive: boolean | "unknown" }[]>;
   bundle(): Promise<{ cachedAt?: string; fresh: "ok" | "failed" | "skipped"; problem?: string }>;
   accounts(): Promise<
-    { service: string; label: string; status: "connected" | "signed-out" | "needs-client-id" | "expired" | "unreachable"; endsAt?: number; problem?: string }[]
+    { service: string; label: string; status: "connected" | "signed-out" | "needs-client-id" | "expired" | "unreachable"; verified?: boolean; endsAt?: number; problem?: string }[]
   >;
   schedule(): Promise<{ scheduled: number; lastPassAt?: string }>;
   backupDir(): Promise<{ set: boolean; exists?: boolean; writable?: boolean }>;
@@ -247,48 +247,60 @@ export function checkBundle(
 }
 
 export function checkAccounts(
-  answers: { service: string; label: string; status: string; endsAt?: number; problem?: string }[],
+  answers: { service: string; label: string; status: string; verified?: boolean; endsAt?: number; problem?: string }[],
   now: Date,
 ): CheckResult[] {
   const results = answers.map((account): CheckResult => {
-    const id = `account-${account.service}`;
-    const { label, service } = account;
-    switch (account.status) {
-      case "connected": {
-        if (account.endsAt === undefined) {
-          return { id, label, status: "ok", detail: "Connected." };
-        }
-        if (account.endsAt <= now.getTime()) {
-          return {
-            id,
-            label,
-            status: "warn",
-            detail: `${label}'s sign-in was due to end on ${dateOf(account.endsAt)}; sign in again.`,
-            fix: `Run crosstune login ${service}.`,
-          };
-        }
-        const soon = account.endsAt - now.getTime() < ENDS_SOON_DAYS * DAY_MS;
-        return soon
-          ? { id, label, status: "warn", detail: `Connected, but the sign-in ends on ${dateOf(account.endsAt)}.`, fix: `Run crosstune login ${service}.` }
-          : { id, label, status: "ok", detail: `Connected; the sign-in ends on ${dateOf(account.endsAt)}.` };
+    const result = checkAccount(account, now);
+    // A sign-in that was only found saved (offline) is not said to work.
+    return account.status === "connected" && account.verified === false
+      ? { ...result, detail: result.detail.replace(/\.$/, " (not checked: offline).") }
+      : result;
+  });
+  return withNoneConnected(answers, results);
+}
+
+function checkAccount(account: { service: string; label: string; status: string; endsAt?: number; problem?: string }, now: Date): CheckResult {
+  const id = `account-${account.service}`;
+  const { label, service } = account;
+  switch (account.status) {
+    case "connected": {
+      if (account.endsAt === undefined) {
+        return { id, label, status: "ok", detail: "Connected." };
       }
-      case "expired":
-        return { id, label, status: "fail", detail: "The sign-in has run out.", fix: `Run crosstune login ${service}.` };
-      case "unreachable":
+      if (account.endsAt <= now.getTime()) {
         return {
           id,
           label,
-          status: "fail",
-          detail: `It could not be reached${account.problem !== undefined ? `: ${oneLine(account.problem)}` : "."}`,
-          fix: "Check your connection, then run crosstune doctor again.",
+          status: "warn",
+          detail: `${label}'s sign-in was due to end on ${dateOf(account.endsAt)}; sign in again.`,
+          fix: `Run crosstune login ${service}.`,
         };
-      case "signed-out":
-      case "needs-client-id":
-        return { id, label, status: "skip", detail: "Not set up." };
-      default:
-        return unsure(id, label, `the status ${oneLine(String(account.status), 40)} is not one it knows`);
+      }
+      const soon = account.endsAt - now.getTime() < ENDS_SOON_DAYS * DAY_MS;
+      return soon
+        ? { id, label, status: "warn", detail: `Connected, but the sign-in ends on ${dateOf(account.endsAt)}.`, fix: `Run crosstune login ${service}.` }
+        : { id, label, status: "ok", detail: `Connected; the sign-in ends on ${dateOf(account.endsAt)}.` };
     }
-  });
+    case "expired":
+      return { id, label, status: "fail", detail: "The sign-in has run out.", fix: `Run crosstune login ${service}.` };
+    case "unreachable":
+      return {
+        id,
+        label,
+        status: "fail",
+        detail: `It could not be reached${account.problem !== undefined ? `: ${oneLine(account.problem)}` : "."}`,
+        fix: "Check your connection, then run crosstune doctor again.",
+      };
+    case "signed-out":
+    case "needs-client-id":
+      return { id, label, status: "skip", detail: "Not set up." };
+    default:
+      return unsure(id, label, `the status ${oneLine(String(account.status), 40)} is not one it knows`);
+  }
+}
+
+function withNoneConnected(answers: { status: string }[], results: CheckResult[]): CheckResult[] {
   if (!answers.some((account) => account.status === "connected")) {
     results.unshift({
       id: "accounts",

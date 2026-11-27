@@ -3068,3 +3068,34 @@ describe("queryOf", () => {
     expect(queryOf(new URL("/api/jobs/digest?", "http://127.0.0.1"))).toBeUndefined();
   });
 });
+
+describe("POST /api/doctor", () => {
+  const report = { at: "2026-11-27T10:00:00.000Z", results: [], failed: 0, warnings: 0 };
+
+  it("answers the report, behind the nonce, whatever service the page is on", async () => {
+    const doctor = vi.fn(async () => report);
+    const d = deps({ doctor });
+    expect(await handleApi(request("POST", "/api/doctor", {}), d)).toEqual({ status: 200, body: report });
+    expect((await handleApi(request("POST", "/api/doctor", {}, { service: "all" }), d)).status).toBe(200);
+    expect((await handleApi(request("POST", "/api/doctor", {}, { nonce: "wrong" }), d)).status).toBe(403);
+    expect(doctor).toHaveBeenCalledTimes(2);
+  });
+
+  it("needs no connected service", async () => {
+    const accounts = { accounts: {} as Accounts, hub: new ServiceHub(), listen: vi.fn(), forget: vi.fn() };
+    const res = await handleApi(request("POST", "/api/doctor", {}, { service: "tidal" }), deps({ accounts, doctor: async () => report }));
+    expect(res.status).toBe(200);
+  });
+
+  it("answers 404 without the dependency, and for another method", async () => {
+    expect((await handleApi(request("POST", "/api/doctor", {}), deps())).status).toBe(404);
+    expect((await handleApi(request("GET", "/api/doctor"), deps({ doctor: async () => report }))).status).toBe(404);
+  });
+
+  it("is not a write to an account", async () => {
+    const { WRITE_ROUTES } = await import("./router.js");
+    const { isWriteRequest } = await import("../ui/writes.js");
+    expect(Object.keys(WRITE_ROUTES)).not.toContain("/api/doctor");
+    expect(isWriteRequest("POST", "/api/doctor", {})).toBe(false);
+  });
+});

@@ -7,6 +7,7 @@ import {
   parseJobsArgs,
   parseNotifyArgs,
   parseLoginArgs,
+  parseDoctorArgs,
   parseCopyArgs,
   parseRunDueArgs,
   parseScheduleArgs,
@@ -1790,5 +1791,14 @@ describe("parseHealthArgs", () => {
     expect(() => parseHealthArgs(["--orphans-playlist", "--name"])).toThrow("--name requires a playlist name");
     expect(() => parseHealthArgs(["extra"])).toThrow("Unknown argument: extra");
     expect(() => parseHealthArgs(["--nope"])).toThrow("Unknown argument: --nope");
+  });
+});
+
+describe("parseDoctorArgs", () => {
+  it("takes --offline, and nothing else", () => {
+    expect(parseDoctorArgs([])).toEqual({ offline: false });
+    expect(parseDoctorArgs(["--offline"])).toEqual({ offline: true });
+    expect(() => parseDoctorArgs(["--online"])).toThrow(/Unknown argument: --online/);
+    expect(() => parseDoctorArgs(["now"])).toThrow(/Unknown argument: now/);
   });
 });

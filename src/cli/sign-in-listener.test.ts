@@ -46,6 +46,15 @@ async function setup(options: { results?: SignInResult[]; stillNeeded?: () => bo
 }
 
 describe("signInListener", () => {
+  it("says whether it holds the port", async () => {
+    const { listener } = await setup();
+    expect(listener.listening()).toBe(false);
+    await listener.listen();
+    expect(listener.listening()).toBe(true);
+    listener.close();
+    expect(listener.listening()).toBe(false);
+  });
+
   it("closes after a sign-in that worked when no other waits", async () => {
     const { listener, port } = await setup();
     expect(await listener.listen()).toEqual({ ok: true });

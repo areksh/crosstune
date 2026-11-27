@@ -188,6 +188,15 @@ describe("checkAccounts", () => {
     expect(results[2]?.detail).not.toContain("abc");
     expect(results[2]?.detail).not.toContain("\n");
   });
+  it("says a saved sign-in was not checked when it was not verified (offline)", () => {
+    const [plain, ends] = checkAccounts(
+      [a("qobuz", "connected", { verified: false }), a("tidal", "connected", { verified: false, endsAt: NOW.getTime() + 60 * DAY })],
+      NOW,
+    );
+    expect(plain).toMatchObject({ status: "ok", detail: "Connected (not checked: offline)." });
+    expect(ends?.status).toBe("ok");
+    expect(ends?.detail).toMatch(/ends on \d{4}-\d{2}-\d{2} \(not checked: offline\)\.$/);
+  });
   it("an empty list is one warn line, with its fix", () => {
     const results = checkAccounts([], NOW);
     expect(results).toHaveLength(1);

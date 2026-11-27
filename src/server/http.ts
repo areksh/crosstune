@@ -88,6 +88,8 @@ export interface StartServerOptions {
   notify?: ApiDeps["notify"];
   /** The scheduled backup (see ApiDeps). */
   backup?: ApiDeps["backup"];
+  /** The doctor's checks (see ApiDeps). */
+  doctor?: ApiDeps["doctor"];
   /** For the playlist manager (see ApiDeps). */
   ownerId?: ApiDeps["ownerId"];
   acquireWriteLock?: ApiDeps["acquireWriteLock"];
@@ -216,6 +218,7 @@ async function handle(
         ...(options.notify !== undefined && { notify: options.notify }),
         ...(options.backup !== undefined && { backup: options.backup }),
         ...(options.history !== undefined && { history: options.history }),
+        ...(options.doctor !== undefined && { doctor: options.doctor }),
         ...(options.jobs !== undefined && { jobs: options.jobs }),
         ...(options.ownerId !== undefined && { ownerId: options.ownerId }),
         ...(options.acquireWriteLock !== undefined && { acquireWriteLock: options.acquireWriteLock }),

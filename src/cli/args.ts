@@ -3265,3 +3265,18 @@ export function parseCopyArgs(argv: readonly string[]): CopyArgs {
   }
   return { source, to, ...(name !== undefined && { name }), apply, acceptLikely };
 }
+
+export interface DoctorArgs {
+  /** Skip what reaches the network. */
+  offline: boolean;
+}
+
+/** `doctor [--offline]`. */
+export function parseDoctorArgs(argv: readonly string[]): DoctorArgs {
+  for (const arg of argv) {
+    if (arg !== "--offline") {
+      throw new Error(`Unknown argument: ${arg}`);
+    }
+  }
+  return { offline: argv.length > 0 };
+}

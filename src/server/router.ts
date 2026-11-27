@@ -27,6 +27,7 @@ import {
   type TrackId,
   type UserId,
 } from "../services/ids.js";
+import type { DoctorReport } from "../cli/doctor.js";
 import type { MatchMemory } from "../features/match.js";
 import { MANAGER_PREFIX, MANAGER_WRITES, playlistRoutes, withWriteLock } from "./playlist-routes.js";
 import type { LinksService } from "../sync/service.js";
@@ -285,6 +286,11 @@ export interface ApiDeps {
    * playlists' refreshes apart (waiting a little); undefined when it stays busy.
    */
   acquireWriteLock?(): Promise<{ release(): void } | undefined>;
+  /**
+   * `crosstune doctor`'s checks; without it `POST /api/doctor` answers 404.
+   * It changes nothing and needs no connected service.
+   */
+  doctor?: () => Promise<DoctorReport>;
   /** Background jobs; without it the job routes answer 404. */
   jobs?: {
     service: JobsService;
@@ -362,6 +368,10 @@ export async function handleApi(
     if (deps.accounts !== undefined && req.path.startsWith(ACCOUNTS_PREFIX)) {
       return await accountRoutes(req, deps.accounts);
     }
+    if (req.method === "POST" && req.path === DOCTOR_ROUTE && deps.doctor !== undefined) {
+      // Before any service is chosen: it works with nobody signed in.
+      return { status: 200, body: await deps.doctor() };
+    }
     const refused = oneServiceOnly(req, deps);
     return refused ?? (await dispatch(req, onChosenService(req, deps)));
   } catch (error) {
@@ -396,6 +406,9 @@ export async function handleApi(
  * side (502).
  */
 const STATUS_BY_KIND: Record<string, number> = { "bad-id": 400, unsupported: 400, "not-connected": 409, conflict: 409 };
+
+/** `crosstune doctor` on the server: not a write to an account, so not in {@link WRITE_ROUTES}. */
+const DOCTOR_ROUTE = "/api/doctor";
 
 /** Where the page asks for every service at once. */
 const ALL_SERVICES = "all";
