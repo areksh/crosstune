@@ -50,6 +50,19 @@ import {
 import { stopsEverySong } from "./match.js";
 import { findArtistByName } from "./artist-match.js";
 import { compareQuality } from "./upgrade.js";
+import {
+  FOREIGN_FORMATS,
+  IMPORT_FORMAT_LABELS,
+  SPOTIFY_COLUMNS,
+  isSpotifyExport,
+  parseCsv,
+  parseForeign,
+  recogniseImport,
+  stripBom,
+  type ForeignFormat,
+} from "./import-formats.js";
+
+export { isSpotifyExport };
 
 /** The interchange formats a collection can be written to and read from. */
 export const FORMATS = ["json", "csv", "text", "m3u"] as const;
@@ -59,8 +72,10 @@ export type Format = (typeof FORMATS)[number];
  * The formats an import can read: every export format, plus `spotify` -- a CSV
  * written by Exportify (exportify.net) from a Spotify playlist. Spotify is
  * import-only; a plain `csv` import whose header is Exportify's is read as one.
+ * The tools in {@link FOREIGN_FORMATS} (Apple Music, Shazam, TuneMyMusic and
+ * Soundiiz) are import-only too (import-formats.ts).
  */
-export const IMPORT_FORMATS = [...FORMATS, "spotify"] as const;
+export const IMPORT_FORMATS = [...FORMATS, "spotify", ...FOREIGN_FORMATS] as const;
 export type ImportFormat = (typeof IMPORT_FORMATS)[number];
 
 /** The current backup document version, bumped if the shape changes. */
@@ -360,8 +375,18 @@ export function parseCollection(
   content: string,
   format: ImportFormat,
   kind: CollectionKind,
+  options: { list?: string } = {},
 ): ParsedCollection {
-  switch (effectiveImportFormat(content, format)) {
+  const effective = effectiveImportFormat(content, format);
+  if (isForeignFormat(effective)) {
+    if (kind !== "tracks") {
+      throw new Error(
+        `A ${IMPORT_FORMAT_LABELS[effective]} export holds tracks; import it into favourite tracks or a playlist`,
+      );
+    }
+    return { kind: "tracks", items: parseForeign(content, effective, options) };
+  }
+  switch (effective) {
     case "json":
       return parseCollectionJson(content, kind);
     case "csv":
@@ -380,39 +405,26 @@ export function parseCollection(
   }
 }
 
+function isForeignFormat(format: ImportFormat): format is ForeignFormat {
+  return (FOREIGN_FORMATS as readonly string[]).includes(format);
+}
+
 /**
- * The format `content` will actually be read as: `csv` becomes `spotify` when
- * the header is an Exportify one; anything else is returned unchanged.
+ * The format `content` will actually be read as: `csv` becomes `spotify`,
+ * `shazam`, `soundiiz` or `tunemymusic` when the header is that tool's, and
+ * `text` becomes `apple-text` when the header is Apple Music's; anything else
+ * (an explicit format above all) is returned unchanged.
  */
 export function effectiveImportFormat(content: string, format: ImportFormat): ImportFormat {
-  return format === "csv" && isSpotifyExport(content) ? "spotify" : format;
-}
-
-/**
- * Exportify's column names (lower-cased) for each field, in preference order.
- * Its header has changed over the years ("Artist Name" became "Artist Name(s)"),
- * so columns are found by name, never by position.
- */
-const SPOTIFY_COLUMNS = {
-  title: ["track name"],
-  artists: ["artist name(s)", "artist name", "artist names"],
-  album: ["album name"],
-  isrc: ["isrc"],
-} as const;
-
-/** Whether `content` is a CSV with Exportify's header (a track name and artist column). */
-export function isSpotifyExport(content: string): boolean {
-  const header = csvHeader(content);
-  return (
-    header.includes("track name") &&
-    SPOTIFY_COLUMNS.artists.some((column) => header.includes(column))
-  );
-}
-
-/** The first CSV row, trimmed and lower-cased, without a leading byte-order mark. */
-function csvHeader(content: string): string[] {
-  const firstLine = stripBom(content).split(/\r?\n/, 1)[0] ?? "";
-  return (parseCsv(firstLine)[0] ?? []).map((h) => h.trim().toLowerCase());
+  if (format !== "csv" && format !== "text") return format;
+  const found = recogniseImport(content);
+  if (found === undefined) return format;
+  if (format === "csv") {
+    return found === "shazam" || found === "soundiiz" || found === "tunemymusic" || found === "spotify"
+      ? found
+      : format;
+  }
+  return found === "apple-text" ? found : format;
 }
 
 /** Read an Exportify CSV: one track per row, its artists split on commas. */
@@ -458,10 +470,6 @@ function parseSpotifyCsv(content: string): ParsedTrack[] {
       if (isrc !== undefined) item.isrc = isrc;
       return item;
     });
-}
-
-function stripBom(content: string): string {
-  return content.charCodeAt(0) === 0xfeff ? content.slice(1) : content;
 }
 
 function parseCollectionJson(
@@ -1456,59 +1464,6 @@ function splitArtistTitle(line: string): { artist?: string; title?: string } {
   if (artist.length > 0) out.artist = artist;
   if (title.length > 0) out.title = title;
   return out;
-}
-
-/**
- * Parse CSV into rows of fields, honouring quoted fields (which may contain
- * commas, quotes as `""`, and newlines). Tolerant: a trailing newline yields no
- * empty final row.
- */
-function parseCsv(content: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let inQuotes = false;
-  let started = false;
-  const pushField = (): void => {
-    row.push(field);
-    field = "";
-  };
-  const pushRow = (): void => {
-    pushField();
-    rows.push(row);
-    row = [];
-    started = false;
-  };
-  for (let i = 0; i < content.length; i += 1) {
-    const ch = content[i]!;
-    started = true;
-    if (inQuotes) {
-      if (ch === '"') {
-        if (content[i + 1] === '"') {
-          field += '"';
-          i += 1;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        field += ch;
-      }
-      continue;
-    }
-    if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ",") {
-      pushField();
-    } else if (ch === "\n") {
-      pushRow();
-    } else if (ch !== "\r") {
-      field += ch;
-    }
-  }
-  if (started || field.length > 0 || row.length > 0) {
-    pushRow();
-  }
-  return rows;
 }
 
 function emptyParsed(kind: CollectionKind): ParsedCollection {
