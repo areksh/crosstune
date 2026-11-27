@@ -86,6 +86,16 @@ function parseHistory(raw: unknown): ListHistory {
   return { key, versions: raw["versions"] as ListHistory["versions"], songs: raw["songs"] as ListHistory["songs"] };
 }
 
+/** Whether `value` is what a list's file holds, by the check `load` makes. */
+export function isHistoryShape(value: unknown): boolean {
+  try {
+    parseHistory(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function checkService(service: unknown): asserts service is ServiceName {
   if (!isServiceName(service)) {
     throw new Error(`Not a music service: ${String(service)}`);

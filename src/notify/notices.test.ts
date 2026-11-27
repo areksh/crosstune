@@ -343,4 +343,48 @@ describe("backup notice", () => {
       notice("The scheduled backup has failed; see crosstune for why."),
     );
   });
+
+  describe("snapshots", () => {
+    const at = "2026-11-27T04:30:00.000Z";
+    const list = (id: string, name: string, deleted?: true) => ({
+      key: { service: "spotify" as const, kind: "playlist" as const, id },
+      name,
+      ...(deleted && { deleted }),
+    });
+    const outside = (...lists: ReturnType<typeof list>[]) => noticesOf(facts({ snapshots: { at, outside: lists } }));
+
+    it("says nothing when nothing changed outside crosstune", () => {
+      expect(outside()).toEqual([]);
+      expect(noticesOf(facts())).toEqual([]);
+    });
+
+    it("names one playlist", () => {
+      expect(outside(list("spotify:1", "Road Trip"))).toEqual([
+        { key: `outside:${at}`, kind: "outside", event: "outside", standing: false, urgent: false, text: "Road Trip changed outside crosstune." },
+      ]);
+    });
+
+    it("names up to three, then how many more", () => {
+      expect(outside(list("spotify:1", "A"), list("spotify:2", "B"))[0]!.text).toBe("A and B changed outside crosstune.");
+      expect(outside(list("spotify:1", "A"), list("spotify:2", "B"), list("spotify:3", "C"))[0]!.text).toBe("A, B and C changed outside crosstune.");
+      expect(outside(...["A", "B", "C", "D", "E"].map((n, i) => list(`spotify:${i}`, n)))).toHaveLength(1);
+      expect(outside(...["A", "B", "C", "D", "E"].map((n, i) => list(`spotify:${i}`, n)))[0]!.text).toBe("A, B, C, and 2 more changed outside crosstune.");
+    });
+
+    it("says a playlist was deleted when it is the only one", () => {
+      expect(outside(list("spotify:1", "Road Trip", true))[0]!.text).toBe("Road Trip was deleted outside crosstune.");
+      expect(outside(list("spotify:1", "Road Trip", true), list("spotify:2", "B"))[0]!.text).toBe("Road Trip and B changed outside crosstune.");
+    });
+
+    it("names a favourites list with its service", () => {
+      const fav = { key: { service: "tidal" as const, kind: "favourite-tracks" as const, id: "" }, name: "Favourite tracks" };
+      expect(noticesOf(facts({ snapshots: { at, outside: [fav] } }))[0]!.text).toBe("Favourite tracks on TIDAL changed outside crosstune.");
+    });
+
+    it("has a key that is the same for the same pass and new for the next", () => {
+      const a = outside(list("spotify:1", "A"))[0]!.key;
+      expect(outside(list("spotify:1", "A"))[0]!.key).toBe(a);
+      expect(noticesOf(facts({ snapshots: { at: "2026-11-28T04:30:00.000Z", outside: [list("spotify:1", "A")] } }))[0]!.key).not.toBe(a);
+    });
+  });
 });

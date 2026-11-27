@@ -1,0 +1,245 @@
+/**
+ * What a scheduled pass does about the snapshots, and a capture made at once.
+ * The model is `runUpkeep` (ADR-0020): with snapshots off, or on and not due,
+ * nothing is read beyond the settings; it never throws; and it says what went
+ * wrong once a kind of breakage, not at every pass.
+ */
+
+import type { SnapshotStore } from "../cli/snapshot-store.js";
+import type { HistoryEntry } from "../features/history.js";
+import { labelOf } from "../services/errors.js";
+import type { ServiceName } from "../services/names.js";
+import { captureService, lineOf, type CaptureClient, type CaptureOutcome, type ServiceSeen } from "./capture.js";
+import type { ListKey } from "./model.js";
+import { changedOutside } from "./outside.js";
+import type { SnapshotsConfig } from "./settings.js";
+import { belongsTo, isDue, type ServiceRun, type SnapshotsState } from "./state.js";
+
+export interface SnapshotsDeps {
+  /** May throw (an unreadable settings.json). */
+  config(): { config?: SnapshotsConfig; problems: string[] };
+  state: {
+    load(): SnapshotsState;
+    /** Applies `change` to the state as the file holds it now, atomically. */
+    update(change: (state: SnapshotsState) => SnapshotsState): SnapshotsState;
+  };
+  store: SnapshotStore;
+  /** The services that are connected, each as it is read. */
+  services(): Promise<CaptureClient[]>;
+  /** What crosstune wrote, from History; read only when a capture changed something. */
+  history(): readonly HistoryEntry[];
+  /** Takes the one capture at a time across processes; undefined while another holds it. */
+  lock(): { release(): void } | undefined;
+  now(): Date;
+  warn(line: string): void;
+}
+
+/** What the caller keeps for the life of the process. */
+export interface SnapshotsMemo {
+  /** Epoch milliseconds before which no scheduled capture is attempted. */
+  notBefore?: number;
+  /** A capture is running in this process. */
+  running?: boolean;
+  /** The kinds of breakage already warned of. */
+  warned?: Set<string>;
+}
+
+/** A list that changed, or was deleted, with nothing in History to say crosstune did it. */
+export interface OutsideList {
+  key: ListKey;
+  name: string;
+  deleted?: true;
+}
+
+export interface PassResult {
+  ran: boolean;
+  /** When the capture ran (what its versions are dated); absent when it did not. */
+  at?: string;
+  outside: OutsideList[];
+  outcomes: CaptureOutcome[];
+}
+
+/** How long a pass that no service answered, or that failed, is left alone. */
+export const RETRY_MS = 15 * 60 * 1000;
+
+const nothing = (): PassResult => ({ ran: false, outside: [], outcomes: [] });
+
+function warnOnce(deps: Pick<SnapshotsDeps, "warn">, memo: SnapshotsMemo, kind: string, line: string): void {
+  const warned = (memo.warned ??= new Set());
+  if (warned.has(kind)) {
+    return;
+  }
+  warned.add(kind);
+  try {
+    deps.warn(line);
+  } catch {
+    // Nothing may escape.
+  }
+}
+
+function sliceOf(state: SnapshotsState, service: ServiceName): ServiceSeen {
+  const pick = <T>(map: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(map).filter(([key]) => belongsTo(key, service)));
+  return { seen: pick(state.seen), pendingEmpty: pick(state.pendingEmpty) };
+}
+
+function replaced<T>(map: Record<string, T>, service: ServiceName, part: Record<string, T>): Record<string, T> {
+  return { ...Object.fromEntries(Object.entries(map).filter(([key]) => !belongsTo(key, service))), ...part };
+}
+
+function runOf(outcome: CaptureOutcome, at: string): ServiceRun {
+  return {
+    at,
+    ok: outcome.ok,
+    read: outcome.read,
+    changed: outcome.changed,
+    deleted: outcome.deleted,
+    failed: outcome.failed.length,
+    ...(outcome.error !== undefined && { error: outcome.error }),
+  };
+}
+
+function outsideOf(deps: SnapshotsDeps, outcomes: readonly CaptureOutcome[], at: string, memo: SnapshotsMemo): OutsideList[] {
+  try {
+    let entries: readonly HistoryEntry[] | undefined;
+    const outside: OutsideList[] = [];
+    for (const key of outcomes.flatMap((outcome) => outcome.touched)) {
+      const history = deps.store.load(key);
+      const version = history?.versions.find((candidate) => candidate.at === at);
+      // A first version has nothing before it to differ from; History is read once, and only when there is something to judge.
+      if (history === undefined || version === undefined || history.versions.length < 2) {
+        continue;
+      }
+      entries ??= deps.history();
+      if (changedOutside(history, entries).some((change) => change.at === at)) {
+        outside.push({ key, name: version.name, ...(version.deleted === true && { deleted: true as const }) });
+      }
+    }
+    return outside;
+  } catch (error) {
+    warnOnce(deps, memo, "history", `Snapshots: what changed outside crosstune could not be worked out (${lineOf(error)})`);
+    return [];
+  }
+}
+
+function tell(deps: SnapshotsDeps, memo: SnapshotsMemo, outcome: CaptureOutcome): void {
+  const label = labelOf(outcome.service);
+  const unread = `read:${outcome.service}`;
+  const lists = `lists:${outcome.service}`;
+  const warned = (memo.warned ??= new Set());
+  if (!outcome.ok) {
+    warnOnce(deps, memo, unread, `Snapshots: ${label} could not be read (${outcome.error ?? "unknown error"}).`);
+  } else {
+    warned.delete(unread);
+  }
+  const first = outcome.failed[0];
+  if (first === undefined) {
+    warned.delete(lists);
+  } else {
+    warnOnce(deps, memo, lists, `Snapshots: ${outcome.failed.length} ${label} list${outcome.failed.length === 1 ? "" : "s"} could not be kept (${first.error}).`);
+  }
+}
+
+async function capture(deps: SnapshotsDeps, memo: SnapshotsMemo): Promise<PassResult> {
+  const now = deps.now();
+  const at = now.toISOString();
+  const clients = await deps.services();
+  if (clients.length === 0) {
+    return nothing();
+  }
+  const before = deps.state.load();
+  const outcomes: CaptureOutcome[] = [];
+  const kept = new Map<ServiceName, ServiceSeen>();
+  for (const client of clients) {
+    const slice = sliceOf(before, client.service);
+    let result: { outcome: CaptureOutcome; seen: ServiceSeen };
+    try {
+      result = await captureService(client, deps.store, slice, now);
+    } catch (error) {
+      result = { outcome: { service: client.service, ok: false, read: 0, changed: 0, deleted: 0, failed: [], error: lineOf(error), touched: [] }, seen: slice };
+    }
+    outcomes.push(result.outcome);
+    kept.set(client.service, result.seen);
+    tell(deps, memo, result.outcome);
+  }
+  deps.state.update((fresh) => {
+    const next: SnapshotsState = { ...fresh, services: { ...fresh.services }, seen: fresh.seen, pendingEmpty: fresh.pendingEmpty };
+    if (outcomes.some((outcome) => outcome.ok)) {
+      next.lastRunAt = at;
+    }
+    for (const outcome of outcomes) {
+      const part = kept.get(outcome.service) as ServiceSeen;
+      next.services[outcome.service] = runOf(outcome, at);
+      next.seen = replaced(next.seen, outcome.service, part.seen);
+      next.pendingEmpty = replaced(next.pendingEmpty, outcome.service, part.pendingEmpty);
+    }
+    return next;
+  });
+  return { ran: true, at, outside: outsideOf(deps, outcomes, at, memo), outcomes };
+}
+
+/**
+ * Capture every connected service now, whatever the schedule, and keep what it
+ * leaves in the state.
+ *
+ * @returns undefined, having read nothing, while another capture holds the lock
+ * (in this process or another); `ran: false` when no service is connected.
+ * @throws whatever reading the services or keeping the state throws.
+ */
+export async function captureNow(deps: SnapshotsDeps, memo: SnapshotsMemo = {}): Promise<PassResult | undefined> {
+  if (memo.running === true) {
+    return undefined;
+  }
+  memo.running = true;
+  try {
+    const lock = deps.lock();
+    if (lock === undefined) {
+      return undefined;
+    }
+    try {
+      return await capture(deps, memo);
+    } finally {
+      lock.release();
+    }
+  } finally {
+    memo.running = false;
+  }
+}
+
+/**
+ * The scheduled pass's capture, when it is due. Never throws.
+ *
+ * @param jobsStatus what the job runner said: a `busy` pass leaves the capture to the one that holds the lock.
+ * @param memo kept by the caller for the life of the process.
+ */
+export async function runSnapshots(deps: SnapshotsDeps, jobsStatus?: string, memo: SnapshotsMemo = {}): Promise<PassResult> {
+  if (jobsStatus === "busy") {
+    return nothing();
+  }
+  try {
+    if (memo.running === true || (memo.notBefore !== undefined && deps.now().getTime() < memo.notBefore)) {
+      return nothing();
+    }
+    const { config } = deps.config();
+    if (config === undefined || !isDue(deps.state.load().lastRunAt, config.schedule, deps.now())) {
+      return nothing();
+    }
+    const result = await captureNow(deps, memo);
+    if (result === undefined) {
+      return nothing();
+    }
+    if (result.outcomes.some((outcome) => outcome.ok)) {
+      delete memo.notBefore;
+    } else {
+      memo.notBefore = deps.now().getTime() + RETRY_MS;
+    }
+    return result;
+  } catch (error) {
+    try {
+      memo.notBefore = deps.now().getTime() + RETRY_MS;
+    } catch {
+      // The clock is the one thing that may not be asked again.
+    }
+    warnOnce(deps, memo, "run", `Snapshots skipped: ${lineOf(error)}`);
+    return nothing();
+  }
+}

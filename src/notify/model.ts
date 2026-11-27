@@ -8,7 +8,7 @@
  */
 
 export const CHANNEL_TYPES = ["ntfy", "gotify", "discord", "webhook", "desktop"] as const;
-export const EVENT_NAMES = ["changes", "failures", "signIn", "conflicts", "digest"] as const;
+export const EVENT_NAMES = ["changes", "failures", "signIn", "conflicts", "digest", "outside"] as const;
 export type EventName = (typeof EVENT_NAMES)[number];
 
 export type Channel =
@@ -25,7 +25,7 @@ export interface NotifyConfig {
 
 export const DEFAULT_NOTIFY: NotifyConfig = {
   channels: [],
-  events: { changes: true, failures: true, signIn: true, conflicts: true, digest: false },
+  events: { changes: true, failures: true, signIn: true, conflicts: true, digest: false, outside: false },
 };
 export const MAX_CHANNELS = 10;
 

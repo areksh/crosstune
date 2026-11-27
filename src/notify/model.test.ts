@@ -101,11 +101,11 @@ it("the weekly summary is off by default and can be switched on; an old config r
   expect(setEvents(DEFAULT_NOTIFY, { digest: true }).events.digest).toBe(true);
   const read = readNotify({ channels: [], events: { changes: false, failures: true, signIn: true, conflicts: true } });
   expect(read.problems).toEqual([]);
-  expect(read.config.events).toEqual({ changes: false, failures: true, signIn: true, conflicts: true, digest: false });
+  expect(read.config.events).toEqual({ changes: false, failures: true, signIn: true, conflicts: true, digest: false, outside: false });
 });
 
 it("setEvents changes only the events named, and refuses others", () => {
-  expect(setEvents(DEFAULT_NOTIFY, { changes: false }).events).toEqual({ changes: false, failures: true, signIn: true, conflicts: true, digest: false });
+  expect(setEvents(DEFAULT_NOTIFY, { changes: false }).events).toEqual({ changes: false, failures: true, signIn: true, conflicts: true, digest: false, outside: false });
   expect(() => setEvents(DEFAULT_NOTIFY, { foo: true })).toThrow(/unknown event: foo/);
   expect(() => setEvents(DEFAULT_NOTIFY, { changes: "no" })).toThrow(/changes must be true or false/);
   expect(() => setEvents(DEFAULT_NOTIFY, [])).toThrow(NotifyError);
@@ -123,7 +123,7 @@ describe("readNotify", () => {
       events: { changes: false, conflicts: "yes" },
     });
     expect(config.channels).toEqual([{ id: "00000001", type: "ntfy", url: "https://ntfy.sh/good" }]);
-    expect(config.events).toEqual({ changes: false, failures: true, signIn: true, conflicts: true, digest: false });
+    expect(config.events).toEqual({ changes: false, failures: true, signIn: true, conflicts: true, digest: false, outside: false });
     expect(problems).toHaveLength(3);
     expect(problems.join("\n")).not.toMatch(/secret-topic/);
     expect(problems[0]).toBe("notify.channels[1] (ntfy): the address must start with http:// or https://");
@@ -173,4 +173,13 @@ describe("publicNotify", () => {
     expect(channelName({ id: "00000004", type: "webhook", host: "e.org" })).toBe("webhook at e.org (00000004)");
     expect(channelName({ id: "00000005", type: "desktop" })).toBe("Desktop notifications (00000005)");
   });
+});
+
+it("a change made outside crosstune is off by default, can be switched on, and an old config reads it as off", () => {
+  expect(DEFAULT_NOTIFY.events.outside).toBe(false);
+  expect(setEvents(DEFAULT_NOTIFY, { outside: true }).events.outside).toBe(true);
+  const read = readNotify({ channels: [], events: { changes: true, failures: true, signIn: true, conflicts: true, digest: true } });
+  expect(read.problems).toEqual([]);
+  expect(read.config.events.outside).toBe(false);
+  expect(read.config.events.digest).toBe(true);
 });

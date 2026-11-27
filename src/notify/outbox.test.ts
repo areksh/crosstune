@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Notice } from "./notices.js";
 import { afterFailure, REMIND_MS, RETRY_MS, toSend } from "./outbox.js";
 
-const on = { changes: true, failures: true, signIn: true, conflicts: true, digest: false };
+const on = { changes: true, failures: true, signIn: true, conflicts: true, digest: false, outside: false };
 const DAY = 24 * 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 10, 27);
 const at = (days: number) => new Date(T0 + days * DAY);
@@ -23,6 +23,12 @@ describe("toSend", () => {
     expect(first.send).toEqual([change]);
     expect(first.state).toEqual({ sent: {} });
     expect(toSend([change], on, first.state, at(1), none, known).send).toEqual([change]);
+  });
+
+  it("sends a change made outside crosstune only when that event is on", () => {
+    const outside = notice({ key: "outside:x", kind: "outside", event: "outside", text: "Mix changed outside crosstune." });
+    expect(toSend([outside], on, { sent: {} }, at(0), none, known).send).toEqual([]);
+    expect(toSend([outside], { ...on, outside: true }, { sent: {} }, at(0), none, known).send).toEqual([outside]);
   });
 
   it("sends a standing notice once, then not again within a week, then again", () => {

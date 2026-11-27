@@ -42,7 +42,7 @@ function nameOf(channel: Channel): { name: string; usable: boolean } {
 function maskedName(channel: Channel): string {
   const [shown] = publicNotify({
     channels: [channel],
-    events: { changes: true, failures: true, signIn: true, conflicts: true, digest: false },
+    events: { changes: true, failures: true, signIn: true, conflicts: true, digest: false, outside: false },
   }).channels;
   return channelName(shown!);
 }

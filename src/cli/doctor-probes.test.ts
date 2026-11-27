@@ -68,6 +68,8 @@ const put = (name: string, text: string, mode = 0o600): void => {
   writeFileSync(join(dir, name), text, { mode });
 };
 
+const SNAPSHOT = JSON.stringify({ key: { service: "spotify", kind: "playlist", id: "spotify:p1" }, versions: [{ at: "2026-03-01T05:00:00.000Z", name: "Mix", ids: [] }], songs: {} });
+
 const VALID_JOB = {
   id: "a1b2c3d4",
   name: "Fresh",
@@ -104,6 +106,8 @@ function seedEverything(): void {
   put("history.jsonl", '{"a":1}\n');
   put("bundle.json", '{"version":1,"cachedAt":1700000000000,"credentials":{"appId":"1","secret":"2"}}');
   put("last-pass.json", '{"at":"2026-01-01T00:00:00.000Z"}');
+  put("snapshots-state.json", "{}");
+  put("snapshots/spotify/playlist-p1-00000000.json", SNAPSHOT);
 }
 
 function snapshot(): string[] {
@@ -139,6 +143,11 @@ describe("judgeFile", () => {
     ["links-state/0000abcd.json", "{}", "unreadable"],
     ["links-state/0000abcd.json", '{"conflicts":{}}', "unreadable"],
     ["links-state/0000abcd.json", '{"conflicts":[]}', "ok"],
+    ["snapshots/spotify/playlist-x-00000000.json", "{}", "unreadable"],
+    ["snapshots/spotify/playlist-x-00000000.json", SNAPSHOT, "ok"],
+    ["snapshots/spotify/playlist-x-00000000.json", SNAPSHOT.replace('"ids":[]', '"ids":[],"entryId":"e1"'), "unreadable"],
+    ["snapshots-state.json", "{}", "ok"],
+    ["snapshots-state.json", "[1]", "unreadable"],
   ])("%s holding %j is %s", (name, text, state) => {
     expect(judgeFile(name, text).state).toBe(state);
   });
@@ -169,15 +178,31 @@ describe("judgeFile", () => {
       "jobs-state/": "that playlist forgets what it added and what you removed",
       "links.json": "the link is lost",
       "links-state/": "the link forgets what both sides held, and may put back songs you removed",
+      "snapshots/": "the versions kept of that list are lost",
       "matches.json": "remembered matches are asked again",
       "history.jsonl": "History and undo are emptied",
       "jobs-runs.jsonl": again,
       "notify-state.json": again,
       "upkeep-state.json": again,
+      "snapshots-state.json": again,
       "last-pass.json": again,
       "bundle.json": again,
       "jobs-global.json": again,
     });
+  });
+});
+
+describe("the files probe, for snapshots", () => {
+  it("judges each list's file by the store's own shape check, and names it by its folder", async () => {
+    put("snapshots/spotify/playlist-p1-00000000.json", SNAPSHOT);
+    put("snapshots/tidal/favourite-tracks.json", '{"versions":[]}');
+    put("snapshots/tidal/favourite-tracks.json.123.tmp", "{");
+    const files = await realProbes(deps()).files();
+    const byName = Object.fromEntries(files.map((f) => [f.name, f]));
+    expect(byName["snapshots/spotify/playlist-p1-00000000.json"]).toMatchObject({ state: "ok", secret: false, cost: "the versions kept of that list are lost" });
+    expect(byName["snapshots/tidal/favourite-tracks.json"]).toMatchObject({ state: "unreadable" });
+    expect(Object.keys(byName).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+    expect(byName["snapshots-state.json"]).toMatchObject({ state: "missing", cost: "nothing is lost; crosstune writes it again" });
   });
 });
 

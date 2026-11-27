@@ -9,6 +9,7 @@ const EVENT_LABELS: Record<EventName, string> = {
   signIn: "A service needs a sign-in, or one is about to end",
   conflicts: "A linked playlist's copies disagree",
   digest: "A weekly summary (Mondays)",
+  outside: "A playlist changed outside crosstune",
 };
 
 export function eventLabel(name: EventName): string {

@@ -12,6 +12,7 @@ import type { GlobalFlags } from "../jobs/stores.js";
 import type { LinksSummary } from "../sync/runner.js";
 import { labelOf } from "../services/errors.js";
 import { SERVICES, type ServiceName } from "../services/names.js";
+import type { ListKey } from "../snapshots/model.js";
 import type { EventName } from "./model.js";
 
 /** A managed playlist as it stands after a pass. */
@@ -46,6 +47,8 @@ export interface PassFacts {
    * and the services whose backup failed twice running or more.
    */
   backup?: { failures: number; failedServices: ServiceName[] };
+  /** What this pass's capture of the lists found: lists changed, or deleted, with no History entry to say crosstune did it. */
+  snapshots?: { at: string; outside: { key: ListKey; name: string; deleted?: true }[] };
 }
 
 export type NoticeKind =
@@ -58,7 +61,8 @@ export type NoticeKind =
   | "bundle"
   | "ends-soon"
   | "conflict"
-  | "backup";
+  | "backup"
+  | "outside";
 
 export interface Notice {
   key: string;
@@ -107,6 +111,33 @@ function backupFailure(backup: NonNullable<PassFacts["backup"]>): string | undef
   const labels = backup.failedServices.map(labelOf);
   const names = labels.length === 1 ? labels[0] : `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
   return `The scheduled backup of ${names} failed; see crosstune for why.`;
+}
+
+/** How many lists are named before "and n more". */
+const NAMED_LISTS = 3;
+
+/** A list as a person says it: a playlist by its name, a favourites list with its service. */
+function listName(list: { key: ListKey; name: string }): string {
+  return list.key.kind === "playlist" ? list.name : `${list.name} on ${labelOf(list.key.service)}`;
+}
+
+/** One notice for the lists this pass's capture found changed outside crosstune; none when there are none. */
+function outsideNotice(snapshots: NonNullable<PassFacts["snapshots"]>): Notice | undefined {
+  const { outside } = snapshots;
+  const first = outside[0];
+  if (first === undefined) {
+    return undefined;
+  }
+  const names = outside.slice(0, NAMED_LISTS).map(listName);
+  const more = outside.length - names.length;
+  const who =
+    more > 0
+      ? `${names.join(", ")}, and ${more} more`
+      : names.length === 1
+        ? (names[0] as string)
+        : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  const text = outside.length === 1 && first.deleted === true ? `${who} was deleted outside crosstune.` : `${who} changed outside crosstune.`;
+  return { key: `outside:${snapshots.at}`, kind: "outside", event: "outside", standing: false, urgent: false, text };
 }
 
 export function noticesOf(facts: PassFacts): Notice[] {
@@ -251,6 +282,11 @@ export function noticesOf(facts: PassFacts): Notice[] {
   const backupText = facts.backup === undefined ? undefined : backupFailure(facts.backup);
   if (backupText !== undefined) {
     notices.push({ key: "backup", kind: "backup", event: "failures", standing: true, urgent: true, text: backupText });
+  }
+
+  const outside = facts.snapshots === undefined ? undefined : outsideNotice(facts.snapshots);
+  if (outside !== undefined) {
+    notices.push(outside);
   }
 
   return [...notices.filter((notice) => notice.urgent), ...notices.filter((notice) => !notice.urgent)];

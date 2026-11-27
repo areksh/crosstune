@@ -31,6 +31,7 @@ import { fileLastPass } from "./last-pass-store.js";
 import { fileLinkStore, isLinkStateShape } from "./link-store.js";
 import { linksOnDisk, standingAttention } from "./pass-facts.js";
 import { fileSettings } from "./settings-store.js";
+import { isHistoryShape } from "./snapshot-store.js";
 import { DEFAULT_SIGN_IN_PORT } from "./sign-in-listener.js";
 import { count } from "./text.js";
 
@@ -59,16 +60,21 @@ export const KEPT_FILES: readonly KeptFile[] = [
   { name: "matches.json", kind: "json-object", secret: false, cost: "remembered matches are asked again" },
   { name: "notify-state.json", kind: "json-object", secret: false, cost: WRITTEN_AGAIN },
   { name: "upkeep-state.json", kind: "json-object", secret: false, cost: WRITTEN_AGAIN },
+  { name: "snapshots-state.json", kind: "json-object", secret: false, cost: WRITTEN_AGAIN },
   { name: "history.jsonl", kind: "jsonl", secret: false, cost: "History and undo are emptied" },
   { name: "bundle.json", kind: "json-object", secret: false, cost: WRITTEN_AGAIN },
   { name: "last-pass.json", kind: "json-object", secret: false, cost: WRITTEN_AGAIN },
 ];
 
-/** Folders of one JSON object per file: the other sign-ins, and the per-job and per-link state. */
-export const KEPT_FOLDERS: readonly { folder: string; secret: boolean; cost: string }[] = [
+/**
+ * Folders of one JSON object per file: the other sign-ins, and the per-job and per-link state;
+ * `nested` ones hold a folder for each service (the versions of each list).
+ */
+export const KEPT_FOLDERS: readonly { folder: string; secret: boolean; cost: string; nested?: true }[] = [
   { folder: "sessions", secret: true, cost: SIGN_IN_AGAIN },
   { folder: "jobs-state", secret: false, cost: "that playlist forgets what it added and what you removed" },
   { folder: "links-state", secret: false, cost: "the link forgets what both sides held, and may put back songs you removed" },
+  { folder: "snapshots", secret: false, cost: "the versions kept of that list are lost", nested: true },
 ];
 
 /** How long one service's resume may take inside the accounts probe (the probe's own limit is the backstop). */
@@ -113,6 +119,9 @@ function stateShape(name: string, value: object): FileJudgement {
   }
   if (name.startsWith("links-state/") && !isLinkStateShape(value)) {
     return { state: "unreadable", problem: "it does not hold a linked playlist's state" };
+  }
+  if (name.startsWith("snapshots/") && !isHistoryShape(value)) {
+    return { state: "unreadable", problem: "it does not hold a list's versions" };
   }
   return { state: "ok" };
 }
@@ -264,9 +273,14 @@ export function realProbes(deps: ProbeDeps): DoctorProbes {
 
     files: async () => {
       const answers = KEPT_FILES.map((file) => fileAnswer(file.name, file.secret, file.cost));
-      for (const { folder, secret, cost } of KEPT_FOLDERS) {
-        const names = guarded<string[]>([], () => readdirSync(join(dir, folder)).filter((name) => name.endsWith(".json")).sort());
-        answers.push(...names.map((name) => fileAnswer(`${folder}/${name}`, secret, cost)));
+      for (const { folder, secret, cost, nested } of KEPT_FOLDERS) {
+        const jsonIn = (sub: string): string[] => guarded<string[]>([], () => readdirSync(join(dir, sub)).filter((name) => name.endsWith(".json")).sort());
+        const folders = nested === true
+          ? guarded<string[]>([], () => readdirSync(join(dir, folder), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => `${folder}/${entry.name}`).sort())
+          : [folder];
+        for (const sub of folders) {
+          answers.push(...jsonIn(sub).map((name) => fileAnswer(`${sub}/${name}`, secret, cost)));
+        }
       }
       return answers;
     },

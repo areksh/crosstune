@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { qid } from "../services/ids.test-support.js";
 import {
   parseBackupArgs,
+  parseSnapshotsArgs,
   parseSplitArgs,
   parseJobsArgs,
   parseNotifyArgs,
@@ -1681,6 +1682,7 @@ describe("parseNotifyArgs", () => {
     [["events", "sign-in", "off"], { action: "events", change: { signIn: false } }],
     [["events", "changes", "on"], { action: "events", change: { changes: true } }],
     [["events", "digest", "on"], { action: "events", change: { digest: true } }],
+    [["events", "outside", "on"], { action: "events", change: { outside: true } }],
     [["test"], { action: "test" }],
     [["test", "a1b2c3d4"], { action: "test", id: "a1b2c3d4" }],
   ])("parseNotifyArgs(%j)", (argv, expected) => expect(parseNotifyArgs(argv)).toEqual(expected));
@@ -1689,10 +1691,10 @@ describe("parseNotifyArgs", () => {
     [["add"], /notify add ntfy, gotify, discord, webhook or desktop/],
     [["add", "ntfy"], /an address/],
     [["add", "webhook", "https://e.org", "--header", "nocolon"], /--header takes "Name: value"/],
-    [["events", "noise", "on"], /changes, failures, sign-in, conflicts or digest/],
-    [["events", "constructor", "on"], /changes, failures, sign-in, conflicts or digest/],
-    [["events", "__proto__", "on"], /changes, failures, sign-in, conflicts or digest/],
-    [["events", "toString", "off"], /changes, failures, sign-in, conflicts or digest/],
+    [["events", "noise", "on"], /changes, failures, sign-in, conflicts, digest or outside/],
+    [["events", "constructor", "on"], /changes, failures, sign-in, conflicts, digest or outside/],
+    [["events", "__proto__", "on"], /changes, failures, sign-in, conflicts, digest or outside/],
+    [["events", "toString", "off"], /changes, failures, sign-in, conflicts, digest or outside/],
     [["events", "changes", "maybe"], /on or off/],
     [["frob"], /Unknown notify action: frob/],
   ])("parseNotifyArgs(%j) throws", (argv, message) => expect(() => parseNotifyArgs(argv)).toThrow(message));
@@ -1842,5 +1844,47 @@ describe("parseDoctorArgs", () => {
     expect(parseDoctorArgs(["--offline"])).toEqual({ offline: true });
     expect(() => parseDoctorArgs(["--online"])).toThrow(/Unknown argument: --online/);
     expect(() => parseDoctorArgs(["now"])).toThrow(/Unknown argument: now/);
+  });
+});
+
+describe("parseSnapshotsArgs", () => {
+  it.each([
+    [[], { action: "show" }],
+    [["show"], { action: "show" }],
+    [["on"], { action: "on" }],
+    [["on", "--at", "03:15"], { action: "on", at: "03:15" }],
+    [["off"], { action: "off" }],
+    [["now"], { action: "now" }],
+    [["forget"], { action: "forget" }],
+    [["list"], { action: "list" }],
+    [["list", "123"], { action: "list", list: { kind: "playlist", id: "qobuz:123" } }],
+    [["list", "favourites"], { action: "list", list: { kind: "favourite-tracks" } }],
+    [["list", "favorites", "--service", "tidal"], { action: "list", list: { kind: "favourite-tracks", service: "tidal" } }],
+    [["list", "--service", "qobuz", "favourite-albums"], { action: "list", list: { kind: "favourite-albums", service: "qobuz" } }],
+    [["list", "favourite-artists"], { action: "list", list: { kind: "favourite-artists" } }],
+    [["diff", "123"], { action: "diff", list: { kind: "playlist", id: "qobuz:123" } }],
+    [["diff", "123", "1"], { action: "diff", list: { kind: "playlist", id: "qobuz:123" }, from: "1" }],
+    [["diff", "123", "2", "0"], { action: "diff", list: { kind: "playlist", id: "qobuz:123" }, from: "2", to: "0" }],
+    [["diff", "favourites", "2026-03-01", "--service", "tidal"], { action: "diff", list: { kind: "favourite-tracks", service: "tidal" }, from: "2026-03-01" }],
+  ])("parseSnapshotsArgs(%j)", (argv, expected) => {
+    expect(parseSnapshotsArgs(argv)).toEqual(expected);
+  });
+
+  it.each([
+    [["on", "--at", "25:00"], /--at must be a time/],
+    [["on", "--at"], /requires a value|needs a value|--at/],
+    [["on", "--every", "week"], /Unknown argument/],
+    [["off", "now"], /takes no arguments/],
+    [["now", "x"], /takes no arguments/],
+    [["show", "x"], /takes no arguments/],
+    [["list", "not a playlist"], /not a playlist id or link/],
+    [["list", "favourites", "extra"], /one playlist/],
+    [["list", "123", "--service", "tidal"], /--service applies to the favourites lists/],
+    [["list", "favourites", "--service", "nowhere"], /--service must be qobuz, tidal or spotify/],
+    [["diff"], /needs a playlist/],
+    [["diff", "123", "1", "2", "3"], /at most two versions/],
+    [["frobnicate"], /Unknown snapshots action/],
+  ])("parseSnapshotsArgs(%j) throws", (argv, message) => {
+    expect(() => parseSnapshotsArgs(argv)).toThrow(message);
   });
 });

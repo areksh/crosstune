@@ -38,6 +38,7 @@ export function passFacts(
   linksRun: LinksRunFacts,
   links: LinkList,
   accounts: Pick<Accounts, "signInEnds">,
+  snapshots?: PassFacts["snapshots"],
 ): PassFacts {
   const jobInfo = new Map<string, JobInfo>();
   try {
@@ -73,6 +74,7 @@ export function passFacts(
     flags: fileGlobalStore(dir).load(),
     accounts: signInFacts(accounts.signInEnds(), Date.now()),
     ...backupFact(dir),
+    ...(snapshots !== undefined && { snapshots }),
   };
 }
 

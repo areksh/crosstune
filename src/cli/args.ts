@@ -46,6 +46,7 @@ import {
   type PlaylistOrder,
 } from "../features/playlist-shape.js";
 import { parsePlaylistId } from "../features/music-links.js";
+import type { ListRef } from "../snapshots/list.js";
 import { SIMILAR_SETTINGS, type SettingBounds } from "../features/similar-artists.js";
 import type { StatsSource } from "../features/stats.js";
 import { SPLIT_WAYS, type SplitBy, type SplitWay } from "../features/split.js";
@@ -2204,13 +2205,14 @@ const EVENT_BY_WORD: Record<string, EventName> = {
   "sign-in": "signIn",
   conflicts: "conflicts",
   digest: "digest",
+  outside: "outside",
 };
 
 /**
  * Parse the arguments for the `notify` command: nothing (show), `add ntfy |
  * gotify | discord | webhook <address> | desktop` (with `--token`, and
  * `--header "Name: value"` for a webhook), `remove <id>`, `events <changes |
- * failures | sign-in | conflicts> on|off` and `test [<id>]`. Whether an
+ * failures | sign-in | conflicts | digest | outside> on|off` and `test [<id>]`. Whether an
  * address or token is acceptable is for `addChannel` to say, not this.
  *
  * @throws {Error} on an unknown action or a missing or malformed value.
@@ -2288,7 +2290,7 @@ export function parseNotifyArgs(argv: readonly string[]): NotifyArgs {
       const [name, value, ...extra] = rest;
       const event = name !== undefined && Object.hasOwn(EVENT_BY_WORD, name) ? EVENT_BY_WORD[name] : undefined;
       if (event === undefined) {
-        throw new Error("notify events takes changes, failures, sign-in, conflicts or digest, then on or off");
+        throw new Error("notify events takes changes, failures, sign-in, conflicts, digest or outside, then on or off");
       }
       if ((value !== "on" && value !== "off") || extra.length > 0) {
         throw new Error(`notify events ${name} takes on or off`);
@@ -3309,4 +3311,112 @@ export function parseDoctorArgs(argv: readonly string[]): DoctorArgs {
     }
   }
   return { offline: argv.length > 0 };
+}
+
+/** What the `snapshots` command was asked to do. */
+export type SnapshotsArgs =
+  | { action: "show" | "off" | "now" | "forget" }
+  | { action: "on"; at?: string }
+  | { action: "list"; list?: ListRef }
+  | { action: "diff"; list: ListRef; from?: string; to?: string };
+
+const FAVOURITE_WORDS: Record<string, "favourite-tracks" | "favourite-albums" | "favourite-artists"> = {
+  favourites: "favourite-tracks",
+  favorites: "favourite-tracks",
+  "favourite-tracks": "favourite-tracks",
+  "favourite-albums": "favourite-albums",
+  "favorite-albums": "favourite-albums",
+  "favourite-artists": "favourite-artists",
+  "favorite-artists": "favourite-artists",
+};
+
+/**
+ * Parse the arguments for `snapshots`: nothing or `show`, `on [--at HH:MM]`,
+ * `off`, `now`, `forget`, `list [<playlist>]` and `diff <playlist> [<version>
+ * [<version>]]`. A `<playlist>` is an id or link, or `favourites`,
+ * `favourite-albums` or `favourite-artists` (with `--service <name>` when more
+ * than one service has that list).
+ *
+ * @throws {Error} on an unknown action or argument, or a bad value.
+ */
+export function parseSnapshotsArgs(argv: readonly string[]): SnapshotsArgs {
+  const [action, ...rest] = argv;
+  switch (action) {
+    case undefined:
+    case "show":
+    case "off":
+    case "now":
+    case "forget":
+      if (rest.length > 0) {
+        throw new Error(`snapshots ${action ?? "show"} takes no arguments`);
+      }
+      return { action: action ?? "show" };
+    case "on": {
+      let at: string | undefined;
+      for (let i = 0; i < rest.length; i += 1) {
+        if (rest[i] !== "--at") {
+          throw new Error(`Unknown argument: ${rest[i]}`);
+        }
+        at = optionValue(rest, i);
+        i += 1;
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(at)) {
+          throw new Error("--at must be a time such as 04:30");
+        }
+      }
+      return at === undefined ? { action } : { action, at };
+    }
+    case "list":
+    case "diff": {
+      let service: ServiceName | undefined;
+      const words: string[] = [];
+      for (let i = 0; i < rest.length; i += 1) {
+        if (rest[i] === "--service") {
+          const given = optionValue(rest, i);
+          if (!isServiceName(given)) {
+            throw new Error("--service must be qobuz, tidal or spotify");
+          }
+          service = given;
+          i += 1;
+        } else if (rest[i]?.startsWith("--")) {
+          throw new Error(`Unknown argument: ${rest[i]}`);
+        } else {
+          words.push(rest[i] as string);
+        }
+      }
+      const [which, ...versions] = words;
+      if (which === undefined) {
+        if (action === "diff") {
+          throw new Error("snapshots diff needs a playlist (an id or link) or favourites");
+        }
+        return { action };
+      }
+      const favourite = Object.hasOwn(FAVOURITE_WORDS, which) ? FAVOURITE_WORDS[which] : undefined;
+      let list: ListRef;
+      if (favourite !== undefined) {
+        list = service === undefined ? { kind: favourite } : { kind: favourite, service };
+      } else {
+        const id = parsePlaylistId(which);
+        if (id === undefined) {
+          throw new Error(`"${which}" is not a playlist id or link, nor favourites, favourite-albums or favourite-artists`);
+        }
+        if (service !== undefined) {
+          throw new Error("--service applies to the favourites lists; a playlist's id names its service");
+        }
+        list = { kind: "playlist", id };
+      }
+      if (action === "list") {
+        if (versions.length > 0) {
+          throw new Error("snapshots list takes one playlist");
+        }
+        return { action, list };
+      }
+      if (versions.length > 2) {
+        throw new Error("snapshots diff takes at most two versions");
+      }
+      const [from, to] = versions;
+      return { action, list, ...(from !== undefined && { from }), ...(to !== undefined && { to }) };
+    }
+    default:
+      throw new Error(`Unknown snapshots action: ${action} (show, on, off, now, forget, list, diff)`);
+  }
 }

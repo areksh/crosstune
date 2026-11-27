@@ -88,7 +88,7 @@
  *   crosstune notify add ntfy|gotify|discord|webhook <address> [--token <t>] [--header "Name: value"]...
  *   crosstune notify add desktop
  *   crosstune notify remove <id>
- *   crosstune notify events changes|failures|sign-in|conflicts|digest on|off
+ *   crosstune notify events changes|failures|sign-in|conflicts|digest|outside on|off
  *   crosstune notify test [<id>]
  *
  *   crosstune backup
@@ -102,6 +102,16 @@
  *       conflict). Only scheduled passes notify; an address or token is never
  *       shown again after it is added. `jobs create ... --notify
  *       failures|off` quiets one managed playlist.
+ *
+ *   crosstune snapshots [show]
+ *   crosstune snapshots on [--at HH:MM]
+ *   crosstune snapshots off | now | forget
+ *   crosstune snapshots list [<playlist> | favourites | favourite-albums | favourite-artists] [--service <name>]
+ *   crosstune snapshots diff <playlist | favourites ...> [<version> [<version>]] [--service <name>]
+ *       Versions of every playlist of yours and of each favourites list, kept
+ *       when one changed (read daily by `run-due` and `serve` when on; `now`
+ *       reads at once). Only reads the services. `list` and `diff` work
+ *       offline; a version is a date or a number counted back from the newest.
  *
  *   crosstune settings
  *   crosstune settings never add|remove [--artist | --track | --album] <term>...
@@ -281,6 +291,7 @@ import {
   parsePlaylistArgs,
   parseNotifyArgs,
   parseBackupArgs,
+  parseSnapshotsArgs,
   parseSettingsArgs,
   parseSimilarArgs,
   parseSplitArgs,
@@ -299,6 +310,7 @@ import {
   type JobsArgs,
   type NotifyArgs,
   type BackupArgs,
+  type SnapshotsArgs,
   type SettingsArgs,
 } from "./cli/args.js";
 import { clearCredentials } from "./cli/bundle-store.js";
@@ -524,6 +536,15 @@ import { digestOf, formatDigest } from "./jobs/digest.js";
 import { notifyAfterPass, onceWarned, type NotifyDeps } from "./notify/pass.js";
 import { send, type SendDeps } from "./notify/send.js";
 import { passFacts, standingAttention } from "./cli/pass-facts.js";
+import { onceWarned as onceWarnedRead } from "./settings/once-warned.js";
+import { fileSnapshotStore } from "./cli/snapshot-store.js";
+import { fileSnapshotsLock, fileSnapshotsState, forgetSnapshots } from "./cli/snapshots-state-store.js";
+import { readOnly, type CaptureClient } from "./snapshots/capture.js";
+import { diffVersions, formatDiff } from "./snapshots/diff.js";
+import { pickVersion, resolveList, rowLine, rowsOf, versionLines } from "./snapshots/list.js";
+import { captureNow, runSnapshots, type PassResult, type SnapshotsDeps, type SnapshotsMemo } from "./snapshots/pass.js";
+import { DEFAULT_SNAPSHOT_SCHEDULE, readSnapshotsConfig, snapshotsConfig, type SnapshotsConfig } from "./snapshots/settings.js";
+import { parseHistory as parseHistoryText } from "./features/history.js";
 import type { LinkConnect, LinksSummary } from "./sync/runner.js";
 import { linksService, type LinksService } from "./sync/service.js";
 import { signInListener, type SignInListener } from "./cli/sign-in-listener.js";
@@ -737,6 +758,13 @@ async function main(): Promise<void> {
   // `backup` shows or sets the scheduled backup; `backup now` signs in from what is saved.
   if (command === "backup") {
     await runBackupCommand(parseBackupArgs(args.slice(1)));
+    output.flush();
+    return;
+  }
+
+  // `snapshots` shows or sets the scheduled capture; `list` and `diff` read the files kept; `now` signs in from what is saved.
+  if (command === "snapshots") {
+    await runSnapshotsCommand(parseSnapshotsArgs(args.slice(1)));
     output.flush();
     return;
   }
@@ -1189,6 +1217,7 @@ function forgetService(service: ServiceName): void {
   // Nothing of it needs a sign-in any more: its flags would be told for ever.
   const global = fileGlobalStore(dir);
   global.save(unflag(global.load(), [service]));
+  forgetSnapshots(dir, service);
   const history = fileHistoryStore();
   const rewrite = (): number => {
     const { text, dropped } = forgetInHistoryText(history.read(), service);
@@ -1704,14 +1733,25 @@ async function runScheduledPass(
     summary.status,
     upkeepMemo,
   );
-  await notifyAfterPass(() => passFacts(configDir(), summary, linksRun, links, accounts), notifyDeps(links, accounts), summary.status);
+  const captured = await runSnapshots(snapshotsDeps(deps.connect, readScheduledSnapshotSettings), summary.status, snapshotsMemo);
+  const snapshotFacts = captured.at === undefined ? undefined : { at: captured.at, outside: captured.outside };
+  await notifyAfterPass(() => passFacts(configDir(), summary, linksRun, links, accounts, snapshotFacts), notifyDeps(links, accounts), summary.status);
   leaveHeartbeat(
     fileLastPass(configDir()),
     new Date(),
-    { status: summary.status, scheduled: enabledJobs > 0 || linksRun.enabled > 0 || backupIsSet() },
+    { status: summary.status, scheduled: enabledJobs > 0 || linksRun.enabled > 0 || backupIsSet() || snapshotsAreSet() },
     (line) => logger.warn(line),
   );
   return summary;
+}
+
+/** Whether scheduled snapshots are on: like the backup, read from the settings file alone. */
+function snapshotsAreSet(): boolean {
+  try {
+    return readScheduledSnapshotSettings().config !== undefined;
+  } catch {
+    return false;
+  }
 }
 
 /** Whether a scheduled backup is set: the settings file is the one thing an idle pass may read (ADR-0020). */
@@ -1866,6 +1906,204 @@ function notifyDeps(links: LinksService, accounts: Accounts): NotifyDeps {
   };
 }
 
+/** The snapshots settings, read at each use (a throw: an unreadable settings.json). */
+function readSnapshotSettings(): { config?: SnapshotsConfig; problems: string[] } {
+  return readSnapshotsConfig(fileSettings(configDir()).section("snapshots").read());
+}
+
+/** The snapshots settings for the scheduled pass: an unreadable settings.json is warned of once, not at every pass. */
+const readScheduledSnapshotSettings = onceWarnedRead(readSnapshotSettings, () => ({ problems: [] }));
+
+/** Kept for the life of the process: a failed capture is not retried every minute, and one runs at a time. */
+const snapshotsMemo: SnapshotsMemo = {};
+
+const warnedUnconnected = new Set<string>();
+
+/** The services with a saved sign-in, each connected as an unattended pass connects it and handed over as reads only. */
+async function connectedForSnapshots(connect: RunDueDeps["connect"]): Promise<CaptureClient[]> {
+  const clients: CaptureClient[] = [];
+  const unconnected = (service: ServiceName, why: string): void => {
+    if (!warnedUnconnected.has(service)) {
+      warnedUnconnected.add(service);
+      logger.warn(`Snapshots: ${labelOf(service)} was skipped (${why}).`);
+    }
+  };
+  for (const service of SERVICES.filter((candidate) => hasSavedSignIn(candidate))) {
+    try {
+      const result = await connect([service]);
+      if (result.ok) {
+        clients.push(readOnly(service, result.client as unknown as Omit<CaptureClient, "service">));
+        warnedUnconnected.delete(service);
+      } else {
+        unconnected(service, result.reason === "bundle-broken" ? "Qobuz changed its web player; crosstune needs updating" : "needs you to sign in again");
+      }
+    } catch (error) {
+      unconnected(service, errorMessage(error));
+    }
+  }
+  return clients;
+}
+
+function snapshotsDeps(connect: RunDueDeps["connect"], config: SnapshotsDeps["config"] = readSnapshotSettings): SnapshotsDeps {
+  const dir = configDir();
+  return {
+    config,
+    state: fileSnapshotsState(dir),
+    store: fileSnapshotStore(dir),
+    services: () => connectedForSnapshots(connect),
+    history: () => parseHistoryText(fileHistoryStore().read()).flatMap((record) => (record.type === "entry" ? [record] : [])),
+    lock: fileSnapshotsLock(dir),
+    now: () => new Date(),
+    warn: (line) => logger.warn(line),
+  };
+}
+
+/** What a capture found, as lines. */
+function describeCapture(result: PassResult): string[] {
+  const lines = result.outcomes.map((outcome) => {
+    const label = labelOf(outcome.service);
+    if (!outcome.ok) {
+      return `${label}: could not be read (${outcome.error ?? "unknown error"})`;
+    }
+    const failed = outcome.failed.length === 0 ? "" : `, ${count(outcome.failed.length, "list")} could not be kept`;
+    return `${label}: read ${count(outcome.read, "list")}, ${outcome.changed} changed, ${outcome.deleted} deleted${failed}`;
+  });
+  for (const list of result.outside) {
+    lines.push(`${list.name} ${list.deleted === true ? "was deleted" : "changed"} outside crosstune.`);
+  }
+  return lines;
+}
+
+/** `snapshots`: show the scheduled capture, switch it on or off, capture now, or read what is kept. */
+async function runSnapshotsCommand(args: SnapshotsArgs): Promise<void> {
+  const dir = configDir();
+  const section = fileSettings(dir).section("snapshots");
+  const store = fileSnapshotStore(dir);
+  const state = fileSnapshotsState(dir);
+  const entries = () => parseHistoryText(fileHistoryStore().read()).flatMap((record) => (record.type === "entry" ? [record] : []));
+  const histories = () =>
+    store.keys().flatMap((key) => {
+      try {
+        const history = store.load(key);
+        return history === undefined ? [] : [history];
+      } catch (error) {
+        logger.warn(errorMessage(error));
+        return [];
+      }
+    });
+  if (args.action === "show") {
+    const { config, problems } = readSnapshotsConfig(section.read());
+    const kept = state.load();
+    output.set("snapshots", config ?? null);
+    output.set("state", kept);
+    for (const problem of problems) {
+      logger.warn(`The snapshots settings are not usable: ${problem}`);
+    }
+    const lists = store.keys().length;
+    logger.info(config === undefined ? "Snapshots are off. Switch them on with: crosstune snapshots on" : `Snapshots are on: ${describeSchedule(config.schedule).replace(/^Daily/, "daily")}.`);
+    logger.info(`${count(lists, "list")} kept.`);
+    logger.info(kept.lastRunAt === undefined ? "No capture has run yet." : `Last captured ${kept.lastRunAt}`);
+    for (const [service, run] of Object.entries(kept.services)) {
+      logger.info(`  ${labelOf(service as ServiceName)}: ${run.ok ? `read ${count(run.read, "list")}, ${run.changed} changed, ${run.deleted} deleted` : `could not be read (${run.error ?? "unknown error"})`}`);
+    }
+    return;
+  }
+  if (args.action === "on") {
+    const current = readSnapshotsConfig(section.read()).config;
+    const at = args.at ?? current?.schedule.at ?? DEFAULT_SNAPSHOT_SCHEDULE.at;
+    const config = snapshotsConfig({ schedule: { every: "day", at } });
+    section.update(() => config);
+    output.set("snapshots", config);
+    logger.info(`Snapshots are on: ${describeSchedule(config.schedule).replace(/^Daily/, "daily")}. Every list of yours is read, and a version kept when it changed.`);
+    return;
+  }
+  if (args.action === "off") {
+    section.update(() => undefined);
+    const lists = store.keys().length;
+    logger.info(
+      lists === 0
+        ? "Snapshots are off."
+        : `Snapshots are off. The ${count(lists, "list")} kept stay on this computer; "crosstune snapshots forget" removes them.`,
+    );
+    return;
+  }
+  if (args.action === "forget") {
+    const lock = fileSnapshotsLock(dir)();
+    if (lock === undefined) {
+      throw new Error("A capture is already running.");
+    }
+    try {
+      forgetSnapshots(dir);
+    } finally {
+      lock.release();
+    }
+    logger.info("Every snapshot was removed.");
+    return;
+  }
+  if (args.action === "list") {
+    if (args.list === undefined) {
+      const rows = rowsOf(histories(), entries());
+      output.set("lists", rows);
+      for (const row of rows) {
+        logger.info(rowLine(row));
+      }
+      if (rows.length === 0) {
+        logger.info("Nothing is kept yet. Switch snapshots on with: crosstune snapshots on");
+      }
+      return;
+    }
+    const history = store.load(resolveList(args.list, store.keys()));
+    if (history === undefined) {
+      throw new Error("No versions of that list are kept.");
+    }
+    output.set("versions", history.versions);
+    logger.info(`${history.versions.at(-1)?.name ?? ""}: newest first, numbered back from the newest`);
+    for (const line of versionLines(history, entries())) {
+      logger.info(line);
+    }
+    return;
+  }
+  if (args.action === "diff") {
+    const history = store.load(resolveList(args.list, store.keys()));
+    if (history === undefined || history.versions.length < 2) {
+      throw new Error("Fewer than two versions of that list are kept: there is nothing to compare.");
+    }
+    const last = history.versions.length - 1;
+    const to = args.to === undefined ? last : pickVersion(history, args.to);
+    const from = args.from === undefined ? last - 1 : pickVersion(history, args.from);
+    const [before, after] = [history.versions[from], history.versions[to]];
+    if (before === undefined || after === undefined) {
+      throw new Error("No such version.");
+    }
+    const diff = diffVersions(before, after, history.songs);
+    output.set("diff", { from: before.at, to: after.at, ...diff });
+    logger.info(`${after.name}: ${before.at} -> ${after.at}`);
+    logger.info(formatDiff(diff));
+    return;
+  }
+  // now
+  if (readSnapshotsConfig(section.read()).config === undefined) {
+    throw new Error("Snapshots are off. Switch them on with: crosstune snapshots on");
+  }
+  const journal = openJournal("cli");
+  const connections = openConnections(journal);
+  const result = await captureNow(snapshotsDeps(connectThrough(connections)), snapshotsMemo);
+  if (result === undefined) {
+    throw new Error("A capture is already running.");
+  }
+  output.set("outcomes", result.outcomes);
+  output.set("outside", result.outside);
+  if (!result.ran) {
+    throw new Error("No music service is connected. Sign in with: crosstune login");
+  }
+  for (const line of describeCapture(result)) {
+    logger.info(line);
+  }
+  if (!result.outcomes.some((outcome) => outcome.ok)) {
+    process.exitCode = 1;
+  }
+}
+
 /** `backup`: show the scheduled backup, set it up, turn it off, or run it now. */
 async function runBackupCommand(args: BackupArgs): Promise<void> {
   const section = fileSettings().section("backup");
@@ -1927,7 +2165,7 @@ async function runBackupCommand(args: BackupArgs): Promise<void> {
 }
 
 /** How each event group is named on the command line and in its output. */
-const EVENT_LABELS: Record<EventName, string> = { changes: "changes", failures: "failures", signIn: "sign-in", conflicts: "conflicts", digest: "a weekly summary (Mondays)" };
+const EVENT_LABELS: Record<EventName, string> = { changes: "changes", failures: "failures", signIn: "sign-in", conflicts: "conflicts", digest: "a weekly summary (Mondays)", outside: "a playlist changed outside crosstune" };
 
 /** A channel as it may be shown: its type, host and id, never its address. */
 function channelLabel(channel: Channel): string {
@@ -3544,12 +3782,17 @@ function printUsage(): void {
       '  crosstune notify add ntfy|gotify|discord|webhook <address> [--token <t>] [--header "Name: value"]...',
       "  crosstune notify add desktop",
       "  crosstune notify remove <id>",
-      "  crosstune notify events changes|failures|sign-in|conflicts|digest on|off",
+      "  crosstune notify events changes|failures|sign-in|conflicts|digest|outside on|off",
       "  crosstune notify test [<id>]",
       "  crosstune backup",
       "  crosstune backup set [--dir <folder>] [--keep N] [--every day|week] [--at HH:MM] [--weekday 0-6]",
       "  crosstune backup off",
       "  crosstune backup now",
+      "  crosstune snapshots [show]",
+      "  crosstune snapshots on [--at HH:MM]",
+      "  crosstune snapshots off | now | forget",
+      "  crosstune snapshots list [<playlist> | favourites | favourite-albums | favourite-artists] [--service <name>]",
+      "  crosstune snapshots diff <playlist | favourites ...> [<version> [<version>]] [--service <name>]",
       "  crosstune settings",
       "  crosstune settings never add|remove [--artist | --track | --album] <term>...",
       "  crosstune settings never clear",
