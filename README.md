@@ -738,7 +738,9 @@ way; entries that match nothing are listed, and so is one whose search failed
 ("(could not be looked up)"), while the rest carry on. Like `deduplicate`, `import` only resolves and **reports** unless
 `--apply` is given. Restoring a backup adds each playlist's songs in order
 (repeats included), reads the playlist back, and reports how many arrived and
-which songs did not (a song the service no longer offers, say).
+which songs did not (a song the service no longer offers, say). A backup holds
+the songs of the playlists you own or share in; one you only follow is listed
+by name, not restored, and counted in the report.
 
 **A scheduled backup.** crosstune can write that backup for you, for every
 service you are signed in to, into a folder on this computer:
@@ -753,20 +755,41 @@ npm run dev -- backup off                  # stop; the files stay where they are
 
 It runs after the jobs and links of a scheduled pass (`run-due`, or the ticker
 in `serve`), once a day at 04:00 unless you say otherwise, and at the next pass
-if the computer was off at the time. There is one file per service per day,
-`crosstune-<service>-YYYY-MM-DD.json` (by the UTC date), the same file
-`export --account` writes and `import --account` restores, now with each
-playlist's description and visibility. A backup that is the same as the newest
-file of its service (apart from its timestamp) is not written. The newest 14 of
-each service are kept (1 to 365); older ones are removed only when a new one is
-written, and only files named like these. A file is written whole or not at all,
-owner-only (0600), in a folder made private (0700). It only reads your
-accounts. A service that could not be reached is told in the result and does not
-stop the others: a backup in which only some services failed counts as done for
+if the computer was off at the time. Changing the schedule moves the next run to
+it (after a failure, a retry that comes sooner is kept). There is one file per
+service per day, `crosstune-<service>-YYYY-MM-DD.json` (by the UTC date), the
+same file `export --account` writes and `import --account` restores.
+
+A backup holds your favourite tracks, albums and artists, and the playlists you
+own or share in (collaborative ones), each with its songs in order, its
+description and, where the service says, whether it is public. Playlists you
+only follow are listed by name, and a restore leaves them out and says how many.
+It does not hold when each favourite was added (so a restore cannot put back
+the order you added them in), covers, or whether a playlist is collaborative;
+nor Spotify's visibility, which its reads do not tell, so Spotify playlists
+restore private. The files are plain JSON, not encrypted: they hold your private
+playlists' names and descriptions and your account's id, so a folder that a
+sync service copies sends them off this computer.
+
+A backup that is the same as the newest file of its service (apart from its
+timestamp) is not written. The newest 14 of each service are kept (1 to 365);
+older ones are removed only when a new one is written, only files named like
+these, and never the one just written (one dated after today, from a clock that
+ran ahead, goes first). A file is written whole or not at all, owner-only
+(0600). The folder is made, private (0700), if it is not there, but its parent
+must exist: a folder on a disk that is not connected is an error, not a new
+folder where the disk would be. Each file names its account, and a folder holds
+the backups of one account per service: after you sign in to another account,
+that service's backup fails with "This folder holds another TIDAL account's
+backups; choose another folder for this account." It only reads your accounts.
+A service that could not be reached is told in the result and does not stop the
+others: a backup in which only some services failed counts as done for
 scheduling, and only one in which all failed is tried again, with the back-off
-managed playlists use. A failure is one standing notice of the *failures* group
-(see [Notifications](#notifications)). What it last did and when it is next due
-is kept in `upkeep-state.json`.
+managed playlists use. A failure is told once it has happened twice in a row, as
+one standing notice of the *failures* group (see
+[Notifications](#notifications)): for the whole backup, or naming the services
+whose backup failed while the others worked. What it last did and when it is
+next due is kept in `upkeep-state.json`.
 
 **From Spotify:** export the playlist with [Exportify](https://exportify.net)
 and import the CSV into favourite tracks or a playlist. Its header ("Track
@@ -1318,7 +1341,7 @@ the write's `"result"`.
 | `remove-artists` | `artists`, `problems`, `playlists` (each with its `hits`), `includeGuests`, `toRemove`, `applied`, `removed`, `reports` |
 | `upgrade` | `source`, `plan`, `changes`, `applied`, `result` |
 | `import` | `file`, `target`, `format` (as read: a CSV may be `spotify`), `plan` (each matched item has `via`: `id`, `isrc` or `search`; `toCheck` holds the title-only lines with their `options`), `counts`, `applied`, `result` (`written`, and `skipped`: lines to check left out); restoring a backup: `file`, `target`, `backup`, `applied`, `result` |
-| `export` (needs `--out` or `--out-dir`) | `source`, `format`, then `kind`, `count` and `out`; or a backup's `favourites` and `playlists` counts; or, for `--all-playlists`, `outDir` and `files` |
+| `export` (needs `--out` or `--out-dir`) | `source`, `format`, then `kind`, `count` and `out`; or a backup's `favourites`, `playlists` and `followed` counts; or, for `--all-playlists`, `outDir` and `files` |
 | `similar-artists` | `source`, `plan`, `trackIds`, `applied`, `result` |
 | `new-releases` | `plan`, `applied`, `result` |
 | `word-play`, `combine` | `plan`, `name`, `trackIds`, `applied`, `result` |

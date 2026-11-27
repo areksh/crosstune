@@ -17,10 +17,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it at once, `backup off` or *Turn off* stops it and leaves the files. One file
   per service per day, `crosstune-<service>-YYYY-MM-DD.json`, in the format
   `export --account` writes and `import --account` restores, written whole and
-  owner-only; one that equals the newest is not written, the newest 14 are kept
-  (1 to 365), and a failure is told once as a standing notice. Backups now also
-  hold each playlist's description and visibility, and restoring puts them back.
-  ADR-0020.
+  owner-only (plain JSON with your private playlists' names and your account's
+  id, so a synced folder copies them off the computer); one that equals the
+  newest is not written, the newest 14 are kept (1 to 365), never removing the
+  one just written, and a failure is told once it has happened twice in a row,
+  as a standing notice for the whole backup or naming the services that failed.
+  The folder's parent must exist (a disk that is not connected is an error),
+  and a folder holds one account of each service: each file names its account,
+  and another account's backup into it fails with a message. Changing the
+  schedule moves the next run. Backups now also hold each playlist's
+  description and visibility, and restoring puts them back; not held are when
+  each favourite was added, covers, whether a playlist is collaborative, and
+  Spotify's visibility (Spotify playlists restore private). ADR-0020.
 - **Split**: turn one playlist, or your favourites, into several new playlists
   -- by decade, by genre, by the artists with the most songs (the rest in one
   "Other artists" playlist, or left out), by the year a song was added, by
@@ -554,6 +562,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A whole-account backup (`export --account`, the page's export, and now the
+  scheduled backup) of Spotify failed outright when you followed a playlist of
+  someone else's: it read the songs of every playlist the service listed, and
+  Spotify does not let another user's playlist be read. A backup now reads only
+  the playlists you own or share in, lists the ones you only follow by name
+  (under `followed`), and a restore leaves those out and says how many.
+- Restoring a TIDAL or Spotify backup restored no favourite artist: a backup's
+  artists were read with the reader for plain files, which takes only Qobuz's
+  ids. They are read as its tracks are, so every service's come back.
 - `--keep last-added` (and `first-added`) could not choose between two copies
   of the same track in a playlist: the plan named the keeper by track id, which
   both copies share, so the first copy was always kept (a playlist of Roads,

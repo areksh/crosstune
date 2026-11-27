@@ -2479,9 +2479,13 @@
           </p>
           <h3 class="settings-head">Scheduled backup</h3>
           <p class="hint">
-            crosstune can write a backup of your favourites and playlists on each
-            service into a folder on this computer, on a schedule. It only reads
-            your accounts. The files restore with Import.
+            crosstune can write a backup of your favourites and your own and shared
+            playlists on each service into a folder on this computer, on a
+            schedule; playlists you only follow are listed by name. It only reads
+            your accounts. The files restore with Import. They are plain JSON
+            with your private playlists' names and your account's id, so a synced
+            folder copies them off this computer. One folder holds one account of
+            each service, and its parent folder must exist.
           </p>
           <p id="backup-error" class="error" hidden></p>
           <ul id="backup-problems" class="error" hidden></ul>
