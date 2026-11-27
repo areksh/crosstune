@@ -1860,7 +1860,7 @@ function notifyDeps(links: LinksService, accounts: Accounts): NotifyDeps {
     config: readNotifyConfig,
     state: {
       load: () => fileNotifyState(configDir()).load(),
-      save: (state) => fileNotifyState(configDir()).save(state),
+      update: (change) => fileNotifyState(configDir()).update(change),
     },
     send: (channels, message) => send(channels, message, realSendDeps()),
     now: () => new Date(),

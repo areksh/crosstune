@@ -339,5 +339,11 @@ export interface NotifyStore {
 export interface NotifyStateStore {
   /** `{ sent: {} }` when the file is missing or unreadable. */
   load(): NotifyState;
-  save(state: NotifyState): void;
+  /**
+   * Apply `change` to the state as it is now and keep the result, atomically:
+   * no other process changes it in between (the file store holds a lock
+   * across the read and the write). Answers the state kept.
+   * @throws when that cannot be done safely (the lock is held too long).
+   */
+  update(change: (state: NotifyState) => NotifyState): NotifyState;
 }

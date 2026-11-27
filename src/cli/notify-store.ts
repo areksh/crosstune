@@ -11,6 +11,7 @@ import { dirname, join } from "node:path";
 import { readNotify, type NotifyConfig } from "../notify/model.js";
 import type { NotifyState, NotifyStateStore, NotifyStore } from "../notify/model.js";
 import { configDir } from "./config-dir.js";
+import { withLockSync, type SyncLockOptions } from "./file-lock.js";
 import { fileSettings } from "./settings-store.js";
 
 export type { NotifyState, NotifyStateStore, NotifyStore };
@@ -58,21 +59,34 @@ function readState(raw: unknown): NotifyState {
   return { sent, ...digest };
 }
 
-export function fileNotifyState(dir: string = configDir()): NotifyStateStore {
+/**
+ * `update` re-reads the file and writes the change under a lock file, as the
+ * settings and the run log do, so two processes (the `serve` ticker beside a
+ * cron `run-due`) cannot both act on what they read before the other wrote.
+ */
+export function fileNotifyState(dir: string = configDir(), lockOptions: SyncLockOptions = {}): NotifyStateStore {
   const path = join(dir, "notify-state.json");
+  const load = (): NotifyState => {
+    try {
+      return readState(JSON.parse(readFileSync(path, "utf8")));
+    } catch {
+      return { sent: {} };
+    }
+  };
   return {
-    load: () => {
-      try {
-        return readState(JSON.parse(readFileSync(path, "utf8")));
-      } catch {
-        return { sent: {} };
-      }
-    },
-    save: (state) => {
+    load,
+    update: (change) => {
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-      const temporary = `${path}.${process.pid}.tmp`;
-      writeFileSync(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-      renameSync(temporary, path);
+      return withLockSync(`${path}.lock`, () => {
+        const current = load();
+        const next = change(current);
+        if (JSON.stringify(next) !== JSON.stringify(current)) {
+          const temporary = `${path}.${process.pid}.tmp`;
+          writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+          renameSync(temporary, path);
+        }
+        return next;
+      }, lockOptions);
     },
   };
 }

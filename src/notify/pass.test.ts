@@ -1,4 +1,11 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { describe, expect, it, vi } from "vitest";
+
+import { tryAcquireLock } from "../cli/file-lock.js";
+import { fileNotifyState } from "../cli/notify-store.js";
 
 import type { RunResultSummary } from "../jobs/model.js";
 import type { RunSummary } from "../jobs/run-due.js";
@@ -35,15 +42,16 @@ function facts(overrides: Partial<PassFacts> = {}): PassFacts {
 
 function setup(channels: Channel[], state: NotifyState = { sent: {} }) {
   const config: NotifyConfig = { ...DEFAULT_NOTIFY, channels, events: { ...DEFAULT_NOTIFY.events } };
+  let stored = state;
   const deps = {
     config: vi.fn(() => ({ config, problems: [] as string[] })),
-    state: { load: vi.fn(() => state), save: vi.fn() },
+    state: { load: vi.fn(() => stored), update: vi.fn((change: (state: NotifyState) => NotifyState) => (stored = change(stored))) },
     send: vi.fn(async (list: readonly Channel[]) => list.map((c) => ({ id: c.id, name: `name ${c.id}`, ok: true }))),
     now: () => NOW,
     warn: vi.fn(),
     platform: "linux" as NodeJS.Platform,
   };
-  return { deps: deps as unknown as NotifyDeps & typeof deps };
+  return { deps: deps as unknown as NotifyDeps & typeof deps, stored: () => stored };
 }
 
 const withChange = (): PassFacts =>
@@ -60,7 +68,7 @@ describe("notifyAfterPass", () => {
     const { deps } = setup([]);
     expect(await notifyAfterPass(() => withChange(), deps)).toEqual({ sent: 0, results: [] });
     expect(deps.send).not.toHaveBeenCalled();
-    expect(deps.state.save).not.toHaveBeenCalled();
+    expect(deps.state.update).not.toHaveBeenCalled();
     expect(deps.state.load).not.toHaveBeenCalled();
   });
 
@@ -80,7 +88,7 @@ describe("notifyAfterPass", () => {
     expect(deps.warn).toHaveBeenCalledTimes(1);
     expect(deps.warn).toHaveBeenCalledWith("Notifications skipped: links.json cannot be read");
     expect(deps.send).not.toHaveBeenCalled();
-    expect(deps.state.save).not.toHaveBeenCalled();
+    expect(deps.state.update).not.toHaveBeenCalled();
   });
 
   it("sends one message for a pass with changes", async () => {
@@ -89,22 +97,22 @@ describe("notifyAfterPass", () => {
     expect(deps.send).toHaveBeenCalledTimes(1);
     expect(deps.send.mock.calls[0]![0]).toEqual([ntfy, webhook]);
     expect(deps.send.mock.calls[0]![1].body).toContain("Fresh");
-    expect(deps.state.save).not.toHaveBeenCalled();
+    expect(deps.state.update).not.toHaveBeenCalled();
     expect(out.sent).toBe(2);
   });
 
   it("remembers a standing notice once a channel took it", async () => {
-    const { deps } = setup([ntfy]);
+    const { deps, stored } = setup([ntfy]);
     await notifyAfterPass(() => withConflict(), deps);
-    expect(deps.state.save).toHaveBeenCalledTimes(1);
-    expect(Object.keys(deps.state.save.mock.calls[0]![0].sent)).toEqual(["conflict:l1"]);
+    expect(deps.state.update).toHaveBeenCalledTimes(1);
+    expect(Object.keys(stored().sent)).toEqual(["conflict:l1"]);
   });
 
   it("remembers it as due again in an hour when every channel failed, and warns per channel", async () => {
-    const { deps } = setup([ntfy]);
+    const { deps, stored } = setup([ntfy]);
     deps.send.mockResolvedValue([{ id: ntfy.id, name: "ntfy at ntfy.sh (1)", ok: false, error: "HTTP 500" }]);
     const out = await notifyAfterPass(() => withConflict(), deps);
-    expect(deps.state.save).toHaveBeenCalledWith({
+    expect(stored()).toEqual({
       sent: { "conflict:l1": { at: new Date(NOW.getTime() - REMIND_MS + RETRY_MS).toISOString(), name: "Mix" } },
     });
     expect(deps.warn).toHaveBeenCalledWith("Could not notify ntfy at ntfy.sh (1): HTTP 500");
@@ -118,7 +126,7 @@ describe("notifyAfterPass", () => {
       { id: webhook.id, name: "n2", ok: true },
     ]);
     const out = await notifyAfterPass(() => withConflict(), deps);
-    expect(deps.state.save).toHaveBeenCalledTimes(1);
+    expect(deps.state.update).toHaveBeenCalledTimes(1);
     expect(deps.warn).toHaveBeenCalledTimes(1);
     expect(out.sent).toBe(1);
   });
@@ -141,7 +149,7 @@ describe("notifyAfterPass", () => {
     expect(deps.warn).toHaveBeenCalledWith("Could not notify: boom");
 
     const second = setup([ntfy]);
-    second.deps.state.save.mockImplementation(() => {
+    second.deps.state.update.mockImplementation(() => {
       throw new Error("disk full");
     });
     await expect(notifyAfterPass(() => withConflict(), second.deps)).resolves.toBeDefined();
@@ -149,10 +157,11 @@ describe("notifyAfterPass", () => {
   });
 
   it("forgets a settled problem even when there is nothing to send", async () => {
-    const { deps } = setup([ntfy], { sent: { "conflict:l1": { at: NOW.toISOString() } } });
+    const { deps, stored } = setup([ntfy], { sent: { "conflict:l1": { at: NOW.toISOString() } } });
     await notifyAfterPass(() => facts(), deps);
     expect(deps.send).not.toHaveBeenCalled();
-    expect(deps.state.save).toHaveBeenCalledWith({ sent: {} });
+    expect(deps.state.update).toHaveBeenCalledTimes(1);
+    expect(stored()).toEqual({ sent: {} });
   });
 
   it("counts a partial run as having run, so a recovered job is told", async () => {
@@ -195,7 +204,7 @@ describe("notifyAfterPass", () => {
     const { deps } = setup([ntfy], { sent });
     await notifyAfterPass(() => facts({ jobs }), deps);
     expect(deps.send).not.toHaveBeenCalled();
-    expect(deps.state.save).not.toHaveBeenCalled();
+    expect(deps.state.update).not.toHaveBeenCalled();
   });
 
   it("leaves out a desktop channel that cannot deliver here, before anything else", async () => {
@@ -205,7 +214,7 @@ describe("notifyAfterPass", () => {
     expect(await notifyAfterPass(gather, alone.deps)).toEqual({ sent: 0, results: [] });
     expect(gather).not.toHaveBeenCalled();
     expect(alone.deps.state.load).not.toHaveBeenCalled();
-    expect(alone.deps.state.save).not.toHaveBeenCalled();
+    expect(alone.deps.state.update).not.toHaveBeenCalled();
     expect(alone.deps.send).not.toHaveBeenCalled();
 
     const both = setup([desktop, ntfy]);
@@ -216,6 +225,45 @@ describe("notifyAfterPass", () => {
     const linux = setup([desktop]);
     await notifyAfterPass(() => withConflict(), linux.deps);
     expect(linux.deps.send.mock.calls[0]![0]).toEqual([desktop]);
+  });
+});
+
+describe("notifyAfterPass beside another process", () => {
+  it("keeps a digest stamp another process made while the pass's own message was being sent", async () => {
+    const { deps, stored } = setup([ntfy], { sent: {}, digestAt: "2026-11-23T08:00:00.000Z" });
+    deps.send.mockImplementation(async (list: readonly Channel[]) => {
+      // Meanwhile, another process sends the weekly summary and stamps it.
+      deps.state.update((state) => ({ ...state, digestAt: "2026-11-30T08:00:00.000Z", digestTriedAt: "2026-11-30T08:01:00.000Z" }));
+      return list.map((c) => ({ id: c.id, name: `name ${c.id}`, ok: true }));
+    });
+    await notifyAfterPass(() => withConflict(), deps);
+    expect(stored()).toEqual({
+      sent: { "conflict:l1": { at: NOW.toISOString(), name: "Mix" } },
+      digestAt: "2026-11-30T08:00:00.000Z",
+      digestTriedAt: "2026-11-30T08:01:00.000Z",
+    });
+  });
+
+  it("warns and sends no summary when the state's lock cannot be taken", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "crosstune-notify-pass-"));
+    try {
+      const store = fileNotifyState(dir, { waitMs: 50, pause: () => {} });
+      store.update(() => ({ sent: {}, digestAt: "2026-11-23T08:00:00.000Z" }));
+      const held = tryAcquireLock(join(dir, "notify-state.json.lock"));
+      const { deps } = setup([ntfy]);
+      const digest = vi.fn(() => ({ records: [], linked: new Set<string>(), attention: ["Qobuz needs you to sign in again."] }));
+      const local = { ...deps, state: store, now: () => new Date(2026, 10, 30, 8, 5), digest };
+      deps.config.mockReturnValue({ config: { ...DEFAULT_NOTIFY, channels: [ntfy], events: { ...DEFAULT_NOTIFY.events, digest: true } }, problems: [] });
+      await expect(notifyAfterPass(() => facts(), local)).resolves.toEqual({ sent: 0, results: [] });
+      expect(deps.send).not.toHaveBeenCalled();
+      expect(digest).not.toHaveBeenCalled();
+      expect(deps.warn).toHaveBeenCalledTimes(1);
+      expect(deps.warn.mock.calls[0]![0]).toMatch(/^The weekly summary was skipped: .*being written by another crosstune process/);
+      held?.release();
+      expect(store.load()).toEqual({ sent: {}, digestAt: "2026-11-23T08:00:00.000Z" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -265,8 +313,9 @@ function passes(channels: Channel[] = [ntfy]) {
     config: () => ({ config: { ...DEFAULT_NOTIFY, channels, events: { ...DEFAULT_NOTIFY.events } }, problems: [] }),
     state: {
       load: () => structuredClone(stored),
-      save: (state) => {
-        stored = structuredClone(state);
+      update: (change) => {
+        stored = structuredClone(change(structuredClone(stored)));
+        return structuredClone(stored);
       },
     },
     send: async (list, message) => {
@@ -383,7 +432,7 @@ describe("notifyAfterPass: the weekly digest", () => {
     let clock = at(11, 24, 10, 0);
     let state: NotifyState = { sent: {} };
     const config: NotifyConfig = { ...DEFAULT_NOTIFY, channels: [ntfy], events: { ...DEFAULT_NOTIFY.events } };
-    const control = { channelUp: true, empty: false, digestThrows: false };
+    const control = { channelUp: true, empty: false, digestThrows: false, attention: ["Mix: the copies disagree."] };
     const sentTitles: string[] = [];
     const warn = vi.fn();
     const digest = vi.fn(() => {
@@ -391,12 +440,15 @@ describe("notifyAfterPass: the weekly digest", () => {
         throw new Error("run log cannot be read");
       }
       const when = new Date(clock.getTime() - 24 * 60 * 60 * 1000).toISOString();
+      // A pass long before the period, so the log reaches back over all of it (no "since" in the title).
+      const before = new Date(clock.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
+      const old = { at: before, jobId: "j0", jobName: "Old", durationMs: 1, result: { at: before, status: "ok" as const, added: 0, removed: 0, dismissed: 0, notes: [] } };
       return {
         records: control.empty
-          ? []
-          : [{ at: when, jobId: "j1", jobName: "Fresh", durationMs: 1, result: { at: when, status: "ok" as const, added: 2, removed: 0, dismissed: 0, notes: [] } }],
+          ? [old]
+          : [old, { at: when, jobId: "j1", jobName: "Fresh", durationMs: 1, result: { at: when, status: "ok" as const, added: 2, removed: 0, dismissed: 0, notes: [] } }],
         linked: new Set<string>(),
-        attention: ["Mix: the copies disagree."],
+        attention: control.attention,
       };
     });
     const send = vi.fn(async (list: readonly Channel[], message: Message) => {
@@ -405,7 +457,13 @@ describe("notifyAfterPass: the weekly digest", () => {
     });
     const deps: NotifyDeps = {
       config: () => ({ config, problems: [] }),
-      state: { load: () => structuredClone(state), save: (next) => void (state = structuredClone(next)) },
+      state: {
+        load: () => structuredClone(state),
+        update: (change) => {
+          state = structuredClone(change(structuredClone(state)));
+          return structuredClone(state);
+        },
+      },
       send,
       now: () => clock,
       warn,
@@ -479,12 +537,15 @@ describe("notifyAfterPass: the weekly digest", () => {
     expect(t.state().digestAt).toBe(slot(12, 7));
     expect(t.state().digestTriedAt).toBeUndefined();
 
-    // A week with an empty log: stamped, nothing sent.
+    // An empty week with nothing needing attention: stamped, nothing sent.
     t.control.empty = true;
+    t.control.attention = [];
     await t.pass(at(12, 14, 8, 5));
     expect(t.sentTitles).toHaveLength(4);
     expect(t.state().digestAt).toBe(slot(12, 14));
+    expect(t.state().digestTriedAt).toBeUndefined();
     t.control.empty = false;
+    t.control.attention = ["Mix: the copies disagree."];
 
     // Switched off: the stamp is cleared. On again mid-week: noted, nothing until Monday.
     t.config.events.digest = false;
@@ -513,12 +574,97 @@ describe("notifyAfterPass: the weekly digest", () => {
     expect(t.sentTitles).toHaveLength(6);
     expect(t.state().digestAt).toBe(slot(12, 28));
 
-    // The digest step throwing: the pass's own result comes back, and a warning is given.
+    // The digest step throwing: the pass's own result comes back, and a warning is given; the claim stays.
     t.control.digestThrows = true;
     const result = await t.pass(at(1 + 12, 4, 8, 5), () => withChange());
     expect(result.sent).toBe(1);
     expect(t.warn).toHaveBeenCalledWith("The weekly summary was skipped: run log cannot be read");
     expect(t.state().digestAt).toBe(slot(12, 28));
+    expect(t.state().digestTriedAt).toBe(at(1 + 12, 4, 8, 5).toISOString());
+    t.control.digestThrows = false;
+
+    // An empty week with something needing attention (a sign-in failure writes no run record): sent, saying so.
+    t.control.empty = true;
+    await t.pass(at(1 + 12, 11, 8, 5));
+    expect(t.sentTitles).toHaveLength(8);
+    expect(t.send.mock.calls.at(-1)![1]).toEqual({
+      title: DIGEST_TITLE,
+      body: "No scheduled pass ran in the last 7 days.\nNeeds attention:\n- Mix: the copies disagree.",
+      urgent: false,
+    });
+    expect(t.state().digestAt).toBe(slot(1 + 12, 11));
+    expect(t.state().digestTriedAt).toBeUndefined();
+  });
+
+  it("sends one digest when two passes overlap, however slow the send", async () => {
+    const t = rig();
+    t.config.events.digest = true;
+    await t.pass(at(11, 24, 10, 0));
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    t.send.mockImplementation(async (list: readonly Channel[], message: Message) => {
+      t.sentTitles.push(message.title);
+      await gate;
+      return list.map((c) => ({ id: c.id, name: `name ${c.id}`, ok: true }));
+    });
+    const first = t.pass(at(11, 30, 8, 5));
+    const second = t.pass(at(11, 30, 8, 5));
+    await Promise.resolve();
+    release();
+    await Promise.all([first, second]);
+    expect(t.sentTitles).toEqual([DIGEST_TITLE]);
+    expect(t.digest).toHaveBeenCalledTimes(1);
+    expect(t.state().digestAt).toBe(slot(11, 30));
+    expect(t.state().digestTriedAt).toBeUndefined();
+  });
+
+  it("warns once when the digest cannot be gathered, and does not try again within the hour", async () => {
+    const t = rig();
+    t.config.events.digest = true;
+    await t.pass(at(11, 24, 10, 0));
+    t.control.digestThrows = true;
+    for (let minute = 5; minute < 65; minute += 1) {
+      await t.pass(new Date(at(11, 30, 8, 0).getTime() + minute * MINUTE));
+    }
+    expect(t.digest).toHaveBeenCalledTimes(1);
+    expect(t.warn.mock.calls.filter(([line]) => String(line).startsWith("The weekly summary"))).toEqual([
+      ["The weekly summary was skipped: run log cannot be read"],
+    ]);
+    await t.pass(at(11, 30, 9, 6));
+    expect(t.digest).toHaveBeenCalledTimes(2);
+    t.control.digestThrows = false;
+    await t.pass(at(11, 30, 10, 7));
+    expect(t.sentTitles).toEqual([DIGEST_TITLE]);
+    expect(t.state().digestAt).toBe(slot(11, 30));
+  });
+
+  it("forgets the stamp when switched off with no channel, so a channel added later notes and sends nothing at once", async () => {
+    const t = rig();
+    t.config.events.digest = true;
+    await t.pass(at(11, 24, 10, 0));
+    await t.pass(at(11, 30, 8, 5));
+    expect(t.sentTitles).toEqual([DIGEST_TITLE]);
+
+    // The channels removed, then the event switched off.
+    const channels = [...t.config.channels];
+    t.config.channels.length = 0;
+    await t.pass(at(12, 1, 10, 0));
+    expect(t.state().digestAt).toBe(slot(11, 30));
+    t.config.events.digest = false;
+    await t.pass(at(12, 2, 10, 0));
+    expect(t.state().digestAt).toBeUndefined();
+    expect(t.state().digestTriedAt).toBeUndefined();
+
+    // On again, still with no channel; weeks later a channel is added.
+    t.config.events.digest = true;
+    await t.pass(at(12, 3, 10, 0));
+    t.config.channels.push(...channels);
+    await t.pass(at(12, 16, 10, 0));
+    expect(t.state().digestAt).toBe(at(12, 16, 10, 0).toISOString());
+    expect(t.sentTitles).toEqual([DIGEST_TITLE]);
+    expect(t.digest).toHaveBeenCalledTimes(1);
   });
 
   it("is never asked for without a digest dependency or a channel", async () => {

@@ -4,7 +4,7 @@
  * The summary itself is `src/jobs/digest.ts`.
  */
 
-import { quietLine, rowLine, totalsLine, type Digest } from "../jobs/digest.js";
+import { localDay, noPassLine, quietLine, rowLine, totalsLine, type Digest } from "../jobs/digest.js";
 import type { Message } from "./message.js";
 
 /** Monday, as `Date#getDay` counts it. */
@@ -35,12 +35,29 @@ export function digestDue(now: Date, state: { digestAt?: string }): "send" | "no
   return digestSlot(now).getTime() > at ? "send" : "wait";
 }
 
-/** The weekly message; undefined when no pass ran in the period. Names and counts only. */
+/**
+ * The weekly message; undefined only when no pass ran in the period and
+ * nothing needs attention. What needs attention comes first (a channel cuts a
+ * long body from the end), then the rows, the quiet line and the totals; with
+ * no pass, a line saying so comes before it instead. Names and counts only.
+ */
 export function digestMessage(digest: Digest, attention: readonly string[]): Message | undefined {
-  if (digest.totals.passes === 0) {
+  const ran = digest.totals.passes > 0;
+  if (!ran && attention.length === 0) {
     return undefined;
   }
-  const lines = digest.rows.slice(0, MAX_DIGEST_ROWS).map((row) => `${row.name}: ${rowLine(row)}`);
+  const needs: string[] = [];
+  if (attention.length > 0) {
+    needs.push("Needs attention:", ...attention.slice(0, MAX_DIGEST_ATTENTION).map((line) => `- ${line}`));
+    if (attention.length > MAX_DIGEST_ATTENTION) {
+      needs.push(`and ${attention.length - MAX_DIGEST_ATTENTION} more`);
+    }
+  }
+  const title = `crosstune: ${digest.since !== undefined ? `since ${localDay(digest.since)}` : digest.days === 1 ? "the last day" : `the last ${digest.days} days`}`;
+  if (!ran) {
+    return { title, body: [noPassLine(digest), ...needs].join("\n"), urgent: false };
+  }
+  const lines = [...needs, ...digest.rows.slice(0, MAX_DIGEST_ROWS).map((row) => `${row.name}: ${rowLine(row)}`)];
   if (digest.rows.length > MAX_DIGEST_ROWS) {
     lines.push(`and ${digest.rows.length - MAX_DIGEST_ROWS} more`);
   }
@@ -48,11 +65,5 @@ export function digestMessage(digest: Digest, attention: readonly string[]): Mes
     lines.push(quietLine(digest));
   }
   lines.push(totalsLine(digest));
-  if (attention.length > 0) {
-    lines.push("Needs attention:", ...attention.slice(0, MAX_DIGEST_ATTENTION).map((line) => `- ${line}`));
-    if (attention.length > MAX_DIGEST_ATTENTION) {
-      lines.push(`and ${attention.length - MAX_DIGEST_ATTENTION} more`);
-    }
-  }
-  return { title: `crosstune: ${digest.days === 1 ? "the last day" : `the last ${digest.days} days`}`, body: lines.join("\n"), urgent: false };
+  return { title, body: lines.join("\n"), urgent: false };
 }

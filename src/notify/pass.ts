@@ -39,16 +39,12 @@ const NOTHING = { sent: 0, results: [] as SendResult[] };
 const FAILING = "failing:";
 const PAUSED = "paused:";
 
-function sameState(a: NotifyState, b: NotifyState): boolean {
-  return JSON.stringify(a.sent) === JSON.stringify(b.sent) && a.digestAt === b.digestAt && a.digestTriedAt === b.digestTriedAt;
-}
-
-/** `next` with the digest's own fields as `before` had them: the pass's own step never changes them. */
-function keepDigest(before: NotifyState, next: NotifyState): NotifyState {
+/** `state` with the digest's two fields set to these (undefined leaves one out) and `sent` as it is. */
+function withDigest(state: NotifyState, digestAt: string | undefined, digestTriedAt?: string): NotifyState {
   return {
-    sent: next.sent,
-    ...(before.digestAt !== undefined && { digestAt: before.digestAt }),
-    ...(before.digestTriedAt !== undefined && { digestTriedAt: before.digestTriedAt }),
+    sent: state.sent,
+    ...(digestAt !== undefined && { digestAt }),
+    ...(digestTriedAt !== undefined && { digestTriedAt }),
   };
 }
 
@@ -89,11 +85,17 @@ export async function notifyAfterPass(
     return NOTHING;
   }
   const channels = deliverable(config.channels, deps.platform);
+  if (!config.events.digest) {
+    // Before the channels: a stamp left from before must not send at once when a channel is added later.
+    forgetDigest(deps);
+  }
   if (channels.length === 0) {
     return NOTHING;
   }
   const own = await tellOwn(facts, deps, config, channels);
-  await tellDigest(deps, config, channels);
+  if (config.events.digest) {
+    await tellDigest(deps, channels);
+  }
   return own;
 }
 
@@ -127,12 +129,15 @@ async function tellOwn(
     }
     const now = deps.now();
     const outbox = toSend(noticesOf(passFacts), config.events, before, now, ranOk, known);
+    // Only `sent` is this step's: it is put into the state as it is by then, whatever else changed meanwhile.
+    const keep = (sent: NotifyState["sent"]): void => {
+      if (JSON.stringify(sent) !== JSON.stringify(before.sent)) {
+        deps.state.update((fresh) => ({ ...fresh, sent }));
+      }
+    };
     const message = messageOf(outbox.send);
     if (message === undefined) {
-      const kept = keepDigest(before, outbox.state);
-      if (!sameState(before, kept)) {
-        deps.state.save(kept);
-      }
+      keep(outbox.state.sent);
       return NOTHING;
     }
     const results = await deps.send(channels, message);
@@ -142,10 +147,7 @@ async function tellOwn(
       }
     }
     const sent = results.filter((result) => result.ok && result.skipped !== true).length;
-    const after = keepDigest(before, sent > 0 ? outbox.state : afterFailure(before, outbox, now));
-    if (!sameState(before, after)) {
-      deps.state.save(after);
-    }
+    keep((sent > 0 ? outbox.state : afterFailure(before, outbox, now)).sent);
     return { sent, results };
   } catch (error) {
     deps.warn(`${gathered ? "Could not notify" : "Notifications skipped"}: ${(error as Error).message}`);
@@ -154,48 +156,83 @@ async function tellOwn(
 }
 
 /**
- * The weekly summary, a step of its own after the pass's: whatever that did,
- * this runs, and whatever this does leaves it as it was. It loads the state
- * afresh and changes only the digest's fields.
+ * What the weekly summary's step does to the state, decided from the state as
+ * it is: forget its fields (the event is off), note the time (nothing usable
+ * recorded), claim the send (`claim`: the try is recorded before anything is
+ * gathered or sent), or nothing (undefined).
  */
-async function tellDigest(deps: NotifyDeps, config: NotifyConfig, channels: readonly Channel[]): Promise<void> {
+function digestStep(state: NotifyState, on: boolean, now: Date): { next: NotifyState; claim: boolean } | undefined {
+  if (!on) {
+    return state.digestAt === undefined && state.digestTriedAt === undefined ? undefined : { next: withDigest(state, undefined), claim: false };
+  }
+  const due = digestDue(now, state);
+  if (due === "wait") {
+    return undefined;
+  }
+  if (due === "note") {
+    return { next: withDigest(state, now.toISOString()), claim: false };
+  }
+  const tried = state.digestTriedAt === undefined ? NaN : now.getTime() - Date.parse(state.digestTriedAt);
+  if (tried >= 0 && tried < RETRY_MS) {
+    return undefined;
+  }
+  return { next: withDigest(state, state.digestAt, now.toISOString()), claim: true };
+}
+
+/**
+ * Take the digest's step in one update of the state, re-deciding it from the
+ * state inside the update: so of two processes passing at once only one
+ * claims the send. A look first, without the lock, spares the lock at the
+ * passes (most of them) where there is nothing to do. True when this process
+ * claimed the send. May throw (the lock cannot be taken).
+ */
+function takeDigestStep(deps: NotifyDeps, on: boolean, now: Date): boolean {
+  if (digestStep(deps.state.load(), on, now) === undefined) {
+    return false;
+  }
+  let claim = false;
+  deps.state.update((fresh) => {
+    const step = digestStep(fresh, on, now);
+    claim = step?.claim === true;
+    return step?.next ?? fresh;
+  });
+  return claim;
+}
+
+/** The event is off: forget when the summary was last sent or tried. Never throws. */
+function forgetDigest(deps: NotifyDeps): void {
+  if (deps.digest === undefined) {
+    return;
+  }
+  try {
+    takeDigestStep(deps, false, deps.now());
+  } catch (error) {
+    deps.warn(`The weekly summary was skipped: ${(error as Error).message}`);
+  }
+}
+
+/**
+ * The weekly summary, a step of its own after the pass's: whatever that did,
+ * this runs, and whatever this does leaves it as it was. It changes only the
+ * digest's fields, each time in one update of the state as it is then. Once
+ * the send is claimed, a failed send or a throw leaves the claim, so the next
+ * try (and the next warning) is at least {@link RETRY_MS} later.
+ */
+async function tellDigest(deps: NotifyDeps, channels: readonly Channel[]): Promise<void> {
   if (deps.digest === undefined) {
     return;
   }
   try {
     const now = deps.now();
-    const before = deps.state.load();
-    const keep = (digestAt: string | undefined, digestTriedAt?: string): void => {
-      const next: NotifyState = {
-        sent: before.sent,
-        ...(digestAt !== undefined && { digestAt }),
-        ...(digestTriedAt !== undefined && { digestTriedAt }),
-      };
-      if (!sameState(before, next)) {
-        deps.state.save(next);
-      }
-    };
-    if (!config.events.digest) {
-      keep(undefined);
-      return;
-    }
-    const due = digestDue(now, before);
-    if (due === "wait") {
-      return;
-    }
-    if (due === "note") {
-      keep(now.toISOString());
-      return;
-    }
-    const tried = before.digestTriedAt === undefined ? NaN : now.getTime() - Date.parse(before.digestTriedAt);
-    if (tried >= 0 && tried < RETRY_MS) {
+    if (!takeDigestStep(deps, true, now)) {
       return;
     }
     const slot = digestSlot(now).toISOString();
+    const sent = (): void => void deps.state.update((fresh) => withDigest(fresh, slot));
     const { records, linked, attention } = deps.digest();
     const message = digestMessage(digestOf(records, { now, linked }), attention);
     if (message === undefined) {
-      keep(slot);
+      sent(); // no pass and nothing needs attention: nothing to say this week
       return;
     }
     const results = await deps.send(channels, message);
@@ -205,9 +242,7 @@ async function tellDigest(deps: NotifyDeps, config: NotifyConfig, channels: read
       }
     }
     if (results.some((result) => result.ok && result.skipped !== true)) {
-      keep(slot);
-    } else {
-      keep(before.digestAt, now.toISOString());
+      sent();
     }
   } catch (error) {
     deps.warn(`The weekly summary was skipped: ${(error as Error).message}`);
