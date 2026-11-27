@@ -66,6 +66,10 @@ describe("digestMessage", () => {
   it("is undefined when no pass ran", () => {
     expect(digestMessage(digestOf([], { now }), ["x"])).toBeUndefined();
   });
+  it("names the period it covers in the title", () => {
+    expect(digestMessage(digestOf(records(1), { now: new Date("2026-11-28T20:00:00.000Z"), days: 1 }), [])?.title).toBe("crosstune: the last day");
+    expect(digestMessage(digestOf(records(1), { now, days: 30 }), [])?.title).toBe("crosstune: the last 30 days");
+  });
   it("has the title, rows, totals and attention", () => {
     const message = digestMessage(digestOf(records(2), { now }), ["Mix has been failing"]);
     expect(message?.title).toBe("crosstune: the last 7 days");

@@ -54,5 +54,5 @@ export function digestMessage(digest: Digest, attention: readonly string[]): Mes
       lines.push(`and ${attention.length - MAX_DIGEST_ATTENTION} more`);
     }
   }
-  return { title: "crosstune: the last 7 days", body: lines.join("\n"), urgent: false };
+  return { title: `crosstune: ${digest.days === 1 ? "the last day" : `the last ${digest.days} days`}`, body: lines.join("\n"), urgent: false };
 }

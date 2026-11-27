@@ -28,6 +28,7 @@ import { api } from "../api.js";
 import { dialogField, openDialog, textInput } from "../dialog.js";
 import { el, showError } from "../dom.js";
 import { connectedServices } from "../service.js";
+import { drawThisWeek, linkCardId } from "./this-week.js";
 import { playlistHash } from "./playlist-actions.js";
 import { isViewShown } from "../route-state.js";
 
@@ -150,6 +151,8 @@ async function load(): Promise<void> {
   for (const view of [...list.links].sort((a, b) => order(a) - order(b))) {
     container.appendChild(renderLink(view));
   }
+  // Linked playlists load on their own: a row of "This week" leads to a card once it is there.
+  drawThisWeek();
   const status = el("links-status");
   status.hidden = list.links.length > 0;
   status.textContent = "No linked playlists yet.";
@@ -232,6 +235,7 @@ function renderLink(view: LinkView): HTMLElement {
   const paused = !link.enabled || state.paused !== undefined;
   card.className = `managed-job link-card${paused ? " disabled" : ""}`;
   card.setAttribute("aria-label", link.name);
+  card.id = linkCardId(link.id);
 
   const head = document.createElement("div");
   head.className = "managed-job-head";

@@ -4112,3 +4112,11 @@ ul.result .is-failed {
 #health-headline {
   margin-bottom: 20px;
 }
+
+.this-week-rows {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+.this-week-state {
+  margin-left: 0.25rem;
+}

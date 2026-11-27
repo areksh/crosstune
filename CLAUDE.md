@@ -88,15 +88,18 @@ Layers, dependencies pointing downwards only:
   problem to once and then weekly (`notify-state.json`), `messageOf` and
   `requestFor` shape one message per channel, `send` posts it (10 s, in
   parallel, never throws; no result, name or error it produces carries an
-  address) and `notifyAfterPass` ties them. Channels live in `settings.json` under `notify`; the masked
-  `publicNotify` is the only view of them.
+  address) and `notifyAfterPass` ties them; the weekly digest is `digest.ts`
+  (when it is due, from the stamp in `notify-state.json`; the message). Channels
+  live in `settings.json` under `notify`; the masked `publicNotify` is the only
+  view of them.
 - `src/backup/` -- the scheduled backup, the first upkeep (ADR-0020): its
   settings (`backup` in `settings.json`) and state (`upkeep-state.json`), which
   files a run writes, keeps and removes, when it is due, and `runUpkeep`, which
   the scheduled pass calls after the jobs and links and which never throws.
 - `src/jobs/` -- managed playlists and tidy-ups run on a schedule (ADR-0007);
   which copies a job owns on Spotify is `ownership.ts` (by song and added date,
-  ADR-0017).
+  ADR-0017); what the passes did over a period, from the run log, is
+  `digest.ts` (`jobs digest`, `GET /api/jobs/digest`, the weekly message).
 - `src/sync/` -- linked playlists: a three-way merge per run that writes
   nothing on a conflict (ADR-0013).
 - `src/cli/` + `src/cli.ts` -- `args.ts` parses each command's flags (pure,

@@ -86,7 +86,9 @@ function rank(row: DigestRow): number {
 /**
  * The digest of the last `days` days (1 to 90, 7 by default) before `now`.
  * Give it every record the log holds: it picks the period itself, and says
- * from when the log goes when that is later than the period's start.
+ * from when the log goes when that is later than the period's start. A record
+ * with a status this code does not know (or no readable time or job id) is
+ * left out, as if it were not in the log.
  */
 export function digestOf(
   records: readonly RunRecord[],

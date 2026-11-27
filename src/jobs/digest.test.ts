@@ -254,6 +254,14 @@ describe("formatDigest", () => {
   });
 });
 
+describe("formatDigest with records outside the period", () => {
+  it("prints only that no pass ran, with no remark about the log", () => {
+    const digest = digestOf([record("a", "2026-09-01T06:00:00.000Z", { added: 3 })], { now: NOW });
+    expect(digest.totals.passes).toBe(0);
+    expect(formatDigest(digest)).toBe("No scheduled pass ran in the last 7 days.");
+  });
+});
+
 describe("attentionOf", () => {
   const notice = (over: Partial<Notice>): Notice => ({ key: "k", kind: "changes", event: "changes", text: "t", urgent: false, standing: false, ...over });
 

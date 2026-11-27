@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A digest of what the scheduled passes did.** `crosstune jobs digest
+  [--days N]` (1 to 90, 7 by default) lists, from the run log, each managed or
+  linked playlist's passes, songs added, removed and replaced, failures,
+  conflicts and suggestions waiting, failing ones first, with the playlists
+  that ran with nothing to report counted in one line and what needs attention
+  after it. The Jobs page opens with the same as a *This week* panel, and a
+  weekly message (*A weekly summary (Mondays)*, off until you switch it on
+  with `notify events digest on` or in Settings) sends it to your notification
+  channels on the first scheduled pass at or after Monday 08:00, carrying names
+  and counts only. The run log keeps 90 days and 500 passes, so a busy setup's
+  digest may start later than asked, and says so.
 - **Saved defaults**: set once, used where you would have given the answer
   yourself. `crosstune settings default keep|public|fit|service <value>` (and
   *Settings > Defaults* in the web UI) saves which copy of a duplicate to keep,

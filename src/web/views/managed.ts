@@ -30,6 +30,7 @@ import { el, showError } from "../dom.js";
 import { storePrefill } from "../prefill.js";
 import { readTerms } from "../tracks.js";
 import { isViewShown } from "../route-state.js";
+import { drawThisWeek, jobCardId, showThisWeek } from "./this-week.js";
 import { settings } from "../never.js";
 import { managedNeverLabel } from "../../ui/never-offer.js";
 import { advancedPlace, advancedText, joinRules, splitRules, type FlatRules } from "../../ui/smart-form.js";
@@ -181,6 +182,7 @@ async function selectIn(selectId: string, playlistId: PlaylistId): Promise<void>
 
 async function load(): Promise<void> {
   const mine = ++request;
+  void showThisWeek();
   const status = el("managed-status");
   let list: JobsList;
   try {
@@ -201,6 +203,7 @@ async function load(): Promise<void> {
   for (const view of list.jobs) {
     container.appendChild(renderJob(view));
   }
+  drawThisWeek();
   status.hidden = list.jobs.length > 0;
   status.textContent = "No managed playlists yet. Start one with Manage a playlist.";
 }
@@ -289,6 +292,7 @@ function row(label: string, value: string): HTMLElement {
 function renderJob({ job, state, recentRuns, stateError }: JobView): HTMLElement {
   const card = document.createElement("article");
   card.className = `managed-job${job.enabled ? "" : " disabled"}`;
+  card.id = jobCardId(job.id);
   const head = document.createElement("div");
   head.className = "managed-job-head";
   head.appendChild(text("h3", "", playlistTitle(job, state)));
