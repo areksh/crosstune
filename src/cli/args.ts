@@ -17,7 +17,7 @@ import {
   type CombineSource,
 } from "../features/combine.js";
 import type { NeverKind } from "../features/never-list.js";
-import { KEEP_STRATEGIES, type KeepStrategy } from "../features/deduplicate.js";
+import { isKeepStrategy, KEEP_STRATEGIES, type KeepStrategy } from "../features/deduplicate.js";
 import { DEFAULT_DISCOGRAPHY_INCLUDE, parseIncludeList } from "../features/discography.js";
 import {
   FORMATS,
@@ -433,10 +433,6 @@ export function parseDedupeArgs(argv: readonly string[]): DedupeOptions {
     throw new Error("A source is required: --playlist <id>, --favourites or --all-playlists");
   }
   return { source, keep, apply, includeVersions };
-}
-
-function isKeepStrategy(value: string | undefined): value is KeepStrategy {
-  return value !== undefined && (KEEP_STRATEGIES as readonly string[]).includes(value);
 }
 
 /**

@@ -53,6 +53,7 @@ import {
   resolveDuplicateGroups,
   scanAllPlaylists,
   strategyNeedsReleaseDates,
+  isKeepStrategy,
   KEEP_STRATEGIES,
   type KeepStrategy,
   type PlaylistEntry,
@@ -2244,13 +2245,6 @@ async function healthApply(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
     return bad("expected { type: favourite-albums, albumIds } or { type: follow-artists, artistIds }");
   }
   return { status: 200, body: await commitHealth(deps.service, fix) };
-}
-
-function isKeepStrategy(value: unknown): value is KeepStrategy {
-  return (
-    typeof value === "string" &&
-    (KEEP_STRATEGIES as readonly string[]).includes(value)
-  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
