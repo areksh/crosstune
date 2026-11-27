@@ -1190,7 +1190,10 @@ export async function buildBackup(
   const exportPlaylists: ExportPlaylist[] = [];
   for (const playlist of playlists) {
     const playlistTracks = await client.getPlaylistTracks(playlist.id);
-    exportPlaylists.push({ name: playlist.name, tracks: playlistTracks.map(toExportTrack) });
+    const entry: ExportPlaylist = { name: playlist.name, tracks: playlistTracks.map(toExportTrack) };
+    if (playlist.description !== undefined && playlist.description !== "") entry.description = playlist.description;
+    if (playlist.isPublic !== undefined) entry.isPublic = playlist.isPublic;
+    exportPlaylists.push(entry);
   }
   return {
     formatVersion: BACKUP_FORMAT_VERSION,

@@ -526,7 +526,7 @@ function time(value: unknown): string {
   return value;
 }
 
-function schedule(raw: unknown): Schedule {
+export function schedule(raw: unknown): Schedule {
   const value = record(raw, "schedule");
   const every = oneOf(value["every"], "schedule.every", ["hour", "day", "week"] as const);
   if (every === "hour") {

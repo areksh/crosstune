@@ -584,6 +584,40 @@ describe("buildBackup and restoreBackup", () => {
     ]);
   });
 
+  it("puts a playlist's description and visibility in a backup, and restores them", async () => {
+    const client = fakeExportClient();
+    client.getUserPlaylists = async () => [
+      { id: qid(7), name: "Chill", description: "Slow ones", isPublic: true },
+      { id: qid(8), name: "Plain", description: "" },
+    ];
+    const backup = await buildBackup(client, () => new Date("2026-07-07T00:00:00Z"));
+    expect(backup.playlists[0]).toMatchObject({ name: "Chill", description: "Slow ones", isPublic: true });
+    expect(backup.playlists[1]).not.toHaveProperty("description");
+    expect(backup.playlists[1]).not.toHaveProperty("isPublic");
+    const writer = fakeWriter();
+    readBackFrom(writer);
+    await restoreBackup(writer, parseBackup(serializeBackup(backup)));
+    expect(writer.calls["createPlaylist"]).toEqual([
+      ["Chill", { description: "Slow ones", isPublic: true }],
+      ["Plain", { isPublic: false }],
+    ]);
+  });
+
+  it("restores a backup without them as before", async () => {
+    const writer = fakeWriter();
+    readBackFrom(writer);
+    const old = parseBackup(
+      JSON.stringify({
+        formatVersion: 1,
+        exportedAt: "",
+        favourites: { tracks: [], albums: [], artists: [] },
+        playlists: [{ name: "Old", tracks: [] }],
+      }),
+    );
+    await restoreBackup(writer, old);
+    expect(writer.calls["createPlaylist"]).toEqual([["Old", { isPublic: false }]]);
+  });
+
   it("round-trips a backup through JSON", () => {
     const backup: LibraryBackup = {
       formatVersion: 1,
