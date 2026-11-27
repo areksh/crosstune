@@ -4079,9 +4079,34 @@ ul.result .is-failed {
   margin: 0;
 }
 
-#health-unread ul {
+#health-unread ul,
+#health-followed ul {
   margin: 6px 0 0;
   padding-left: 20px;
+}
+
+#health-unread p,
+#health-followed p {
+  margin: 0;
+}
+
+/* A finding with tick boxes: the box stands where the bullet was. */
+.health-list.health-ticks {
+  list-style: none;
+  padding-left: 0;
+}
+
+.health-ticks .health-tick {
+  min-height: 0;
+  margin: 0;
+}
+
+.health-ticks li:not(:has(label)) {
+  padding-left: 28px;
+}
+
+#health-result {
+  margin-bottom: 16px;
 }
 
 #health-headline {
