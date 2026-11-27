@@ -77,19 +77,49 @@ export function decodeImportBytes(bytes: Uint8Array): string {
       try {
         text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       } catch {
-        text = decodeMac(bytes);
+        text = decodeLegacy(bytes);
       }
     }
   }
   return stripBom(text);
 }
 
-function decodeMac(bytes: Uint8Array): string {
+/** Characters a legacy text may sensibly hold beyond letters: typographic dashes, quotes, ellipsis, bullet. */
+const TYPOGRAPHIC = new Set("\u2013\u2014\u2018\u2019\u201c\u201d\u2026\u2022");
+
+/** How many characters beyond ASCII are neither letters nor typographic punctuation. */
+function oddCharacters(text: string): number {
+  let odd = 0;
+  for (const ch of text) {
+    if (ch.charCodeAt(0) >= 0x80 && !/\p{L}/u.test(ch) && !TYPOGRAPHIC.has(ch)) odd += 1;
+  }
+  return odd;
+}
+
+/**
+ * Bytes that are not valid UTF-8: Windows-1252 or the old Mac encoding. The
+ * one whose text has fewer odd symbols wins; a tie goes to where the high bytes
+ * fall (0xC0-0xFF is mostly Windows letters, 0x80-0x9F mostly Mac ones), and a
+ * tie again to the Mac encoding.
+ */
+function decodeLegacy(bytes: Uint8Array): string {
+  let win: string;
+  let mac: string;
   try {
-    return new TextDecoder("macintosh").decode(bytes);
+    win = new TextDecoder("windows-1252").decode(bytes);
+    mac = new TextDecoder("macintosh").decode(bytes);
   } catch {
     return new TextDecoder("latin1").decode(bytes);
   }
+  const byOdd = oddCharacters(win) - oddCharacters(mac);
+  if (byOdd !== 0) return byOdd < 0 ? win : mac;
+  let low = 0;
+  let upper = 0;
+  for (const byte of bytes) {
+    if (byte >= 0xc0) upper += 1;
+    else if (byte >= 0x80 && byte <= 0x9f) low += 1;
+  }
+  return upper > low ? win : mac;
 }
 
 // --- CSV --------------------------------------------------------------------
@@ -302,13 +332,12 @@ const LIBRARY_SHAPE: Shape = {
 interface Library {
   songs: ParsedTrack[];
   songById: Map<string, ParsedTrack>;
+  /** The user's playlists (not the master library, folders or built-in ones), with unique names. */
   playlists: Array<{ name: string; items: string[] }>;
+  hasMaster: boolean;
 }
 
-let lastLibrary: { content: string; library: Library } | undefined;
-
 function readLibrary(content: string): Library {
-  if (lastLibrary?.content === content) return lastLibrary.library;
   const top = readPlist(stripBom(content), LIBRARY_SHAPE);
   const songs: ParsedTrack[] = [];
   const songById = new Map<string, ParsedTrack>();
@@ -324,13 +353,20 @@ function readLibrary(content: string): Library {
     }
   }
   const playlists: Library["playlists"] = [];
+  const taken = new Set<string>();
+  let hasMaster = false;
   const raw = top.get("Playlists");
   if (Array.isArray(raw)) {
     for (const entry of raw) {
       if (!(entry instanceof Map)) continue;
+      if (entry.get("Master") === true) hasMaster = true;
       if (entry.get("Master") === true || entry.get("Folder") === true) continue;
       if (entry.has("Distinguished Kind")) continue;
-      const name = entry.get("Name");
+      const given = entry.get("Name");
+      const base = typeof given === "string" ? given : "";
+      let name = base;
+      for (let n = 2; taken.has(name); n += 1) name = `${base} (${n})`;
+      taken.add(name);
       const items: string[] = [];
       const rawItems = entry.get("Playlist Items");
       if (Array.isArray(rawItems)) {
@@ -339,12 +375,10 @@ function readLibrary(content: string): Library {
           if (typeof id === "string") items.push(id.trim());
         }
       }
-      playlists.push({ name: typeof name === "string" ? name : "", items });
+      playlists.push({ name, items });
     }
   }
-  const library = { songs, songById, playlists };
-  lastLibrary = { content, library };
-  return library;
+  return { songs, songById, playlists, hasMaster };
 }
 
 /** A track dictionary as a song; undefined for a podcast, film, programme, memo or book. */
@@ -359,32 +393,6 @@ function songOf(track: Map<string, Value>): ParsedTrack | undefined {
     if (typeof value === "string" && value.trim().length > 0) song[field] = value.trim();
   }
   return song.title === undefined && song.artist === undefined ? undefined : song;
-}
-
-function libraryLists(content: string): ImportList[] {
-  const library = readLibrary(content);
-  return library.playlists.map((playlist) => ({
-    name: playlist.name,
-    count: playlist.items.filter((id) => library.songById.has(id)).length,
-  }));
-}
-
-function parseLibrary(content: string, list: string | undefined): ParsedTrack[] {
-  const library = readLibrary(content);
-  const lists = library.playlists;
-  const chosen =
-    list !== undefined
-      ? lists[indexOfList(libraryLists(content).map((l) => l.name), list)]
-      : lists.length === 1
-        ? lists[0]
-        : undefined;
-  if (chosen === undefined) return library.songs;
-  const out: ParsedTrack[] = [];
-  for (const id of chosen.items) {
-    const song = library.songById.get(id);
-    if (song !== undefined) out.push({ ...song });
-  }
-  return out;
 }
 
 // --- Tables -----------------------------------------------------------------
@@ -436,7 +444,7 @@ function csvTable(content: string, shazam: boolean): string[][] {
   let from = 0;
   if (shazam) {
     const first = nextLine(text, 0);
-    if (first !== undefined) from = first.next;
+    if (first !== undefined && isShazamFirstLine(first.line)) from = first.next;
   }
   const header = nextLine(text, from);
   if (header === undefined) return [];
@@ -500,25 +508,36 @@ function tableRows(content: string, format: Exclude<ForeignFormat, "apple-xml">)
 }
 
 const lower = (value: string | undefined): string => (value ?? "").trim().toLowerCase();
+const isrcKey = (value: string | undefined): string => lower(value).replace(/-/g, "");
 
-/** Each song once, at its first place: by key when it has one, by ISRC, or by title and artist. */
+/**
+ * Each song once, at its first place. Two rows are the same song when both
+ * carry an ISRC and the ISRCs are equal (case and hyphens ignored), or when
+ * one lacks an ISRC and title and artist are equal (case and surrounding
+ * spaces ignored); rows with different ISRCs never are. A Shazam TrackKey,
+ * when there is one, decides alone.
+ */
 function withoutRepeats(rows: TableRow[]): TableRow[] {
   const keys = new Set<string>();
   const isrcs = new Set<string>();
-  const names = new Set<string>();
+  const names = new Map<string, { withoutIsrc: boolean }>();
   const out: TableRow[] = [];
   for (const row of rows) {
     const { track } = row;
-    const isrc = lower(track.isrc);
+    const isrc = isrcKey(track.isrc);
     const name = `${lower(track.title)}\u0000${lower(track.artist)}`;
+    const earlier = names.get(name);
     const seen =
       row.key !== undefined
         ? keys.has(row.key)
-        : (isrc.length > 0 && isrcs.has(isrc)) || names.has(name);
+        : isrc.length > 0
+          ? isrcs.has(isrc) || earlier?.withoutIsrc === true
+          : earlier !== undefined;
     if (seen) continue;
     if (row.key !== undefined) keys.add(row.key);
     if (isrc.length > 0) isrcs.add(isrc);
-    names.add(name);
+    if (earlier === undefined) names.set(name, { withoutIsrc: isrc.length === 0 });
+    else if (isrc.length === 0) earlier.withoutIsrc = true;
     out.push(row);
   }
   return out;
@@ -531,27 +550,20 @@ export interface ImportList {
   count: number;
 }
 
-function label(format: ForeignFormat): string {
-  return IMPORT_FORMAT_LABELS[format];
-}
-
-/** The lists a file holds, in its order; one entry for a file that is one list. */
-export function listsIn(content: string, format: ForeignFormat): ImportList[] {
-  if (format === "apple-xml") return libraryLists(content);
-  const rows = tableRows(content, format);
-  if (format === "tunemymusic") {
-    const counts = new Map<string, number>();
-    for (const row of rows) counts.set(row.list, (counts.get(row.list) ?? 0) + 1);
-    if (counts.size === 0) throw noSongs(format);
-    return [...counts].map(([name, count]) => ({ name, count }));
-  }
-  const kept = format === "shazam" ? withoutRepeats(rows) : rows;
-  if (kept.length === 0) throw noSongs(format);
-  return [{ name: "", count: kept.length }];
+/** A file read once: its lists, and its songs (all, or those of one list). */
+export interface OpenedImport {
+  /** The lists in the file's order, each with a name of its own (new objects on each read). */
+  readonly lists: ImportList[];
+  /**
+   * The songs of one of `lists` (its exact name, else ignoring case), or, with
+   * no list, every song of the file, each once. Every call hands out new
+   * arrays and tracks.
+   */
+  songs(list?: string): ParsedTrack[];
 }
 
 function noSongs(format: ForeignFormat): Error {
-  return new Error(`No songs could be read from this ${label(format)} file.`);
+  return new Error(`No songs could be read from this ${IMPORT_FORMAT_LABELS[format]} file.`);
 }
 
 function indexOfList(names: string[], wanted: string): number {
@@ -562,6 +574,83 @@ function indexOfList(names: string[], wanted: string): number {
     throw new Error(`No list called "${wanted}" in this file; it has: ${shown}.`);
   }
   return at;
+}
+
+const copyLists = (lists: ImportList[]): ImportList[] => lists.map((list) => ({ ...list }));
+const copies = (tracks: ParsedTrack[]): ParsedTrack[] => tracks.map((track) => ({ ...track }));
+
+/**
+ * Read a file of one of the formats above once. It holds its result only as
+ * long as the caller holds the returned object.
+ *
+ * @throws {Error} when the file is not of that format, or (for a table) no row
+ *   could be read.
+ */
+export function openForeign(content: string, format: ForeignFormat): OpenedImport {
+  const finish = (tracks: ParsedTrack[]): ParsedTrack[] => {
+    if (tracks.length === 0) throw noSongs(format);
+    return copies(tracks);
+  };
+  if (format === "apple-xml") {
+    const library = readLibrary(content);
+    const lists = library.playlists.map((playlist) => ({
+      name: playlist.name,
+      count: playlist.items.filter((id) => library.songById.has(id)).length,
+    }));
+    const songsOf = (items: string[]): ParsedTrack[] =>
+      items.flatMap((id) => library.songById.get(id) ?? []);
+    return {
+      get lists() {
+        return copyLists(lists);
+      },
+      songs(list) {
+        if (list !== undefined) {
+          const chosen = library.playlists[indexOfList(lists.map((l) => l.name), list)]!;
+          return finish(songsOf(chosen.items));
+        }
+        // A file with a master library is a whole library; one without it and
+        // with a single playlist is that playlist's export.
+        if (!library.hasMaster && library.playlists.length === 1) {
+          return finish(songsOf(library.playlists[0]!.items));
+        }
+        return finish(library.songs);
+      },
+    };
+  }
+  const rows = tableRows(content, format);
+  if (format === "tunemymusic") {
+    const counts = new Map<string, number>();
+    for (const row of rows) counts.set(row.list, (counts.get(row.list) ?? 0) + 1);
+    if (counts.size === 0) throw noSongs(format);
+    const lists = [...counts].map(([name, count]) => ({ name, count }));
+    return {
+      get lists() {
+        return copyLists(lists);
+      },
+      songs(list) {
+        if (list === undefined) return finish(withoutRepeats(rows).map((row) => row.track));
+        const wanted = lists[indexOfList(lists.map((l) => l.name), list)]!.name;
+        return finish(rows.filter((row) => row.list === wanted).map((row) => row.track));
+      },
+    };
+  }
+  const kept = format === "shazam" ? withoutRepeats(rows) : rows;
+  if (kept.length === 0) throw noSongs(format);
+  const lists = [{ name: "", count: kept.length }];
+  return {
+    get lists() {
+      return copyLists(lists);
+    },
+    songs(list) {
+      if (list !== undefined) indexOfList([""], list);
+      return finish(kept.map((row) => row.track));
+    },
+  };
+}
+
+/** The lists a file holds, in its order; one entry for a file that is one list. */
+export function listsIn(content: string, format: ForeignFormat): ImportList[] {
+  return openForeign(content, format).lists;
 }
 
 /**
@@ -576,20 +665,5 @@ export function parseForeign(
   format: ForeignFormat,
   options: { list?: string } = {},
 ): ParsedTrack[] {
-  const { list } = options;
-  let tracks: ParsedTrack[];
-  if (format === "apple-xml") {
-    tracks = parseLibrary(content, list);
-  } else {
-    let rows = tableRows(content, format);
-    if (list !== undefined) {
-      const names = listsIn(content, format).map((l) => l.name);
-      const wanted = names[indexOfList(names, list)]!;
-      rows = rows.filter((row) => row.list === wanted);
-    }
-    if (format === "shazam" || format === "tunemymusic") rows = withoutRepeats(rows);
-    tracks = rows.map((row) => row.track);
-  }
-  if (tracks.length === 0) throw noSongs(format);
-  return tracks;
+  return openForeign(content, format).songs(options.list);
 }

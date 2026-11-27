@@ -208,7 +208,7 @@ class XmlReader {
             if (keyTag === undefined || keyTag.name !== "key") {
               throw new LibraryError("a dictionary has a value without a key");
             }
-            const key = keyTag.selfClosing ? "" : this.readText(true);
+            const key = keyTag.selfClosing ? "" : this.readText(true).trim();
             if (!keyTag.selfClosing) this.closeTag("key");
             this.skipMisc();
             const childShape = shape?.key?.(key);

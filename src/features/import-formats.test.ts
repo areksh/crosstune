@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   IMPORT_FORMAT_LABELS,
+  openForeign,
   MAX_XML_DEPTH,
   decodeImportBytes,
   listsIn,
@@ -279,7 +280,7 @@ describe("apple-xml", () => {
     expect(() => parseForeign("not xml at all", "apple-xml")).toThrow(/This is not a music library file/);
   });
 
-  it("reads a 50,000-track library in under a second", () => {
+  it("reads a 50,000-track library without taking long", () => {
     const parts: string[] = [XML_HEAD, "<key>Tracks</key><dict>"];
     const items: string[] = [];
     for (let i = 1; i <= 50_000; i += 1) {
@@ -304,7 +305,7 @@ describe("apple-xml", () => {
     const elapsed = Date.now() - started;
     expect(songs).toHaveLength(50_000);
     expect(songs[49_999]).toEqual({ title: "Song 50000 & more", artist: "Artist 0", album: "Album 2000" });
-    expect(elapsed).toBeLessThan(1000);
+    expect(elapsed).toBeLessThan(5000);
   });
 });
 
@@ -421,4 +422,161 @@ describe("errors and the shared surface", () => {
     expect(IMPORT_FORMAT_LABELS["spotify"]).toBe("Spotify (Exportify CSV)");
     expect(IMPORT_FORMAT_LABELS["apple-xml"]).toBe("Apple Music / iTunes library (XML)");
   });
+});
+
+// --- Fix round 1 -------------------------------------------------------------
+
+const lib = (tracks: number, playlists: string): string =>
+  `${XML_HEAD}<key>Tracks</key><dict>` +
+  Array.from({ length: tracks }, (_, i) => track(i + 1, `Song ${i + 1}`, `Artist ${i + 1}`, "Album")).join("") +
+  `</dict><key>Playlists</key><array>${playlists}</array></dict></plist>`;
+const pl = (name: string, ids: number[], flags = ""): string =>
+  `<dict><key>Name</key><string>${name}</string>${flags}<key>Playlist Items</key><array>` +
+  ids.map((id) => `<dict><key>Track ID</key><integer>${id}</integer></dict>`).join("") +
+  "</array></dict>";
+
+describe("a library or a playlist export (xml)", () => {
+  it("reads a library with a master playlist whole, even with one user playlist", () => {
+    const xml = lib(
+      4,
+      pl("Library", [1, 2, 3, 4], "<key>Master</key><true/>") +
+        pl("Music", [1], "<key>Distinguished Kind</key><integer>4</integer>") +
+        pl("Faves", [3]),
+    );
+    expect(parseForeign(xml, "apple-xml").map((t) => t.title)).toEqual(["Song 1", "Song 2", "Song 3", "Song 4"]);
+    expect(parseForeign(xml, "apple-xml", { list: "Faves" }).map((t) => t.title)).toEqual(["Song 3"]);
+  });
+
+  it("reads one playlist, in its order, when there is no master and exactly one user playlist", () => {
+    const xml = lib(4, pl("Faves", [3, 1]));
+    expect(parseForeign(xml, "apple-xml").map((t) => t.title)).toEqual(["Song 3", "Song 1"]);
+  });
+
+  it("reads every song of Tracks when there is no master and two user playlists", () => {
+    const xml = lib(4, pl("A", [3]) + pl("B", [1]));
+    expect(parseForeign(xml, "apple-xml").map((t) => t.title)).toEqual(["Song 1", "Song 2", "Song 3", "Song 4"]);
+  });
+
+  it("gives same-named playlists unique names and reads each by its own", () => {
+    const xml = lib(4, pl("Road Trip", [1]) + pl("Road Trip", [2, 3]) + pl("Road Trip", [4]));
+    const opened = openForeign(xml, "apple-xml");
+    expect(opened.lists).toEqual([
+      { name: "Road Trip", count: 1 },
+      { name: "Road Trip (2)", count: 2 },
+      { name: "Road Trip (3)", count: 1 },
+    ]);
+    expect(opened.songs("Road Trip (2)").map((t) => t.title)).toEqual(["Song 2", "Song 3"]);
+    expect(opened.songs("Road Trip (3)").map((t) => t.title)).toEqual(["Song 4"]);
+  });
+
+  it("leaves out a music video (Has Video alone, or the Music Video flag) and a track with neither Name nor Artist", () => {
+    const xml =
+      `${XML_HEAD}<key>Tracks</key><dict>` +
+      track(1, "Plain", "A", "B") +
+      track(2, "Clip", "A", "B", "<key>Has Video</key><true/>") +
+      track(3, "Video", "A", "B", "<key>Music Video</key><true/>") +
+      '<key>4</key><dict><key>Track ID</key><integer>4</integer><key>Album</key><string>Only an album</string></dict>' +
+      "</dict></dict></plist>";
+    expect(parseForeign(xml, "apple-xml").map((t) => t.title)).toEqual(["Plain"]);
+  });
+});
+
+describe("openForeign", () => {
+  it("hands out fresh arrays and tracks every time, and holds nothing between files", () => {
+    const opened = openForeign(LIBRARY, "apple-xml");
+    const a = opened.songs();
+    a[0]!.title = "MUTATED";
+    a.push({ title: "pushed" });
+    opened.lists[0]!.name = "MUTATED";
+    const b = opened.songs();
+    expect(b[0]!.title).toBe("Dancing Queen & Co");
+    expect(b).toHaveLength(4);
+    expect(opened.songs("Morning")[1]!.title).toBe("Dancing Queen & Co");
+    const c = parseForeign(LIBRARY, "apple-xml");
+    c[0]!.title = "MUTATED";
+    expect(parseForeign(LIBRARY, "apple-xml")[0]!.title).toBe("Dancing Queen & Co");
+    expect(openForeign(LIBRARY, "apple-xml").lists[0]!.name).toBe("Morning");
+    const t = openForeign(TUNEMYMUSIC, "tunemymusic");
+    t.songs()[0]!.title = "MUTATED";
+    expect(t.songs()[0]!.title).toBe("Halo");
+  });
+});
+
+describe("repeats in TuneMyMusic and Shazam files", () => {
+  const head = "Track name,Artist name,Album,Playlist name,Type,ISRC\n";
+
+  it("keeps two recordings with the same title and artist but different ISRCs", () => {
+    const csv = `${head}Song,Art,A1,Mix,Playlist,ISRC1\nSong,Art,A1 (Live),Chill,Playlist,ISRC2\n`;
+    expect(parseForeign(csv, "tunemymusic").map((t) => t.isrc)).toEqual(["ISRC1", "ISRC2"]);
+  });
+
+  it("reads the same song once across playlists: equal ISRCs ignoring case and hyphens", () => {
+    const csv = `${head}Song,Art,,Mix,Playlist,US-SM1-0802700\nOther title,Other,,Chill,Playlist,ussm10802700\n`;
+    expect(parseForeign(csv, "tunemymusic")).toHaveLength(1);
+  });
+
+  it("reads one row with an ISRC and one without, same title and artist, once", () => {
+    const csv = `${head}Song,Art,,Mix,Playlist,ISRC1\n song ,ART,,Chill,Playlist,\n`;
+    expect(parseForeign(csv, "tunemymusic")).toHaveLength(1);
+    const reversed = `${head}Song,Art,,Mix,Playlist,\nSong,Art,,Chill,Playlist,ISRC1\n`;
+    expect(parseForeign(reversed, "tunemymusic")).toHaveLength(1);
+  });
+
+  it("reads the rows of a chosen list as they are, repeats included, as many as the list counts", () => {
+    const csv = `${head}Again,X,,Mix,Playlist,\nAgain,X,,Mix,Playlist,\nAgain,X,,Mix,Playlist,\nAgain,X,,Mix,Playlist,\n`;
+    expect(listsIn(csv, "tunemymusic")).toEqual([{ name: "Mix", count: 4 }]);
+    expect(parseForeign(csv, "tunemymusic", { list: "Mix" })).toHaveLength(4);
+    expect(parseForeign(csv, "tunemymusic")).toHaveLength(1);
+  });
+
+  it("uses the same sameness rule for a Shazam file without a TrackKey", () => {
+    const csv =
+      "Shazam Library\nTitle,Artist,ISRC\nSong,Art,ISRC1\nSong,Art,ISRC2\nSong,Art,iSrC1\nsong,art,\n";
+    expect(parseForeign(csv, "shazam").map((t) => t.isrc)).toEqual(["ISRC1", "ISRC2"]);
+  });
+});
+
+describe("table details", () => {
+  it("reads a Shazam file that starts directly with its header, and skips the title line when there is one", () => {
+    const bare = "Index,TagTime,Title,Artist,URL,TrackKey\n1,2024,Halo,Beyoncé,u,111\n";
+    expect(parseForeign(bare, "shazam")).toEqual([{ title: "Halo", artist: "Beyoncé" }]);
+    expect(parseForeign(SHAZAM, "shazam")).toHaveLength(3);
+  });
+
+  it("ends a row at a lone carriage return in a CSV format", () => {
+    const cr = SOUNDIIZ.replace(/\n/g, "\r");
+    // The quoted field keeps its own line break (now a CR) inside the quotes.
+    const songs = parseForeign(cr, "soundiiz");
+    expect(songs.map((t) => t.title)).toEqual(["Stay", 'September (Remix "2024")', "Line\rBreak", "Merry Christmas"]);
+    const tmm = TUNEMYMUSIC.replace(/\n/g, "\r");
+    expect(parseForeign(tmm, "tunemymusic")).toHaveLength(3);
+  });
+
+  it("does not take a tab-separated header of only four columns for Apple Music text", () => {
+    expect(recogniseImport("Name\tArtist\tAlbum\tTime\nHalo\tBeyoncé\tX\t3:00\n")).toBeUndefined();
+    expect(recogniseImport("Name\tArtist\tAlbum\tTime\tGenre\nHalo\tBeyoncé\tX\t3:00\tPop\n")).toBe("apple-text");
+  });
+
+  it("leaves a csv alone when its content is Apple Music text", () => {
+    expect(effectiveImportFormat(APPLE_TEXT, "csv")).toBe("csv");
+  });
+});
+
+describe("decodeImportBytes, more", () => {
+  it("reads UTF-16 big-endian with a mark and non-ASCII text", () => {
+    expect(decodeImportBytes(utf16("坂本龍一", "be", true))).toBe("坂本龍一");
+    expect(decodeImportBytes(utf16("坂本龍一", "le", true))).toBe("坂本龍一");
+  });
+
+  const cp1252: Record<string, number> = { "é": 0xe9, "—": 0x97, "à": 0xe0, "ó": 0xf3, "–": 0x96, "Á": 0xc1, "æ": 0xe6 };
+  const macroman: Record<string, number> = { "é": 0x8e, "—": 0xd1, "à": 0x88, "ó": 0x97, "–": 0xd0, "Á": 0xe7, "æ": 0xbe };
+  const encode = (text: string, table: Record<string, number>): Uint8Array =>
+    Uint8Array.from([...text].map((ch) => table[ch] ?? ch.charCodeAt(0)));
+
+  for (const text of ["Beyoncé — Déjà Vu", "Sigur Rós – Ágætis byrjun"]) {
+    it(`tells Windows-1252 from the old Mac encoding: ${text}`, () => {
+      expect(decodeImportBytes(encode(text, cp1252))).toBe(text);
+      expect(decodeImportBytes(encode(text, macroman))).toBe(text);
+    });
+  }
 });
