@@ -1224,58 +1224,74 @@ npm run dev -- jobs digest --days 30    # 1 to 90
 ```
 
 ```text
-The last 7 days (the log goes back to 2026-11-21)
+The last 7 days
 
-Failing mix: 2 passes, +2 songs; 1 failed
-Both ways: 6 passes; in conflict
-Big mix: 6 passes, +30 -5 songs, 2 replaced
+Failing mix: 3 passes, +2 songs; 2 failed (still failing)
+Paused mix: 3 passes, +1 song; 1 failed; paused
+Both ways: 6 passes, +2 songs; in conflict
+Big mix: 6 passes, +30 -6 songs, 2 replaced
+Small A: 6 passes, +18 songs
+Small B: 6 passes, +6 songs
 Waiting mix: 1 pass, +4 songs; 3 suggestions waiting
+Deleted mix: 1 pass, +1 song
+Settled since: 6 passes, +1 song; was in conflict
 
 3 more ran with nothing to report.
 
-In all: 11 playlists, 52 passes, +67 -5 songs, 2 replaced, 1 failed, 1 in conflict.
+In all: 12 playlists, 56 passes, +65 -6 songs, 2 replaced, 3 failed, 2 in conflict.
 
 Needs attention:
 - Failing mix has failed 3 times in a row; see crosstune for why.
+- Paused mix is paused: its playlist was deleted or cannot be read. Resume or remove it in crosstune.
 ```
 
 A line is a playlist, with how many passes it had in the period, the songs
 added and removed (`+12 -3 songs`; songs a tidy-up removed are counted in the
 removed number), the songs replaced by a tidy-up (`replaced`), songs you left
-out by ignoring a suggestion (`kept out`), how many passes failed or were
-paused (`failed`, `paused`), `in conflict` for a linked playlist whose copies
-disagreed, and the suggestions its latest pass left waiting (`suggestions
-waiting`). Playlists whose latest pass failed come first, then those in
-conflict, then by the number of songs changed, then by name. A playlist that
-ran and has nothing to report is counted in the closing "ran with nothing to
-report" line, not listed; if no pass ran at all, it says so. A playlist deleted
-or renamed since is shown under the name of its latest pass. After the totals,
-`Needs attention` lists what a pass would also tell you as a problem that
-lasts (failing or paused playlists, a sign-in, a conflict, suggestions waiting,
-a failing backup). The run log keeps 90 days and the latest 500 passes, so on
-a busy setup it may not reach back the whole period: the digest then starts
-from the first pass it has and says so (`the log goes back to ...`). It only
-reads: nothing is changed.
+out by ignoring a suggestion (`kept out`), and then where its latest pass left
+it: how many passes failed, with `(still failing)` while the latest one did;
+`paused` while the latest pass paused it; `in conflict` for a linked playlist
+whose copies disagreed at its latest pass, or `was in conflict` for one
+settled since; and the suggestions its latest pass left waiting (`suggestions
+waiting`). Playlists whose latest pass failed or paused them come first, then
+those in conflict, then by the number of songs changed, then by name. A
+playlist that ran and has nothing to report is counted in the closing "ran
+with nothing to report" line, not listed; if no pass ran at all, it says so. A
+playlist deleted or renamed since is shown under the name of its latest pass.
+After the totals, `Needs attention` lists what a pass would also tell you as a
+problem that lasts (failing or paused playlists, a sign-in, a conflict,
+suggestions waiting, a failing backup). The run log keeps 90 days and the
+latest 5,000 passes, so on a very busy setup it may not reach back the whole
+period: the digest then starts from the first pass it has and says so (`the
+log goes back to ...`, a day in your computer's time zone). It only reads:
+nothing is changed.
 
 In the web UI, *Jobs* opens with a *This week* panel: a line such as "This
 week: 12 playlists ran 340 times; +48 -17 songs, 3 replaced." (or "Since
 <date>: ..." when the log starts later), then each playlist with something to
-report: its name, which leads to its card below (not for one that is gone), the
-same line as above, and a word when it needs you (`failed`, `in conflict`,
-`suggestions waiting`). With more than five, the list is folded under *Show n
+report: its name, which leads to its card below (not for one that is gone), and
+the same line as above, which says in words whether it is still failing,
+paused or in conflict. With more than five, the list is folded under *Show n
 playlists*. The panel is the numbers only: what needs attention is on the page
-already. If the digest cannot be read, the panel is simply not shown.
+already. It is read again with the managed playlists and after a linked
+playlist's *Sync now* or any change to a link. If the digest cannot be read,
+the panel is simply not shown.
 
 *The weekly message.* Switch on the weekly summary
 (`crosstune notify events digest on`, or *A weekly summary (Mondays)* under
 *Settings > Notifications*; it is off until you do) and the
 [notification](#notifications) channels get this digest, for the 7 days before,
-on the first scheduled pass at or after Monday 08:00 (local time): the first 15
-playlists, then "and k more", the totals and up to 5 lines of what needs
-attention. It is not sent when no pass ran in those 7 days. Switching it on
-never sends at once: the first one comes the following Monday. If every
-channel fails it is tried again at a later pass, no more than once an hour. It
-carries playlist names and counts only: no address, token or error text.
+on the first scheduled pass at or after Monday 08:00 (local time): up to 5
+lines of what needs attention first (a channel cuts a long message from the
+end), then the first 15 playlists, "and k more", and the totals. Its title is
+"crosstune: the last 7 days", or "crosstune: since <day>" when the run log
+does not reach back that far. When no pass ran in those 7 days it says so, and
+is sent only if something needs attention (a sign-in that ended writes no
+pass). Switching it on never sends at once: the first one comes at the next
+Monday 08:00. If every channel fails it is tried again at a later pass, no
+more than once an hour; when two processes pass at once (a scheduler's
+`run-due` beside `serve`), only one sends it. It carries playlist names and
+counts only: no address, token or error text.
 
 In the web UI, *Jobs* shows a card per managed playlist -- made by
 crosstune, yours, or your favourites -- then what manages it: its source,

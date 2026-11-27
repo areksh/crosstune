@@ -85,7 +85,8 @@ Layers, dependencies pointing downwards only:
   `src/cli/settings-store.ts`.
 - `src/notify/` -- what a scheduled pass tells the user (ADR-0019): `noticesOf`
   turns a pass's facts into notices with stable keys, `toSend` keeps a standing
-  problem to once and then weekly (`notify-state.json`), `messageOf` and
+  problem to once and then weekly (`notify-state.json`, changed only through
+  the store's atomic `update`, under a lock), `messageOf` and
   `requestFor` shape one message per channel, `send` posts it (10 s, in
   parallel, never throws; no result, name or error it produces carries an
   address) and `notifyAfterPass` ties them; the weekly digest is `digest.ts`

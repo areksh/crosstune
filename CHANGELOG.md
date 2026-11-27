@@ -12,14 +12,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A digest of what the scheduled passes did.** `crosstune jobs digest
   [--days N]` (1 to 90, 7 by default) lists, from the run log, each managed or
   linked playlist's passes, songs added, removed and replaced, failures,
-  conflicts and suggestions waiting, failing ones first, with the playlists
-  that ran with nothing to report counted in one line and what needs attention
-  after it. The Jobs page opens with the same as a *This week* panel, and a
-  weekly message (*A weekly summary (Mondays)*, off until you switch it on
-  with `notify events digest on` or in Settings) sends it to your notification
-  channels on the first scheduled pass at or after Monday 08:00, carrying names
-  and counts only. The run log keeps 90 days and 500 passes, so a busy setup's
-  digest may start later than asked, and says so.
+  conflicts and suggestions waiting, saying where its latest pass left it
+  (`2 failed (still failing)`, `paused`, `in conflict`, or `was in conflict`
+  once settled), failing and paused ones first, with the playlists that ran
+  with nothing to report counted in one line and what needs attention after
+  it. The Jobs page opens with the same as a *This week* panel, read again
+  after a linked playlist's *Sync now* or a change to a link. A weekly message
+  (*A weekly summary (Mondays)*, off until you switch it on with `notify events
+  digest on` or in Settings; the first comes at the next Monday 08:00) sends it
+  to your notification channels on the first scheduled pass at or after Monday
+  08:00, with what needs attention first, also when no pass ran but something
+  needs attention, once however many processes pass at once, and carrying names
+  and counts only. The run log keeps 90 days and 5,000 passes, so a very busy
+  setup's digest may start later than asked, and says so (in the message's
+  title too: "since <day>").
 - **Saved defaults**: set once, used where you would have given the answer
   yourself. `crosstune settings default keep|public|fit|service <value>` (and
   *Settings > Defaults* in the web UI) saves which copy of a duplicate to keep,
@@ -564,6 +570,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The run log keeps the latest 5,000 passes, not 500**, still for 90 days at
+  most. 500 did not reach back a week for a few dozen playlists run by `serve`.
+  Once full, an append no longer rewrites the whole file each time: the file is
+  rewritten only when it grows a tenth past the limit or holds a pass older
+  than 90 days. The Jobs list reads the log once rather than once per playlist.
 - **A new web UI: your library first, in a new look.** The page opens on your
   playlists from every connected service, in a sidebar with a coloured dot for
   each service; tabs at the top (All, Qobuz, TIDAL, Spotify) filter it without
