@@ -121,11 +121,13 @@ describe("fileRunLog", () => {
   });
 
   it("keeps the last 5000 records and none older than 90 days", () => {
-    const log = fileRunLog(dir);
     const now = new Date("2026-11-02T00:00:00.000Z");
-    log.append(record("old", "2026-07-01T00:00:00.000Z"), now);
-    for (let i = 0; i < 5005; i += 1) {
-      log.append(record("x", new Date(now.getTime() - (5005 - i) * 1000).toISOString()), now);
+    const seeded = Array.from({ length: 5498 }, (_, i) => record("x", new Date(now.getTime() - (5505 - i) * 1000).toISOString()));
+    // One write: enough records to sit just under the rewrite threshold, and the old record among the newest lines (so only its age can drop it).
+    writeFileSync(join(dir, "jobs-runs.jsonl"), [...seeded, record("old", "2026-07-01T00:00:00.000Z")].map((r) => `${JSON.stringify(r)}\n`).join(""));
+    const log = fileRunLog(dir);
+    for (let i = 0; i < 6; i += 1) {
+      log.append(record("x", new Date(now.getTime() - (6 - i) * 1000).toISOString()), now);
     }
     const all = log.read();
     expect(all).toHaveLength(5000);
