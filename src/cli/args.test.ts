@@ -1308,6 +1308,10 @@ describe("parseJobsArgs", () => {
       expect(() => smart("--album", " ")).toThrow(/--album/);
     });
 
+    it("refuses --rules given twice", () => {
+      expect(() => smart("--rules", "a.json", "--rules", "b.json")).toThrow("--rules may be given once");
+    });
+
     it("refuses them on other kinds of job", () => {
       expect(() => parseJobsArgs(["create", "combined", "1", "2", "--explicit", "none", "--name", "x"])).toThrow(/does not apply/);
       expect(() => parseJobsArgs(["create", "follow", "5", "--rules", "r.json", "--name", "x"])).toThrow(/does not apply/);

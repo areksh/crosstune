@@ -636,11 +636,41 @@ describe("smart rules", () => {
     expect(sourceReads(viaRule.source)).toEqual({ playlists: [qid(6)], favourites: true });
   });
 
-  it("refuses a job that reads its own playlist through a rule", () => {
+  it("names the rule, not a general refusal, when a rule names the playlist the job fills", () => {
+    const message = "A rule cannot name the playlist it fills: every pass would read back what the last one put there.";
+    for (const type of ["not-in", "in"]) {
+      expect(() =>
+        validateJob(smartJob([{ type, inputs: [{ type: "playlist", playlistId: qid(3) }] }], { target: { type: "adopted", playlistId: qid(3) } })),
+      ).toThrow(message);
+    }
     expect(() =>
       validateJob(
-        smartJob([{ type: "not-in", inputs: [{ type: "playlist", playlistId: qid(3) }] }], { target: { type: "adopted", playlistId: qid(3) } }),
+        smartJob([{ type: "not", rule: { type: "in", inputs: [{ type: "playlist", playlistId: qid(3) }] } }], { target: { type: "adopted", playlistId: qid(3) } }),
       ),
-    ).toThrow(/itself/);
+    ).toThrow(message);
+    // The playlist as one of the source's own inputs keeps the general message.
+    expect(() =>
+      validateJob(smartJob([{ type: "quality", quality: "cd" }], { target: { type: "adopted", playlistId: qid(3) } }, [{ type: "playlist", playlistId: qid(3) }])),
+    ).toThrow("a playlist's source cannot read the playlist itself");
+  });
+
+  it("puts the place on a top-level old rule only when asked", () => {
+    expect(() => smartRules([{ type: "quality", quality: "cd" }, { type: "decades", decades: ["90s"] }], { places: true })).toThrow(
+      'rules[1]: rule decades must list decades written like "1990s"',
+    );
+    expect(() => smartRules([{ type: "decades", decades: ["90s"] }])).toThrow(/^rule decades must list/);
+    expect(() => smartRules([{ type: "decades", decades: ["90s"] }], { places: false })).toThrow(/^rule decades must list/);
+    expect(smartRules([{ type: "quality", quality: "cd" }], { places: true })).toEqual([{ type: "quality", quality: "cd" }]);
+  });
+
+  it("reads what a stored combined or smart job reads, in the same order as before", () => {
+    const smart = validateJob(
+      smartJob([{ type: "quality", quality: "cd" }], {}, [{ type: "playlist", playlistId: qid(7) }, { type: "favourites" }, { type: "playlist", playlistId: qid(4) }]),
+    );
+    expect(sourceReads(smart.source)).toEqual({ playlists: [qid(7), qid(4)], favourites: true });
+    const combined = validateJob(
+      rawJob({ source: { type: "combined", inputs: [{ type: "favourites" }, { type: "playlist", playlistId: qid(9) }, { type: "playlist", playlistId: qid(2) }] } }),
+    );
+    expect(sourceReads(combined.source)).toEqual({ playlists: [qid(9), qid(2)], favourites: true });
   });
 });

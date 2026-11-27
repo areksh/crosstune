@@ -89,6 +89,20 @@ function describeArtists(artists: Extract<SourceDef, { type: "new-releases" }>["
       : `the artists of ${describeInput({ type: "playlist", playlistId: artists.playlistId }, names)}`;
 }
 
+const SHOWN_TERMS = 3;
+const SHOWN_GROUP_RULES = 3;
+const SHOWN_RULES = 6;
+
+function moreRules(total: number, shown: number): string {
+  return total > shown ? ` +${total - shown} more` : "";
+}
+
+/** At most `SHOWN_TERMS` of a list, joined, then `and N more`. */
+function limited<T>(items: readonly T[], show: (item: T) => string, joiner: string): string {
+  const shown = items.slice(0, SHOWN_TERMS).map(show).join(joiner);
+  return items.length > SHOWN_TERMS ? `${shown} and ${items.length - SHOWN_TERMS} more` : shown;
+}
+
 function describeRule(rule: SmartRule, names: ReadonlyMap<PlaylistId, string>): string {
   switch (rule.type) {
     case "quality":
@@ -113,20 +127,20 @@ function describeRule(rule: SmartRule, names: ReadonlyMap<PlaylistId, string>): 
           : `at most ${minutes(rule.maxSeconds ?? 0)}`;
     }
     case "explicit":
-      return rule.explicit === "only" ? "explicit only" : "not explicit";
+      return rule.explicit === "only" ? "explicit only" : "marked not explicit";
     case "released-within":
       return `released in the last ${count(rule.days, "day")}`;
     case "added-within":
       return `added in the last ${count(rule.days, "day")}`;
     case "in":
-      return `also in ${rule.inputs.map((input) => describeInput(input, names)).join(" or ")}`;
+      return `also in ${limited(rule.inputs, (input) => describeInput(input, names), " or ")}`;
     case "not-in":
-      return `not in ${rule.inputs.map((input) => describeInput(input, names)).join(" or ")}`;
+      return `not in ${limited(rule.inputs, (input) => describeInput(input, names), " or ")}`;
     case "title":
     case "album":
-      return `${rule.type} has ${rule.terms.map((term) => `"${term}"`).join(" or ")}`;
+      return `${rule.type} has ${limited(rule.terms, (term) => `"${term}"`, " or ")}`;
     case "any":
-      return `any of (${rule.rules.map((inner) => describeRule(inner, names)).join(" ; ")})`;
+      return `any of (${rule.rules.slice(0, SHOWN_GROUP_RULES).map((inner) => describeRule(inner, names)).join(" ; ")}${moreRules(rule.rules.length, SHOWN_GROUP_RULES)})`;
     case "not":
       return `not (${describeRule(rule.rule, names)})`;
   }
@@ -155,7 +169,7 @@ function describeSourceBody(source: SourceDef, names: ReadonlyMap<PlaylistId, st
     case "follow":
       return `${source.keepRemoved ? "Archive of" : "Follows"} ${describeInput({ type: "playlist", playlistId: source.playlistId }, names)}`;
     case "smart":
-      return `Smart: ${list(source.from, names)}, ${source.rules.map((rule) => describeRule(rule, names)).join(", ")}`;
+      return `Smart: ${list(source.from, names)}, ${source.rules.slice(0, SHOWN_RULES).map((rule) => describeRule(rule, names)).join(", ")}${moreRules(source.rules.length, SHOWN_RULES)}`;
     case "discovery":
       return `Discovery: ${source.artistsPerRotation} artists like ${describeArtists(source.seeds, names)}, ${source.tracksPerArtist} tracks each, new every ${source.rotation}`;
   }

@@ -5,7 +5,7 @@
  * stop matching.
  */
 
-import type { TrackId } from "../../services/ids.js";
+import { SERVICE_LABELS, serviceOf, type ServiceName, type TrackId } from "../../services/ids.js";
 import type { Track } from "../../services/model.js";
 import { normaliseIsrc } from "../../services/isrc.js";
 import { trackSignature, toDedupTrack } from "../../features/deduplicate.js";
@@ -14,7 +14,7 @@ import { decadeOf, qualityOf } from "../../features/stats.js";
 import { artistNameKey } from "../../features/spread.js";
 import { neverSpec, type NeverList } from "../../features/never-list.js";
 import { NO_FILTER, compileTrackFilter, normaliseArtistName, trackExclusion, withStanding, type TrackFilter } from "../../features/track-filter.js";
-import { ruleInputs, type ArtistRef, type PlaylistInput, type SmartRule, type SmartSource } from "../model.js";
+import { hasRuleOfType, ruleInputs, type ArtistRef, type PlaylistInput, type SmartRule, type SmartSource } from "../model.js";
 import type { DesiredTrack } from "../reconcile.js";
 import { describeInput, inputLabel, readInputs, type PlaylistInputsClient } from "./combined.js";
 import { stableShuffle, stableSpread, type SourceResult } from "./common.js";
@@ -124,6 +124,7 @@ export function meetsRule(track: Track, rule: SmartRule, ctx: RuleContext): bool
       // An unknown flag (undefined) equals neither true nor false.
       return track.explicit === (rule.explicit === "only");
     case "released-within": {
+      // Whole UTC days on purpose, unlike the millisecond comparison of added-within and favourited-within.
       const date = wholeDate(track.releaseDate);
       return date !== undefined && date >= daysBefore(now, rule.days);
     }
@@ -142,6 +143,31 @@ export function meetsRule(track: Track, rule: SmartRule, ctx: RuleContext): bool
       return rule.rules.some((inner) => meetsRule(track, inner, ctx));
     case "not":
       return !meetsRule(track, rule.rule, ctx);
+  }
+}
+
+/**
+ * Fail when a service gave songs but said for none of them whether it is
+ * explicit: the rule would match nothing and the pass would empty the playlist.
+ */
+function checkExplicitKnown(read: readonly { tracks?: readonly Track[] }[]): void {
+  const songs = new Set<ServiceName>();
+  const said = new Set<ServiceName>();
+  for (const entry of read) {
+    for (const track of entry.tracks ?? []) {
+      if (track.other !== undefined) {
+        continue;
+      }
+      songs.add(serviceOf(track.id));
+      if (track.explicit !== undefined) {
+        said.add(serviceOf(track.id));
+      }
+    }
+  }
+  const silent = [...songs].filter((service) => !said.has(service)).map((service) => SERVICE_LABELS[service]);
+  if (silent.length > 0) {
+    const who = silent.length === 1 ? silent[0] : `${silent.slice(0, -1).join(", ")} and ${silent[silent.length - 1]}`;
+    throw new Error(`${who} did not say whether any of these songs is explicit, so the explicit rule cannot be applied.`);
   }
 }
 
@@ -220,6 +246,9 @@ export async function resolveSmart(
   if (unreadable.length > 0) {
     const what = unreadable.map((entry) => `${describeInput(entry.input)} (${entry.error ?? "unknown error"})`).join(", ");
     throw new Error(`Could not read ${what}.`);
+  }
+  if (hasRuleOfType(def.rules, "explicit")) {
+    checkExplicitKnown(read);
   }
   const notes = read
     .filter((entry) => entry.error !== undefined)

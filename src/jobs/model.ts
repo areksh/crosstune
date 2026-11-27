@@ -472,7 +472,7 @@ export function ruleInputs(rules: readonly SmartRule[]): PlaylistInput[] {
 }
 
 /** Whether any rule, at any depth, is of this type. */
-function hasRuleOfType(rules: readonly SmartRule[], type: SmartRule["type"]): boolean {
+export function hasRuleOfType(rules: readonly SmartRule[], type: SmartRule["type"]): boolean {
   return rules.some((rule) =>
     rule.type === type ||
     (rule.type === "any" && hasRuleOfType(rule.rules, type)) ||
@@ -834,7 +834,7 @@ function termList(raw: unknown): string[] {
   return trimmed;
 }
 
-function smartRuleAt(raw: unknown, path: string, depth: number): SmartRule {
+function smartRuleAt(raw: unknown, path: string, depth: number, places: boolean): SmartRule {
   if (depth > MAX_RULE_DEPTH) {
     throw new Error(`${path}: rules are nested more than ${MAX_RULE_DEPTH} deep`);
   }
@@ -844,7 +844,7 @@ function smartRuleAt(raw: unknown, path: string, depth: number): SmartRule {
   const type = raw["type"];
   if (typeof type === "string" && OLD_RULE_TYPES.includes(type)) {
     // The older rules keep their own messages as they were; inside a group the place is added.
-    return depth === 0 ? legacyRule(raw) : at(path, () => legacyRule(raw));
+    return depth === 0 && !places ? legacyRule(raw) : at(path, () => legacyRule(raw));
   }
   switch (type) {
     case "explicit":
@@ -877,13 +877,13 @@ function smartRuleAt(raw: unknown, path: string, depth: number): SmartRule {
         }
         return list as unknown[];
       });
-      return { type: "any", rules: inner.map((rule, index) => smartRuleAt(rule, `${path}.rules[${index}]`, depth + 1)) };
+      return { type: "any", rules: inner.map((rule, index) => smartRuleAt(rule, `${path}.rules[${index}]`, depth + 1, places)) };
     }
     case "not":
       if (raw["rule"] === undefined) {
         throw new Error(`${path}: not needs a rule`);
       }
-      return { type: "not", rule: smartRuleAt(raw["rule"], `${path}.rule`, depth + 1) };
+      return { type: "not", rule: smartRuleAt(raw["rule"], `${path}.rule`, depth + 1, places) };
     default:
       throw new Error(`${path}: unknown rule type: ${String(type)}`);
   }
@@ -892,18 +892,19 @@ function smartRuleAt(raw: unknown, path: string, depth: number): SmartRule {
 /**
  * Validate a list of rules (a job's, or a rules file's). The older rules keep
  * their messages; the newer ones and anything in a group name the place:
- * `rules[2].rules[0]: ...`.
+ * `rules[2].rules[0]: ...`. With `places`, so do the older ones at the top
+ * (for what a person types, not for what is stored).
  *
  * @throws {Error} if it is not a list of valid rules.
  */
-export function smartRules(raw: unknown): SmartRule[] {
+export function smartRules(raw: unknown, options: { places?: boolean } = {}): SmartRule[] {
   if (!Array.isArray(raw)) {
     throw new Error("rules must be a list");
   }
   if (raw.length < 1 || raw.length > 10) {
     throw new Error("rules must list from 1 to 10 rules");
   }
-  return raw.map((rule, index) => smartRuleAt(rule, `rules[${index}]`, 0));
+  return raw.map((rule, index) => smartRuleAt(rule, `rules[${index}]`, 0, options.places === true));
 }
 
 function smartSource(value: Raw): SmartSource {
@@ -1121,6 +1122,13 @@ function checkJob(job: Job): void {
   }
   if (job.shape?.maxReleases !== undefined && job.source?.type !== "new-releases") {
     throw new Error("maxReleases is only for a new releases source");
+  }
+  if (job.target.type === "adopted" && job.source?.type === "smart") {
+    const own = job.target.playlistId;
+    const named = (input: PlaylistInput) => input.type === "playlist" && input.playlistId === own;
+    if (!job.source.from.some(named) && ruleInputs(job.source.rules).some(named)) {
+      throw new Error("A rule cannot name the playlist it fills: every pass would read back what the last one put there.");
+    }
   }
   if (job.target.type === "adopted" && sourceReads(job.source).playlists.includes(job.target.playlistId)) {
     throw new Error("a playlist's source cannot read the playlist itself");

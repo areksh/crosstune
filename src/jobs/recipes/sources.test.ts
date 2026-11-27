@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { shortId, type PlaylistId, type TrackId } from "../../services/ids.js";
+import { shortId, tagId, type PlaylistId, type TrackId } from "../../services/ids.js";
 import { qid } from "../../services/ids.test-support.js";
 import type { Artist, Track } from "../../services/model.js";
 import { validateJob, type PlaylistInput, type SmartRule, type CombinedSource, type DiscoverySource, type SmartSource } from "../model.js";
@@ -565,5 +565,50 @@ describe("smart source reading other playlists", () => {
     const run = async () => ids(await resolveSmart(inputs(lists), def, { now: NOW, jobId: "j" }));
     expect(await run()).toEqual(await run());
     expect([...(await run())].sort()).toEqual([2, 3, 5, 6]);
+  });
+});
+
+describe("smart source with an explicit rule on a service that never says", () => {
+  const fav = [{ type: "favourites" }];
+  const run = (rules: unknown[], f: Track[], from: unknown[] = fav) =>
+    resolveSmart(inputs({ f }), source<SmartSource>({ type: "smart", from, rules }), { now: NOW, jobId: "j" });
+  const message = "Qobuz did not say whether any of these songs is explicit, so the explicit rule cannot be applied.";
+  const none = { type: "explicit", explicit: "none" };
+  const only = { type: "explicit", explicit: "only" };
+
+  it.each([
+    ["none", [none]],
+    ["only", [only]],
+    ["not around it", [{ type: "not", rule: only }]],
+    ["any around it", [{ type: "any", rules: [{ type: "quality", quality: "cd" }, none] }]],
+  ])("fails the pass when no song carries the flag (%s)", async (_label, rules) => {
+    await expect(run(rules, [tr(1), tr(2)])).rejects.toThrow(message);
+  });
+
+  it("evaluates as before when some songs carry the flag", async () => {
+    expect(ids(await run([none], [tr(1), tr(2, { explicit: false }), tr(3, { explicit: true })]))).toEqual([2]);
+  });
+
+  it("never fails this way without an explicit rule, or with no songs at all", async () => {
+    expect(ids(await run([{ type: "genres", genres: ["jazz"] }], [tr(1, { genre: "Jazz" })]))).toEqual([1]);
+    expect(ids(await run([none], []))).toEqual([]);
+  });
+
+  it("does not count an episode or a video as a song", async () => {
+    expect(ids(await run([none], [tr(1, { other: "episode" }), tr(2, { explicit: false })]))).toEqual([2]);
+    expect(ids(await run([none], [tr(1, { other: "video" })]))).toEqual([]);
+  });
+
+  it("names the service that did not say, when another does", async () => {
+    const tidal = (n: number, extra: Partial<Track> = {}): Track => ({ id: tagId("tidal", n), title: `T${n}`, ...extra });
+    const lists = { f: [tr(1, { explicit: false }), tidal(2)], p9: [tidal(3)] };
+    const def = source<SmartSource>({ type: "smart", from: [...fav, { type: "playlist", playlistId: qid(9) }], rules: [none] });
+    await expect(resolveSmart(inputs(lists), def, { now: NOW, jobId: "j" })).rejects.toThrow(
+      "TIDAL did not say whether any of these songs is explicit, so the explicit rule cannot be applied.",
+    );
+    const both = { f: [tr(1), tidal(2)] };
+    await expect(resolveSmart(inputs(both), source<SmartSource>({ type: "smart", from: fav, rules: [none] }), { now: NOW, jobId: "j" })).rejects.toThrow(
+      "Qobuz and TIDAL did not say whether any of these songs is explicit, so the explicit rule cannot be applied.",
+    );
   });
 });

@@ -1,13 +1,14 @@
 /**
  * What the managed form's smart fields can show of a job's rules, and the rest.
  * The fields take at most one rule of each flat kind; every other rule (groups,
- * `in` and `not-in`, `artists`, a second rule of a kind a field already shows)
+ * `in` and `not-in`, an `artists` rule with `include`, a second rule of a kind
+ * a field already shows)
  * is kept in the Advanced box as JSON, so an edit never drops a rule the form
  * cannot show. Types only from the model: the page bundle cannot reach its
  * values. The server validates what is sent.
  */
 
-import type { SmartRule } from "../jobs/model.js";
+import type { ArtistRef, SmartRule } from "../jobs/model.js";
 
 /** The flat rules the form's fields hold; empty or absent means no rule. */
 export interface FlatRules {
@@ -22,13 +23,15 @@ export interface FlatRules {
   addedWithin?: number;
   titleTerms: string[];
   albumTerms: string[];
+  /** The artists of the first `artists` rule that only excludes ("Leave out artists"). */
+  excludeArtists: ArtistRef[];
 }
 
 export const ADVANCED_ERROR = "Advanced rules must be a list of rules, as JSON.";
 
 /** The fields' values for the rules they can show, and the rules left for the Advanced box. */
 export function splitRules(rules: readonly SmartRule[]): { flat: FlatRules; advanced: SmartRule[] } {
-  const flat: FlatRules = { decades: [], genres: [], titleTerms: [], albumTerms: [] };
+  const flat: FlatRules = { decades: [], genres: [], titleTerms: [], albumTerms: [], excludeArtists: [] };
   const advanced: SmartRule[] = [];
   const shown = new Set<string>();
   for (const rule of rules) {
@@ -65,6 +68,13 @@ export function splitRules(rules: readonly SmartRule[]): { flat: FlatRules; adva
         break;
       case "added-within":
         flat.addedWithin = rule.days;
+        break;
+      case "artists":
+        if (rule.include !== undefined || rule.exclude === undefined) {
+          advanced.push(rule);
+          continue;
+        }
+        flat.excludeArtists = [...rule.exclude];
         break;
       case "title":
         flat.titleTerms = [...rule.terms];
@@ -128,6 +138,9 @@ export function joinRules(flat: FlatRules, advancedJson: string): SmartRule[] {
   if (flat.albumTerms.length > 0) {
     rules.push({ type: "album", terms: flat.albumTerms });
   }
+  if (flat.excludeArtists.length > 0) {
+    rules.push({ type: "artists", exclude: flat.excludeArtists });
+  }
   if (advancedJson.trim() !== "") {
     let parsed: unknown;
     try {
@@ -141,4 +154,17 @@ export function joinRules(flat: FlatRules, advancedJson: string): SmartRule[] {
     rules.push(...(parsed as SmartRule[]));
   }
   return rules;
+}
+
+/**
+ * A server error naming a place in the joined rules (`rules[k]`), said by the
+ * Advanced box's own numbering when it is one of the box's rules: the form
+ * sends `flatCount` flat rules first. Other messages are left alone.
+ */
+export function advancedPlace(message: string, flatCount: number): string {
+  const found = /^rules\[(\d+)\]/.exec(message);
+  const place = found?.[1] === undefined ? undefined : Number(found[1]);
+  return place === undefined || place < flatCount
+    ? message
+    : `Advanced rules[${place - flatCount}]${message.slice(found?.[0].length ?? 0)}`;
 }

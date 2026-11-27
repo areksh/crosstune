@@ -232,7 +232,7 @@ describe("describeSource", () => {
     const road = { type: "playlist", playlistId: qid(4) };
     const gym = { type: "playlist", playlistId: qid(5) };
     expect(describeSource(smart({ type: "explicit", explicit: "only" }, { type: "explicit", explicit: "none" }))).toBe(
-      "Smart: Favourites, explicit only, not explicit",
+      "Smart: Favourites, explicit only, marked not explicit",
     );
     expect(describeSource(smart({ type: "released-within", days: 30 }, { type: "added-within", days: 1 }))).toBe(
       "Smart: Favourites, released in the last 30 days, added in the last 1 day",
@@ -248,6 +248,45 @@ describe("describeSource", () => {
         smart({ type: "any", rules: [{ type: "explicit", explicit: "only" }, { type: "not", rule: { type: "title", terms: ["live"] } }] }),
       ),
     ).toBe('Smart: Favourites, any of (explicit only ; not (title has "live"))');
+  });
+
+  describe("keeps a large rule set short", () => {
+    const smart = (...rules: unknown[]) => ({ type: "smart", from: [{ type: "favourites" }], rules, order: "as-listed" }) as never;
+    const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i + 1}`);
+    const lists = (n: number) => Array.from({ length: n }, (_, i) => ({ type: "playlist", playlistId: qid(i + 1) }));
+    const names = new Map(Array.from({ length: 6 }, (_, i) => [qid(i + 1), `P${i + 1}`] as const));
+
+    it("shows at most 3 terms of a title or album rule", () => {
+      expect(describeSource(smart({ type: "title", terms: words(3) }))).toBe('Smart: Favourites, title has "w1" or "w2" or "w3"');
+      expect(describeSource(smart({ type: "title", terms: words(5) }))).toBe('Smart: Favourites, title has "w1" or "w2" or "w3" and 2 more');
+      expect(describeSource(smart({ type: "album", terms: words(4) }))).toBe('Smart: Favourites, album has "w1" or "w2" or "w3" and 1 more');
+    });
+
+    it("shows at most 3 playlists of an in or not-in rule", () => {
+      expect(describeSource(smart({ type: "in", inputs: lists(3) }), names)).toBe("Smart: Favourites, also in P1 or P2 or P3");
+      expect(describeSource(smart({ type: "in", inputs: lists(5) }), names)).toBe("Smart: Favourites, also in P1 or P2 or P3 and 2 more");
+      expect(describeSource(smart({ type: "not-in", inputs: lists(4) }), names)).toBe("Smart: Favourites, not in P1 or P2 or P3 and 1 more");
+    });
+
+    it("shows at most 3 rules of a group", () => {
+      const q = { type: "explicit", explicit: "only" };
+      expect(describeSource(smart({ type: "any", rules: [q, q, q] }))).toBe("Smart: Favourites, any of (explicit only ; explicit only ; explicit only)");
+      expect(describeSource(smart({ type: "any", rules: [q, q, q, q, q] }))).toBe(
+        "Smart: Favourites, any of (explicit only ; explicit only ; explicit only +2 more)",
+      );
+    });
+
+    it("shows at most 6 top-level rules", () => {
+      const rule = (days: number) => ({ type: "released-within", days });
+      const six = [1, 2, 3, 4, 5, 6].map(rule);
+      expect(describeSource(smart(...six))).toBe(`Smart: Favourites, ${[1, 2, 3, 4, 5, 6].map((d) => `released in the last ${d === 1 ? "1 day" : `${d} days`}`).join(", ")}`);
+      expect(describeSource(smart(...six, rule(7), rule(8)))).toMatch(/, released in the last 6 days \+2 more$/);
+    });
+
+    it("stays short for the largest rule set", () => {
+      const big = Array.from({ length: 10 }, () => ({ type: "any", rules: Array.from({ length: 20 }, () => ({ type: "title", terms: words(50) })) }));
+      expect(describeSource(smart(...big)).length).toBeLessThan(1500);
+    });
   });
 
   it.each([

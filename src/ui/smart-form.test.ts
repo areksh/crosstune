@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SmartRule } from "../jobs/model.js";
-import { advancedText, joinRules, splitRules } from "./smart-form.js";
+import { advancedPlace, advancedText, joinRules, splitRules } from "./smart-form.js";
 
 const same = (a: readonly SmartRule[], b: readonly SmartRule[]) => {
   const key = (rule: SmartRule) => JSON.stringify(rule);
@@ -110,5 +110,58 @@ describe("joinRules", () => {
 
   it("leaves unknown types to the server", () => {
     expect(joinRules(empty, '[{"type":"nope"}]')).toEqual([{ type: "nope" }]);
+  });
+});
+
+describe("the exclude-only artists rule", () => {
+  const leaveOut: SmartRule = { type: "artists", exclude: [{ id: "qobuz:2", name: "Phoenix" }, { id: "qobuz:3", name: "Daft Punk" }] };
+
+  it("is a flat rule, shown in the field and joined back as one rule", () => {
+    const { flat, advanced } = splitRules([{ type: "quality", quality: "cd" }, leaveOut]);
+    expect(advanced).toEqual([]);
+    expect(flat.excludeArtists).toEqual(leaveOut.type === "artists" ? leaveOut.exclude : []);
+    expect(joinRules(flat, advancedText(advanced))).toContainEqual(leaveOut);
+    expect(joinRules(flat, "").filter((rule) => rule.type === "artists")).toHaveLength(1);
+  });
+
+  it("leaves an artists rule with include in advanced", () => {
+    const { flat, advanced } = splitRules([artists]);
+    expect(flat.excludeArtists).toEqual([]);
+    expect(advanced).toEqual([artists]);
+    expect(joinRules(flat, advancedText(advanced))).toEqual([artists]);
+  });
+
+  it("shows the first exclude-only rule flat and keeps the second in advanced", () => {
+    const second: SmartRule = { type: "artists", exclude: [{ id: "qobuz:9", name: "Moby" }] };
+    const { flat, advanced } = splitRules([leaveOut, second]);
+    expect(flat.excludeArtists).toHaveLength(2);
+    expect(advanced).toEqual([second]);
+    same(joinRules(flat, advancedText(advanced)), [leaveOut, second]);
+  });
+
+  it("round-trips unchanged", () => {
+    const rules: SmartRule[] = [{ type: "genres", genres: ["Jazz"] }, leaveOut, artists];
+    const { flat, advanced } = splitRules(rules);
+    same(joinRules(flat, advancedText(advanced)), rules);
+  });
+
+  it("replaces the flat rule when edited, never adds a second, and drops it when emptied", () => {
+    const { flat, advanced } = splitRules([leaveOut]);
+    const edited = joinRules({ ...flat, excludeArtists: [...flat.excludeArtists, { id: "qobuz:4", name: "Air" }] }, advancedText(advanced));
+    expect(edited).toEqual([{ type: "artists", exclude: [...flat.excludeArtists, { id: "qobuz:4", name: "Air" }] }]);
+    expect(joinRules({ ...flat, excludeArtists: [] }, "")).toEqual([]);
+  });
+});
+
+describe("advancedPlace", () => {
+  it("renames a place after the flat rules to the Advanced box's own", () => {
+    expect(advancedPlace("rules[2]: unknown rule type: mood", 2)).toBe("Advanced rules[0]: unknown rule type: mood");
+    expect(advancedPlace("rules[4].rules[1]: bad", 3)).toBe("Advanced rules[1].rules[1]: bad");
+  });
+
+  it("leaves other messages, and places inside the flat rules, alone", () => {
+    expect(advancedPlace("rules[1]: bad", 2)).toBe("rules[1]: bad");
+    expect(advancedPlace("source.rules must list from 1 to 10 rules", 2)).toBe("source.rules must list from 1 to 10 rules");
+    expect(advancedPlace("name is required", 0)).toBe("name is required");
   });
 });

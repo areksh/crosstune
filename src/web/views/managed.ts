@@ -31,7 +31,7 @@ import { readTerms } from "../tracks.js";
 import { isViewShown } from "../route-state.js";
 import { settings } from "../never.js";
 import { managedNeverLabel } from "../../ui/never-offer.js";
-import { advancedText, joinRules, splitRules, type FlatRules } from "../../ui/smart-form.js";
+import { advancedPlace, advancedText, joinRules, splitRules, type FlatRules } from "../../ui/smart-form.js";
 
 interface JobsList {
   jobs: JobView[];
@@ -581,7 +581,7 @@ function openForm(job: Job | undefined): void {
   setValue("managed-smart-title", flat.titleTerms.join("\n"));
   setValue("managed-smart-album", flat.albumTerms.join("\n"));
   setValue("managed-smart-advanced", advancedText(advanced));
-  setValue("managed-smart-exclude", "");
+  setValue("managed-smart-exclude", flat.excludeArtists.map((artist) => artist.name).join("\n"));
   setValue("managed-smart-order", source?.type === "smart" ? source.order : "as-listed");
 
   // Discovery.
@@ -895,6 +895,7 @@ async function readSource(kind: Kind): Promise<Record<string, unknown> | undefin
         genres: commaList("managed-smart-genres"),
         titleTerms: readTerms("managed-smart-title"),
         albumTerms: readTerms("managed-smart-album"),
+        excludeArtists: [],
       };
       if (quality === "hires" || quality === "cd") {
         flat.quality = quality;
@@ -912,15 +913,15 @@ async function readSource(kind: Kind): Promise<Record<string, unknown> | undefin
       if (added !== undefined) flat.addedWithin = added;
       if (min !== undefined) flat.minSeconds = min;
       if (max !== undefined) flat.maxSeconds = max;
-      const rules: unknown[] = joinRules(flat, el<HTMLTextAreaElement>("managed-smart-advanced").value);
-      const excluded = readTerms("managed-smart-exclude");
-      if (excluded.length > 0) {
-        const previous = editing?.source?.type === "smart" ? editing.source.rules : [];
-        const known = new Map(
-          previous.flatMap((rule) => (rule.type === "artists" ? (rule.exclude ?? []) : [])).map((artist) => [artist.name, artist]),
-        );
-        rules.push({ type: "artists", exclude: await lookUp(excluded, known) });
-      }
+      // The names in "Leave out artists" keep the artists the job already has; only new ones are looked up.
+      const previous = editing?.source?.type === "smart" ? splitRules(editing.source.rules).flat.excludeArtists : [];
+      flat.excludeArtists = await lookUp(
+        readTerms("managed-smart-exclude"),
+        new Map(previous.map((artist) => [artist.name, artist])),
+      );
+      const advancedBox = el<HTMLTextAreaElement>("managed-smart-advanced").value;
+      flatRuleCount = joinRules(flat, "").length;
+      const rules: unknown[] = joinRules(flat, advancedBox);
       if (rules.length === 0) {
         throw new Error("Give the smart playlist at least one rule.");
       }
@@ -1030,6 +1031,9 @@ async function readForm(): Promise<Record<string, unknown>> {
   };
 }
 
+/** How many rules the form's own fields sent ahead of the Advanced box's, to number the box's errors. */
+let flatRuleCount = 0;
+
 async function onPreview(): Promise<void> {
   const trigger = el<HTMLButtonElement>("managed-preview");
   const errorNode = el("managed-form-error");
@@ -1044,7 +1048,7 @@ async function onPreview(): Promise<void> {
     result.hidden = false;
     result.textContent = formatPreview(String(job["name"]), preview);
   } catch (error) {
-    showError(errorNode, (error as Error).message);
+    showError(errorNode, advancedPlace((error as Error).message, flatRuleCount));
   } finally {
     trigger.disabled = false;
     trigger.textContent = "Preview";
@@ -1077,7 +1081,7 @@ async function onSave(): Promise<void> {
     closeForm();
     await load();
   } catch (error) {
-    showError(errorNode, (error as Error).message);
+    showError(errorNode, advancedPlace((error as Error).message, flatRuleCount));
     void load();
   } finally {
     saving = false;

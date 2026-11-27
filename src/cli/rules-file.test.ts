@@ -28,4 +28,10 @@ describe("readRulesFile", () => {
     );
     expect(() => readRulesFile("r.json", () => "{}")).toThrow("Could not read the rules in r.json: rules must be a list");
   });
+
+  it("names the place of an old rule at the top of the file too", () => {
+    expect(() => readRulesFile("r.json", () => '[{"type":"quality","quality":"cd"},{"type":"decades","decades":["90s"]}]')).toThrow(
+      'Could not read the rules in r.json: rules[1]: rule decades must list decades written like "1990s"',
+    );
+  });
 });

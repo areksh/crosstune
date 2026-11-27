@@ -8,7 +8,7 @@ import { smartRules, type SmartRule } from "../jobs/model.js";
  */
 export function readRulesFile(file: string, read: (file: string) => string): SmartRule[] {
   try {
-    return smartRules(JSON.parse(read(file)) as unknown);
+    return smartRules(JSON.parse(read(file)) as unknown, { places: true });
   } catch (error) {
     throw new Error(`Could not read the rules in ${file}: ${error instanceof Error ? error.message : String(error)}`);
   }

@@ -2760,6 +2760,9 @@ export function parseJobCreate(argv: readonly string[]): JobCreateArgs {
         break;
       }
       case "--rules":
+        if (rulesFile !== undefined) {
+          throw new Error("--rules may be given once");
+        }
         rulesFile = takesValue();
         break;
       case "--min-length":
