@@ -1,7 +1,18 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Defaults } from "../settings/model.js";
-import { fallbackService, fieldValues, fitOptions, FIT_FIELDS, KEEP_FIELDS, mayFill, PUBLIC_FIELDS } from "./defaults.js";
+import {
+  fallbackService,
+  fieldValues,
+  fitOptions,
+  FIT_FIELDS,
+  forgetOnDefaultChange,
+  KEEP_FIELDS,
+  keepToSave,
+  mayFill,
+  PUBLIC_FIELDS,
+  serviceToRemember,
+} from "./defaults.js";
 
 const page = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
 const none: Defaults = { keep: [], publicPlaylists: false, fitMinutes: null, service: null };
@@ -51,6 +62,13 @@ describe("fieldValues", () => {
     expect(fieldValues({ ...none, keep: ["last-added"] }).values).toEqual({ "dedup-keep": "last-added", "dedup-keep-then": "" });
   });
 
+  it("a second strategy first-added is the no-tie-break option (the then select has no first-added)", () => {
+    expect(fieldValues({ ...none, keep: ["highest-quality", "first-added"] }).values).toEqual({
+      "dedup-keep": "highest-quality",
+      "dedup-keep-then": "",
+    });
+  });
+
   it("the service default fills no field", () => {
     expect(fieldValues({ ...none, service: "tidal" })).toEqual(fieldValues(none));
   });
@@ -91,5 +109,60 @@ describe("fallbackService", () => {
   });
   it("is nothing when none is connected", () => {
     expect(fallbackService([], "tidal")).toBeUndefined();
+  });
+});
+
+describe("serviceToRemember", () => {
+  it("stores nothing when nothing is remembered, with or without a preferred service", () => {
+    expect(serviceToRemember(undefined, ["qobuz", "tidal"], null)).toBe("keep");
+    expect(serviceToRemember(undefined, ["qobuz", "tidal"], "tidal")).toBe("keep");
+    expect(serviceToRemember(undefined, [], null)).toBe("keep");
+  });
+  it("keeps a remembered service that is still connected", () => {
+    expect(serviceToRemember("qobuz", ["qobuz", "tidal"], "tidal")).toBe("keep");
+  });
+  it("stores the fallback for a remembered service that is gone: the preferred one when connected, else the first", () => {
+    expect(serviceToRemember("spotify", ["qobuz", "tidal"], "tidal")).toBe("tidal");
+    expect(serviceToRemember("spotify", ["qobuz", "tidal"], "spotify")).toBe("qobuz");
+    expect(serviceToRemember("spotify", ["qobuz", "tidal"], null)).toBe("qobuz");
+  });
+  it("forgets a remembered service when none is connected", () => {
+    expect(serviceToRemember("qobuz", [], "tidal")).toBeUndefined();
+  });
+  it("keeps all of them remembered while two or more are connected, and falls back as before with one", () => {
+    expect(serviceToRemember("all", ["qobuz", "tidal"], "tidal")).toBe("keep");
+    expect(serviceToRemember("all", ["tidal"], null)).toBe("tidal");
+  });
+});
+
+describe("forgetOnDefaultChange", () => {
+  it("forgets a remembered service when the default changes", () => {
+    expect(forgetOnDefaultChange("qobuz", "tidal", "qobuz")).toBe(true);
+    expect(forgetOnDefaultChange("qobuz", null, "tidal")).toBe(true);
+    expect(forgetOnDefaultChange("qobuz", "tidal", null)).toBe(true);
+  });
+  it("keeps all of them remembered when the default changes", () => {
+    expect(forgetOnDefaultChange("all", "tidal", "qobuz")).toBe(false);
+  });
+  it("keeps the remembered service when the default is saved unchanged", () => {
+    expect(forgetOnDefaultChange("qobuz", "tidal", "tidal")).toBe(false);
+    expect(forgetOnDefaultChange("qobuz", null, null)).toBe(false);
+  });
+  it("has nothing to forget when nothing is remembered", () => {
+    expect(forgetOnDefaultChange(undefined, "tidal", "qobuz")).toBe(false);
+  });
+});
+
+describe("keepToSave", () => {
+  it("saves nothing when the first is not saved, whatever the hidden then holds", () => {
+    expect(keepToSave("", "oldest")).toEqual([]);
+    expect(keepToSave("", "")).toEqual([]);
+  });
+  it("saves the first alone when then is empty or the same", () => {
+    expect(keepToSave("highest-quality", "")).toEqual(["highest-quality"]);
+    expect(keepToSave("highest-quality", "highest-quality")).toEqual(["highest-quality"]);
+  });
+  it("saves both when they differ", () => {
+    expect(keepToSave("highest-quality", "oldest")).toEqual(["highest-quality", "oldest"]);
   });
 });

@@ -1,7 +1,9 @@
 /**
  * The music service the page is on -- or all of them -- which every request
- * names, and the server works there. Remembered in this browser. Views load
- * their lists once, so choosing another loads the page afresh.
+ * names, and the server works there. Remembered in this browser when the
+ * person chooses one; with none remembered, the saved default service (or the
+ * first connected) for each load. Views load their lists once, so choosing
+ * another loads the page afresh.
  */
 
 import { isServiceName, type ServiceName } from "../services/names.js";
@@ -26,8 +28,9 @@ function readStored(): Choice | undefined {
 let chosen: Choice | undefined = readStored();
 
 /**
- * The saved default service ("Open tools on"), as the settings first read it:
- * a later change applies when the page is next loaded, as views load once.
+ * The saved default service ("Open tools on"), as the first read of the
+ * settings found it, successful or not (none when it failed): a later change
+ * applies when the page is next loaded, as views load once.
  */
 let preferred: ServiceName | null = null;
 let preferredKnown = false;
@@ -45,11 +48,17 @@ export function preferredService(): ServiceName | null {
 
 /**
  * The service this page works on: the remembered one, read once per page load;
- * with none remembered, the saved default when it is connected, so every call
- * names the service it means (the server's own first is not relied on).
+ * with none remembered, the saved default when it is connected, else the first
+ * connected (once the accounts are read), so every call names the service it
+ * means.
  */
 export function chosenService(): Choice | undefined {
-  return chosen ?? (preferred !== null && connected.includes(preferred) ? preferred : undefined);
+  return chosen ?? fallbackService(connected, preferred);
+}
+
+/** The choice remembered in this browser, as this page has it (none: the fallback stands). */
+export function rememberedService(): Choice | undefined {
+  return chosen;
 }
 
 /** Remember the choice (for this page and the next load); undefined for the first that is connected. */
@@ -67,6 +76,18 @@ export function rememberService(choice: Choice | undefined): void {
   chosen = readStored();
 }
 
+/**
+ * Forget the remembered choice for the next load, so that it opens on the
+ * saved default service; this page stays on the service it loaded with.
+ */
+export function forgetService(): void {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Storage unavailable: nothing is remembered.
+  }
+}
+
 let connected: readonly ServiceName[] = [];
 
 /** The services that are connected, once the page has asked. */
@@ -76,30 +97,29 @@ export function connectedServices(): readonly ServiceName[] {
 
 export function setConnectedServices(services: readonly ServiceName[]): void {
   connected = services;
-  known = true;
-  for (const listener of knownListeners.splice(0)) {
-    listener();
-  }
 }
 
-let known = false;
-const knownListeners: Array<() => void> = [];
+let settle: () => void = () => {};
+const settled = new Promise<void>((resolve) => {
+  settle = resolve;
+});
 
 /**
- * Run `listener` once the connected services and the saved default service are
- * known (at once if they already are). A call made sooner would name no
- * service, and the server would answer for its own first, not the one the page
- * settles on.
+ * Settled once the page knows the service it works on: after its first read of
+ * the settings and of the accounts, each successful or not. A call that names
+ * no service waits for it (src/web/api.ts), or it would go to the server's own
+ * first rather than the one the page settles on.
  */
-export function onServicesKnown(listener: () => void): void {
-  if (known) {
-    listener();
-  } else {
-    knownListeners.push(listener);
-  }
+export function servicesKnown(): Promise<void> {
+  return settled;
 }
 
-/** The one service the page works on: the remembered one if connected, else the first. */
+/** Say the page knows its service (start-up's reads have finished, however they ended). */
+export function settleServices(): void {
+  settle();
+}
+
+/** The one service the page works on: the remembered one if connected, else the fallback. */
 export function workingService(): ServiceName | undefined {
   const chosen = chosenService();
   return connected.find((service) => service === chosen) ?? fallbackService(connected, preferred);

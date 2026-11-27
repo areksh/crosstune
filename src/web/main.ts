@@ -25,8 +25,17 @@ import { VIEW_SHOWN } from "./route-state.js";
 import { initFavouritesView } from "./playlist-page.js";
 import { attentionBadge, linkAttention } from "../sync/wording.js";
 import { accountNotices, linkNotices, showNotices, type Notice } from "./notices.js";
-import { chosenService, connectedServices, preferredService, rememberService, setConnectedServices, workingService } from "./service.js";
-import { fallbackService } from "../ui/defaults.js";
+import {
+  chosenService,
+  connectedServices,
+  preferredService,
+  rememberedService,
+  rememberService,
+  setConnectedServices,
+  settleServices,
+  workingService,
+} from "./service.js";
+import { serviceToRemember } from "../ui/defaults.js";
 import { initDefaults } from "./defaults.js";
 import { workingNotice } from "../ui/working-service.js";
 import { initAccountsView } from "./views/accounts.js";
@@ -124,29 +133,40 @@ function route(stay?: () => void): void {
   window.dispatchEvent(new CustomEvent<string>(VIEW_SHOWN, { detail: active }));
 }
 
-/** Read the accounts: which services the frame offers, and what needs attention. */
+/**
+ * Read the accounts: which services the frame offers, and what needs attention.
+ * Calls that name no service wait for this, and for the settings' first read,
+ * however each ends (src/web/api.ts).
+ */
 async function loadAccounts(settingsRead: Promise<void>): Promise<void> {
+  try {
+    await readAccounts(settingsRead.catch(() => undefined));
+  } finally {
+    settleServices();
+  }
+}
+
+async function readAccounts(settingsRead: Promise<unknown>): Promise<void> {
   let accounts: AccountView[];
   try {
     ({ accounts } = await api<{ accounts: AccountView[] }>("GET", "/api/accounts"));
   } catch {
     el("lib-status").textContent = "The accounts could not be read; is crosstune still running?";
+    await settingsRead;
     return;
   }
-  const connected = accounts.filter((account) => account.status === "connected");
+  const connected = accounts.filter((account) => account.status === "connected").map((account) => account.service);
   // The saved default service decides where the page falls back to: known before the views are told.
   await settingsRead;
-  setConnectedServices(connected.map((account) => account.service));
-  initShell(connected.map((account) => account.service));
-  askAboutArtwork(connected.length);
-  initLibrary(connected.map((account) => account.service));
-  const all = chosenService() === "all" && connected.length > 1;
-  const fallback = fallbackService(connected.map((account) => account.service), preferredService());
-  const chosen = connected.find((account) => account.service === chosenService())?.service ?? fallback;
-  if (!all && chosen !== chosenService()) {
-    // The remembered service is not connected: say so by falling back visibly.
-    rememberService(chosen);
+  setConnectedServices(connected);
+  // Nothing is stored unless the remembered service can no longer be used: then the fallback, visibly.
+  const store = serviceToRemember(rememberedService(), connected, preferredService());
+  if (store !== "keep") {
+    rememberService(store);
   }
+  initShell(connected);
+  askAboutArtwork(connected.length);
+  initLibrary(connected);
   notices = accountNotices(accounts);
   renderNotices();
   if (connected.length === 0 && parseRoute(redirectFor(location.hash) ?? location.hash).kind === "home") {
@@ -239,7 +259,7 @@ initBackupView();
 // The fields the defaults fill are filled when the settings are read.
 initDefaults();
 // The accounts wait for the read (the saved default service decides where the page falls back to);
-// it never fails, so the page works without the settings.
+// a failed read (or a failing listener) leaves the page without the settings, working all the same.
 const settingsRead = loadSettings();
 initLastChange();
 // A new playlist is made on the tab's service: a tab change moves the tool there

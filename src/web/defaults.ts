@@ -37,12 +37,24 @@ export function applyDefaults(): void {
     return;
   }
   for (const id of FIT_FIELDS) {
+    const fit = document.getElementById(id) as HTMLSelectElement;
+    // Only one length the select does not offer at a time: the one added for an earlier default goes.
+    for (const added of [...fit.options].filter((one) => one.dataset["savedLength"] === "1")) {
+      if (fit.value === added.value && fit.dataset["touched"] !== "1") {
+        fit.value = "";
+      }
+      if (fit.value !== added.value) {
+        added.remove();
+      }
+    }
     const option = fitOptions(
-      [...(document.getElementById(id) as HTMLSelectElement).options].map((one) => one.value),
+      [...fit.options].map((one) => one.value),
       defaults.fitMinutes,
     );
     if (option !== undefined) {
-      (document.getElementById(id) as HTMLSelectElement).append(new Option(option.label, option.value));
+      const added = new Option(option.label, option.value);
+      added.dataset["savedLength"] = "1";
+      fit.append(added);
     }
   }
   const { checked, values } = fieldValues(defaults);

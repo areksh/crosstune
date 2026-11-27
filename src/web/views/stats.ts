@@ -14,7 +14,6 @@ import { api, type Playlist } from "../api.js";
 import { el, showError } from "../dom.js";
 import { Destination, type TransferTrack } from "../transfer.js";
 import { isViewShown } from "../route-state.js";
-import { onServicesKnown } from "../service.js";
 
 interface Bucket {
   key: string;
@@ -53,8 +52,7 @@ export function initStatsView(): void {
   el("stats-commit").addEventListener("click", () => void onCommit());
   window.addEventListener("hashchange", loadIfShown);
   loadIfShown();
-  // Which service it lists is settled once the accounts are read.
-  onServicesKnown(() => void loadPlaylists());
+  void loadPlaylists();
 }
 
 /** Load the stats the first time the view is shown (not on every page load). */

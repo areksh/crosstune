@@ -9,12 +9,12 @@
 
 import type { KeepStrategy } from "../../features/deduplicate.js";
 import { SERVICE_LABELS, type ServiceName } from "../../services/names.js";
-import { fitOptions, KEEP_FIELDS, FIT_FIELDS } from "../../ui/defaults.js";
+import { fieldValues, fitOptions, forgetOnDefaultChange, KEEP_FIELDS, FIT_FIELDS, keepToSave } from "../../ui/defaults.js";
 import type { Defaults, Settings } from "../../settings/model.js";
 import { el, showError } from "../dom.js";
 import { onSettingsLoaded, saveSettings, settings } from "../never.js";
 import { VIEW_SHOWN } from "../route-state.js";
-import { connectedServices } from "../service.js";
+import { connectedServices, forgetService, rememberedService } from "../service.js";
 
 /** Whether the controls are due a fill: on showing the view. */
 let fill = true;
@@ -36,7 +36,10 @@ function buildOptions(defaults: Defaults): void {
   copyOptions(select("defaults-keep-then"), KEEP_FIELDS.then, ["", NOT_SAVED]);
   // The lengths the tools offer, plus the saved one when it is none of them (set on the command line).
   const fit = select("defaults-fit");
-  const offered = [...select(FIT_FIELDS[0]!).options].map((option) => [option.value, option.text] as const);
+  const offered = [...select(FIT_FIELDS[0]!).options]
+    // Not a length added to the tool for a saved default (src/web/defaults.ts): only the saved one is added here.
+    .filter((option) => option.dataset["savedLength"] !== "1")
+    .map((option) => [option.value, option.text] as const);
   const extra = fitOptions(offered.map(([value]) => value), defaults.fitMinutes);
   fit.replaceChildren(
     ...offered.map(([value, text]) => new Option(text, value)),
@@ -53,14 +56,21 @@ function buildOptions(defaults: Defaults): void {
 }
 
 function syncThen(): void {
-  select("defaults-keep-then").disabled = select("defaults-keep").value === "";
+  const then = select("defaults-keep-then");
+  then.disabled = select("defaults-keep").value === "";
+  if (then.disabled) {
+    // A tie-break with nothing to break: shown as not saved, as it will not be.
+    then.value = "";
+  }
 }
 
 function fillFrom(loaded: Settings): void {
   const defaults = loaded.defaults;
   buildOptions(defaults);
-  select("defaults-keep").value = defaults.keep[0] ?? "";
-  select("defaults-keep-then").value = defaults.keep[1] ?? "";
+  // As the Deduplicator's own selects show the chain (a tie-break of first-added is no tie-break).
+  const shown = fieldValues(defaults).values;
+  select("defaults-keep").value = shown[KEEP_FIELDS.first] ?? "";
+  select("defaults-keep-then").value = shown[KEEP_FIELDS.then] ?? "";
   syncThen();
   el<HTMLInputElement>("defaults-public").checked = defaults.publicPlaylists;
   select("defaults-fit").value = defaults.fitMinutes === null ? "" : String(defaults.fitMinutes);
@@ -86,15 +96,20 @@ async function onSave(): Promise<void> {
   save.disabled = true;
   showError(el("defaults-error"), undefined);
   showError(el("defaults-result"), undefined);
+  const serviceBefore = settings()?.defaults.service ?? null;
   try {
     const saved = await saveSettings({
       defaults: {
-        keep: [first, then].filter((value) => value !== "") as KeepStrategy[],
+        keep: keepToSave(first, then) as KeepStrategy[],
         publicPlaylists: el<HTMLInputElement>("defaults-public").checked,
         fitMinutes: fit === "" ? null : Number(fit),
         service: service === "" ? null : service,
       },
     });
+    // A new default service opens the next load there, not on the service this browser remembers.
+    if (forgetOnDefaultChange(rememberedService(), serviceBefore, saved.settings.defaults.service)) {
+      forgetService();
+    }
     fill = false;
     fillFrom(saved.settings);
     showError(el("defaults-result"), "Saved.");

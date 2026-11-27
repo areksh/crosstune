@@ -61,6 +61,8 @@ export async function loadSettings(): Promise<void> {
     current = undefined;
     currentProblems = [];
     loadError = (error as Error).message;
+    // The first read decides the page's default service, failing or not: none, then.
+    setPreferredService(null);
   }
   showIgnoreBoxes();
   for (const listener of listeners) {

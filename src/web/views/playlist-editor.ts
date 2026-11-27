@@ -9,6 +9,7 @@
  * and saving in playlist-manager.ts on the server.
  */
 
+import { publicDefault } from "../defaults.js";
 import {
   serviceOf,
   type ArtistId,
@@ -885,7 +886,8 @@ async function splitSelected(): Promise<void> {
   const ids = selectedInOrder();
   const { owned, name: from } = current().playlist;
   const name = textInput(`${from} (part)`);
-  const isPublic = dialogChoice("checkbox", "Public");
+  // A new playlist: public when the saved default says so.
+  const isPublic = dialogChoice("checkbox", "Public", { checked: publicDefault() });
   const keep = dialogChoice("radio", "Keep the songs here too (made at once)", { name: "split", checked: true });
   const take = dialogChoice("radio", "Take them out of this playlist (when you save)", { name: "split" });
   const here = serviceOf(current().playlist.id);

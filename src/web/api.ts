@@ -4,11 +4,16 @@
  * Every call goes to the local server (never to Qobuz directly) and carries the
  * per-run nonce injected into the page, which the server requires. This is the
  * one place that knows the transport; views deal in typed requests/responses.
+ *
+ * A call that names no service waits until the page knows its own (the
+ * settings and the accounts read at start, src/web/service.ts), so that a view
+ * loading at start asks for the service the page settles on.
  */
 
 import type { AlbumId, ArtistId, EntryId, PlaylistId, TrackId } from "../services/ids.js";
+import { waitsForService } from "../ui/working-service.js";
 import { isWriteRequest } from "../ui/writes.js";
-import { chosenService, type Choice } from "./service.js";
+import { chosenService, servicesKnown, type Choice } from "./service.js";
 
 export interface Artist {
   id: ArtistId;
@@ -112,6 +117,9 @@ export async function api<T>(
   /** The service to work on, when it is not the one the page is on. */
   on?: Choice,
 ): Promise<T> {
+  if (waitsForService(method, path, on)) {
+    await servicesKnown();
+  }
   const headers = baseHeaders(on);
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -154,6 +162,9 @@ export async function apiDownload(
   body: unknown,
   fallbackName: string,
 ): Promise<{ filename: string; blob: Blob }> {
+  if (waitsForService(method, path, undefined)) {
+    await servicesKnown();
+  }
   const response = await fetch(path, {
     method,
     headers: { ...baseHeaders(), "Content-Type": "application/json" },

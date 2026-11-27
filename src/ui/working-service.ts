@@ -34,3 +34,15 @@ export function workingNotice(
   const on = connected.find((service) => service === chosen) ?? fallbackService(connected, preferred)!;
   return { text: `This works on ${SERVICE_LABELS[on]}.`, switchTo: connected.filter((service) => service !== on) };
 }
+
+/** The reads that tell the page its service at start: they cannot wait for it. */
+const START_UP_READS: readonly string[] = ["/api/accounts", "/api/settings"];
+
+/**
+ * Whether a call must wait until the page knows the service it works on (its
+ * first read of the settings and of the accounts, each successful or not): any
+ * call that names no service, but the start-up reads themselves.
+ */
+export function waitsForService(method: string, path: string, on: string | undefined): boolean {
+  return on === undefined && !(method === "GET" && START_UP_READS.includes(path));
+}
