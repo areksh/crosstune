@@ -97,6 +97,9 @@ export function requestFor(channel: Exclude<Channel, { type: "desktop" }>, messa
   }
 }
 
+/** A run of line terminators, which AppleScript strings cannot hold. */
+const LINE_BREAKS = /[\r\n\u2028\u2029]+/g;
+
 function escapeScript(text: string): string {
   return text.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
@@ -106,14 +109,14 @@ export function desktopCommand(platform: NodeJS.Platform, message: Message): { c
   if (platform === "linux") {
     return {
       command: "notify-send",
-      args: ["--app-name=crosstune", message.urgent ? "--urgency=critical" : "--urgency=normal", message.title, message.body],
+      args: ["--app-name=crosstune", message.urgent ? "--urgency=critical" : "--urgency=normal", "--", message.title, message.body],
     };
   }
   if (platform === "darwin") {
-    const body = escapeScript(message.body.replace(/\r?\n/g, "; "));
+    const body = escapeScript(message.body.replace(LINE_BREAKS, "; "));
     return {
       command: "osascript",
-      args: ["-e", `display notification "${body}" with title "${escapeScript(message.title)}"`],
+      args: ["-e", `display notification "${body}" with title "${escapeScript(message.title.replace(LINE_BREAKS, " "))}"`],
     };
   }
   return undefined;

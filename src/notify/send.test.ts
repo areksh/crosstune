@@ -86,4 +86,15 @@ describe("send", () => {
     const results = await send([desktop], message, { fetch: vi.fn(), run, platform: "linux" });
     expect(results[0]).toMatchObject({ ok: false, error: "the desktop notification command failed" });
   });
+
+  it("does not let an unusable address reject the whole send", async () => {
+    const broken = { id: "eeeeeeee", type: "webhook", url: "not a url" } as Channel;
+    const fetch = vi.fn().mockResolvedValue(ok);
+    const results = await send([broken, ntfy], message, { fetch, run: vi.fn(), platform: "linux" });
+    expect(results).toEqual([
+      { id: "eeeeeeee", name: "webhook (eeeeeeee)", ok: false, error: "could not be reached" },
+      { id: "aaaaaaaa", name: "ntfy at ntfy.example (aaaaaaaa)", ok: true },
+    ]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
 });

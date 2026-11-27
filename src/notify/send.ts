@@ -30,7 +30,16 @@ export interface SendResult {
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
-function nameOf(channel: Channel): string {
+/** The masked name; a name from type and id alone when the address cannot be read. */
+function nameOf(channel: Channel): { name: string; usable: boolean } {
+  try {
+    return { name: maskedName(channel), usable: true };
+  } catch {
+    return { name: `${channel.type} (${channel.id})`, usable: false };
+  }
+}
+
+function maskedName(channel: Channel): string {
   const [shown] = publicNotify({
     channels: [channel],
     events: { changes: true, failures: true, signIn: true, conflicts: true },
@@ -89,8 +98,11 @@ async function sendOne(channel: Channel, message: Message, deps: SendDeps): Prom
 export async function send(channels: readonly Channel[], message: Message, deps: SendDeps): Promise<SendResult[]> {
   return Promise.all(
     channels.map(async (channel): Promise<SendResult> => {
-      const name = nameOf(channel);
+      const { name, usable } = nameOf(channel);
       try {
+        if (!usable) {
+          return { id: channel.id, name, ok: false, error: "could not be reached" };
+        }
         return { id: channel.id, name, ...(await sendOne(channel, message, deps)) };
       } catch {
         return { id: channel.id, name, ok: false, error: "could not be reached" };

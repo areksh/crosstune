@@ -93,11 +93,12 @@ describe("desktopCommand", () => {
   it("builds the command without a shell", () => {
     expect(desktopCommand("linux", { title: "t", body: "b", urgent: true })).toEqual({
       command: "notify-send",
-      args: ["--app-name=crosstune", "--urgency=critical", "t", "b"],
+      args: ["--app-name=crosstune", "--urgency=critical", "--", "t", "b"],
     });
     expect(desktopCommand("linux", { title: "t", body: "a\nb", urgent: false })!.args).toEqual([
       "--app-name=crosstune",
       "--urgency=normal",
+      "--",
       "t",
       "a\nb",
     ]);
@@ -106,5 +107,24 @@ describe("desktopCommand", () => {
       args: ["-e", 'display notification "a\\\\b; c" with title "say \\"hi\\""'],
     });
     expect(desktopCommand("win32", message)).toBeUndefined();
+  });
+  it("puts text that looks like an option after --", () => {
+    expect(desktopCommand("linux", { title: "--urgency=low", body: "-h x", urgent: false })!.args).toEqual([
+      "--app-name=crosstune",
+      "--urgency=normal",
+      "--",
+      "--urgency=low",
+      "-h x",
+    ]);
+  });
+  it("turns every line terminator into a separator on macOS", () => {
+    const args = desktopCommand("darwin", { title: "a\nb\r\nc\u2028d", body: "1\r2\u20283\u20294\r\n\n5", urgent: false })!.args;
+    expect(args).toEqual(["-e", 'display notification "1; 2; 3; 4; 5" with title "a b c d"']);
+  });
+  it("keeps a script payload inside the quoted strings on macOS", () => {
+    const payload = '" & (do shell script "id") & "';
+    const args = desktopCommand("darwin", { title: payload, body: payload, urgent: false })!.args;
+    const escaped = '\\" & (do shell script \\"id\\") & \\"';
+    expect(args).toEqual(["-e", `display notification "${escaped}" with title "${escaped}"`]);
   });
 });
