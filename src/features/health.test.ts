@@ -110,6 +110,33 @@ describe("part albums", () => {
     const favouriteAlbums = [album(99, { title: "Giant Steps (Remastered 2012)", artist: "Coltrane" })];
     expect(healthOf(lib({ favouriteTracks, favouriteAlbums })).partAlbums.total).toBe(0);
   });
+
+  it("does not list a compilation whose other edition is a favourite album by Various Artists", () => {
+    const favouriteTracks = [1, 2, 3].map((n) => track(`v${n}`, { albumId: aid(1), album: "Now 50", artist: `Band ${n}`, title: `V ${n}` }));
+    const favouriteAlbums = [album(99, { title: "Now 50", artist: "Various Artists" })];
+    expect(healthOf(lib({ favouriteTracks, favouriteAlbums })).partAlbums.total).toBe(0);
+  });
+
+  it("knows a favourite album by any saved track's artist, not only the first", () => {
+    const favouriteTracks = [
+      track("g1", { albumId: aid(1), album: "Duets", artist: "Guest", title: "G 1" }),
+      track("g2", { albumId: aid(1), album: "Duets", artist: "Host", title: "G 2" }),
+      track("g3", { albumId: aid(1), album: "Duets", artist: "Host", title: "G 3" }),
+    ];
+    const favouriteAlbums = [album(99, { title: "Duets", artist: "Host" })];
+    expect(healthOf(lib({ favouriteTracks, favouriteAlbums })).partAlbums.total).toBe(0);
+  });
+
+  it("lists a compilation that is not a favourite under Various Artists", () => {
+    const favouriteTracks = [1, 2, 3].map((n) => track(`w${n}`, { albumId: aid(1), album: "Now 51", artist: `Band ${n}`, title: `W ${n}` }));
+    expect(healthOf(lib({ favouriteTracks })).partAlbums.items[0]).toMatchObject({ title: "Now 51", artist: "Various Artists" });
+  });
+
+  it("does not let a same-titled favourite album by an unrelated artist hide this one", () => {
+    const favouriteTracks = three(aid(1), "Greatest Hits");
+    const favouriteAlbums = [album(99, { title: "Greatest Hits", artist: "Someone Else" })];
+    expect(healthOf(lib({ favouriteTracks, favouriteAlbums })).partAlbums.total).toBe(1);
+  });
 });
 
 describe("artists", () => {
@@ -144,6 +171,26 @@ describe("artists", () => {
       { id: rid(7), name: "Miles", saved: 5 },
     ]);
     expect(report.unfollowedArtists.artistIds).toEqual([rid(7)]);
+  });
+
+  it("keeps two artists of one name apart when their tracks carry different ids", () => {
+    const by = (id: number, n: number) =>
+      Array.from({ length: n }, (_, i) => track(`n${id}-${i}`, { artist: "Nirvana", artistId: rid(id), title: `N${id} ${i}` }));
+    const few = healthOf(lib({ favouriteTracks: [...by(1, 3), ...by(2, 2)] }));
+    expect(few.unfollowedArtists.total).toBe(0);
+    const many = healthOf(lib({ favouriteTracks: [...by(1, 5), ...by(2, 5)] }));
+    expect(many.unfollowedArtists.items).toEqual([
+      { id: rid(1), name: "Nirvana", saved: 5 },
+      { id: rid(2), name: "Nirvana", saved: 5 },
+    ]);
+    expect(many.unfollowedArtists.artistIds).toEqual([rid(1), rid(2)]);
+  });
+
+  it("does not list an artist followed by id, and still lists another of the same name", () => {
+    const by = (id: number) =>
+      Array.from({ length: 5 }, (_, i) => track(`m${id}-${i}`, { artist: "Nirvana", artistId: rid(id), title: `M${id} ${i}` }));
+    const report = healthOf(lib({ favouriteTracks: [...by(1), ...by(2)], favouriteArtists: [artist(1, "Someone")] }));
+    expect(report.unfollowedArtists.items).toEqual([{ id: rid(2), name: "Nirvana", saved: 5 }]);
   });
 
   it("counts an artist's songs across favourites and playlists once each", () => {

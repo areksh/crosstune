@@ -151,31 +151,41 @@ export function healthOf(library: HealthLibrary): HealthReport {
 
   // part albums
   const favouriteAlbumIds = new Set<string>(favouriteAlbums.map((a) => a.id));
-  const favouriteAlbumNames = new Set(favouriteAlbums.map((a) => albumKey(a.title, a.artist)));
-  const byAlbum = new Map<AlbumId, { first: Track; songs: SongSet; saved: number }>();
+  const favouriteByTitle = new Map<string, Set<string>>(); // normalised title -> its artists, normalised
+  for (const a of favouriteAlbums) {
+    const title = normalise(a.title);
+    const artists = favouriteByTitle.get(title) ?? new Set<string>();
+    artists.add(normaliseArtistName(a.artist));
+    favouriteByTitle.set(title, artists);
+  }
+  const byAlbum = new Map<AlbumId, { first: Track; songs: SongSet; saved: number; artists: Set<string> }>();
   for (const song of favouriteSongs) {
     if (song.albumId === undefined) continue;
     let entry = byAlbum.get(song.albumId);
     if (entry === undefined) {
-      entry = { first: song, songs: new SongSet(), saved: 0 };
+      entry = { first: song, songs: new SongSet(), saved: 0, artists: new Set() };
       byAlbum.set(song.albumId, entry);
     }
+    if (song.artist !== undefined && normaliseArtistName(song.artist) !== "") entry.artists.add(normaliseArtistName(song.artist));
     if (entry.songs.addNew(song)) entry.saved += 1;
   }
   const part = [...byAlbum.entries()]
-    .filter(([albumId, { first, saved }]) => {
+    .filter(([albumId, { first, saved, artists }]) => {
       if (saved < PART_ALBUM_MIN || favouriteAlbumIds.has(albumId)) return false;
-      return first.album === undefined || !favouriteAlbumNames.has(albumKey(first.album, first.artist ?? ""));
+      // Another edition is a favourite when its artist is one of this album's
+      // saved songs' artists (Track has no album artist) or Various Artists.
+      const same = first.album === undefined ? undefined : favouriteByTitle.get(normalise(first.album));
+      return same === undefined || ![...same].some((artist) => artists.has(artist) || NOT_ARTISTS.has(artist));
     })
     .sort((a, b) => b[1].saved - a[1].saved); // stable: ties keep the order favourited
   const partAlbums = {
     ...listed(
-      part.map(([albumId, { first, saved }]) => {
+      part.map(([albumId, { first, saved, artists }]) => {
         const of = library.albumLengths.get(albumId);
         return {
           albumId,
           title: first.album ?? "",
-          artist: first.artist ?? "",
+          artist: artists.size > 1 ? "Various Artists" : (first.artist ?? ""),
           saved,
           ...(of !== undefined && { of }),
         };
@@ -201,18 +211,24 @@ export function healthOf(library: HealthLibrary): HealthReport {
   const perArtist = new Map<string, { name: string; id?: ArtistId; songs: SongSet; saved: number }>();
   for (const song of [...favouriteSongs, ...playlistSongs]) {
     const name = song.artist?.trim() ?? "";
-    const key = normaliseArtistName(name);
-    if (key === "" || NOT_ARTISTS.has(key)) continue;
+    const named = normaliseArtistName(name);
+    if (named === "" || NOT_ARTISTS.has(named)) continue;
+    // Same-named artists with different ids stay apart; a song with no id is
+    // not pooled with one that has (a service gives ids for all or none).
+    const key = song.artistId !== undefined ? `id:${song.artistId}` : `name:${named}`;
     let entry = perArtist.get(key);
     if (entry === undefined) {
-      entry = { name, songs: new SongSet(), saved: 0 };
+      entry = { name, songs: new SongSet(), saved: 0, ...(song.artistId !== undefined && { id: song.artistId }) };
       perArtist.set(key, entry);
     }
-    if (entry.id === undefined && song.artistId !== undefined) entry.id = song.artistId;
     if (entry.songs.addNew(song)) entry.saved += 1;
   }
   const unfollowed = [...perArtist.entries()]
-    .filter(([key, entry]) => entry.saved >= UNFOLLOWED_MIN && !followedNames.has(key) && !(entry.id !== undefined && followedIds.has(entry.id)))
+    .filter(
+      ([, entry]) =>
+        entry.saved >= UNFOLLOWED_MIN &&
+        (entry.id !== undefined ? !followedIds.has(entry.id) : !followedNames.has(normaliseArtistName(entry.name))),
+    )
     .map(([, entry]) => entry)
     .sort((a, b) => b.saved - a.saved);
   const unfollowedArtists = {
