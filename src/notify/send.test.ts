@@ -25,7 +25,7 @@ describe("send", () => {
     expect(fetch.mock.calls[0]![1]).toMatchObject({ method: "POST", headers: { Authorization: "Bearer tk_secret" } });
     expect(fetch.mock.calls[0]![1].signal).toBeInstanceOf(AbortSignal);
     expect(run).toHaveBeenCalledTimes(1);
-    expect(run).toHaveBeenCalledWith("notify-send", ["--app-name=crosstune", "--urgency=normal", message.title, message.body]);
+    expect(run).toHaveBeenCalledWith("notify-send", ["--app-name=crosstune", "--urgency=normal", "--", message.title, message.body]);
   });
 
   it("goes on when one channel fails, and says how without its address", async () => {
