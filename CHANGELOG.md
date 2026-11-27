@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Richer smart rules**: a smart managed playlist can also choose songs by
+  whether they are explicit (`--explicit only|none`; a song the service says
+  nothing about matches neither), how recently they were released
+  (`--released-within DAYS`) or added (`--added-within DAYS`), whether they are
+  in other playlists (`--in`, `--not-in`; the same song by id, ISRC or artist and
+  title) and words in their title or album (`--title`, `--album`, with the
+  exclusion filters' terms and `/patterns/`). Rules can be grouped as `any` (one
+  of them) and `not` (plain negation: songs a rule knows nothing about are
+  included), up to 3 deep, in a JSON file given with `--rules <file>` or in the
+  form's new *Advanced rules (JSON)* box; the form has fields for the other new
+  rules. A smart playlist whose rule names a playlist that cannot be read does
+  not refresh that pass. Qobuz's explicit flag is read from the track's
+  parental warning and has not been confirmed against the live service.
 - **Scheduled backup**: crosstune writes a backup of your favourites and
   playlists on every service you are signed in to into a folder on this
   computer, on a schedule (every day at 04:00 unless you say otherwise; at the

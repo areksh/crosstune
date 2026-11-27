@@ -1263,6 +1263,67 @@ describe("parseJobsArgs", () => {
     expect((tidy as { definition: object }).definition).not.toHaveProperty("name");
   });
 
+  describe("smart rule flags", () => {
+    const smart = (...flags: string[]) =>
+      (parseJobsArgs(["create", "smart", "favourites", "--name", "x", ...flags]) as { definition: { source: { rules: unknown[] } }; rulesFile?: string });
+    const rulesOf = (...flags: string[]) => smart(...flags).definition.source.rules;
+
+    it("takes each new flag alone", () => {
+      expect(rulesOf("--explicit", "none")).toEqual([{ type: "explicit", explicit: "none" }]);
+      expect(rulesOf("--explicit", "only")).toEqual([{ type: "explicit", explicit: "only" }]);
+      expect(rulesOf("--released-within", "30")).toEqual([{ type: "released-within", days: 30 }]);
+      expect(rulesOf("--added-within", "7")).toEqual([{ type: "added-within", days: 7 }]);
+      expect(rulesOf("--title", "live")).toEqual([{ type: "title", terms: ["live"] }]);
+      expect(rulesOf("--album", "/best of/")).toEqual([{ type: "album", terms: ["/best of/"] }]);
+      expect(rulesOf("--in", "favourites")).toEqual([{ type: "in", inputs: [{ type: "favourites" }] }]);
+      expect(rulesOf("--not-in", "12")).toEqual([{ type: "not-in", inputs: [{ type: "playlist", playlistId: qid(12) }] }]);
+    });
+
+    it("gathers a repeated --in, --not-in, --title and --album into one rule each", () => {
+      expect(rulesOf("--in", "11", "--in", "favourites")).toEqual([
+        { type: "in", inputs: [{ type: "playlist", playlistId: qid(11) }, { type: "favourites" }] },
+      ]);
+      expect(rulesOf("--title", "live", "--album", "demo", "--title", "remix", "--not-in", "5", "--not-in", "6")).toEqual([
+        { type: "title", terms: ["live", "remix"] },
+        { type: "album", terms: ["demo"] },
+        { type: "not-in", inputs: [{ type: "playlist", playlistId: qid(5) }, { type: "playlist", playlistId: qid(6) }] },
+      ]);
+    });
+
+    it("takes them together with the older flags", () => {
+      expect(rulesOf("--hires", "--explicit", "none", "--released-within", "90")).toEqual([
+        { type: "quality", quality: "hires" },
+        { type: "explicit", explicit: "none" },
+        { type: "released-within", days: 90 },
+      ]);
+    });
+
+    it("refuses a bad value for each", () => {
+      expect(() => smart("--explicit", "yes")).toThrow(/--explicit must be one of only, none/);
+      expect(() => smart("--released-within", "0")).toThrow(/--released-within/);
+      expect(() => smart("--added-within", "x")).toThrow(/--added-within/);
+      expect(() => smart("--in", "nonsense")).toThrow(/--in must be/);
+      expect(() => smart("--not-in", "nonsense")).toThrow(/--not-in must be/);
+      expect(() => smart("--title", "/(/")).toThrow(/--title/);
+      expect(() => smart("--album", " ")).toThrow(/--album/);
+    });
+
+    it("refuses them on other kinds of job", () => {
+      expect(() => parseJobsArgs(["create", "combined", "1", "2", "--explicit", "none", "--name", "x"])).toThrow(/does not apply/);
+      expect(() => parseJobsArgs(["create", "follow", "5", "--rules", "r.json", "--name", "x"])).toThrow(/does not apply/);
+    });
+
+    it("takes --rules as a file, with the other flags of the kind, and no rule flag", () => {
+      const parsed = smart("--rules", "rules.json", "--order", "shuffle", "--never-list", "ignore");
+      expect(parsed.rulesFile).toBe("rules.json");
+      expect(parsed.definition.source).toMatchObject({ type: "smart", order: "shuffle", never: "ignore", rules: [] });
+      for (const flag of [["--hires"], ["--decades", "90s"], ["--min-length", "3:00"], ["--explicit", "none"], ["--in", "5"], ["--title", "a"]]) {
+        expect(() => smart("--rules", "rules.json", ...flag)).toThrow("--rules replaces the rule flags; give one or the other");
+        expect(() => smart(...flag, "--rules", "rules.json")).toThrow("--rules replaces the rule flags; give one or the other");
+      }
+    });
+  });
+
   it("rejects bad create input", () => {
     expect(() => parseJobsArgs(["create", "new-releases", "Air"])).toThrow(/--name/);
     expect(() => parseJobsArgs(["create", "new-releases", "--name", "x"])).toThrow(/artists/);

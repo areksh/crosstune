@@ -2323,6 +2323,8 @@ export interface JobCreateArgs {
   definition: Record<string, unknown> & { name?: string; source?: Record<string, unknown> };
   /** Artist names or links for `source.artists` (new releases) or `source.seeds` (discovery). */
   artistQueries: string[];
+  /** A smart job's `--rules <file>`: its rules, to read as JSON and validate before sign-in. */
+  rulesFile?: string;
 }
 
 export type JobsArgs =
@@ -2487,7 +2489,7 @@ const KIND_FLAGS: Record<JobKind, readonly string[]> = {
   "new-releases": ["--favourites", "--favorites", "--playlist", "--similar", "--window", "--include", "--hide-favourites", "--hide-favorites", "--max-releases"],
   discovery: ["--favourites", "--favorites", "--playlist", "--similar", "--artists-per-rotation", "--tracks-per-artist", "--rotation", "--avoid-repeats", "--keep-favourite-tracks"],
   combined: ["--favourites", "--favorites", "--playlist", "--mode", "--order", "--keep", "--exact-ids-only"],
-  smart: ["--favourites", "--favorites", "--playlist", "--hires", "--cd", "--decades", "--genres", "--favourited-within", "--min-length", "--max-length", "--order"],
+  smart: ["--favourites", "--favorites", "--playlist", "--hires", "--cd", "--decades", "--genres", "--favourited-within", "--min-length", "--max-length", "--explicit", "--released-within", "--added-within", "--in", "--not-in", "--title", "--album", "--rules", "--order"],
   follow: ["--archive"],
   tidy: [],
 };
@@ -2550,6 +2552,20 @@ export function parseJobCreate(argv: readonly string[]): JobCreateArgs {
   const discovery: Record<string, unknown> = {};
   const rules: Record<string, unknown>[] = [];
   let smartOrder: string | undefined;
+  let rulesFile: string | undefined;
+  let ruleFlag: string | undefined;
+  const termRules = new Map<string, { type: string; terms: string[] }>();
+  const inputRules = new Map<string, { type: string; inputs: unknown[] }>();
+  /** One rule for a repeatable flag, added at its first use. */
+  const gather = <T extends { type: string }>(kept: Map<string, T>, make: () => T, type: string): T => {
+    let rule = kept.get(type);
+    if (rule === undefined) {
+      rule = make();
+      kept.set(type, rule);
+      rules.push(rule);
+    }
+    return rule;
+  };
   let archive = false;
   let neverChoice: NeverChoice | undefined;
   let notify: JobNotify | undefined;
@@ -2578,6 +2594,14 @@ export function parseJobCreate(argv: readonly string[]): JobCreateArgs {
     };
     if (flag.startsWith("--") && Object.values(KIND_FLAGS).some((flags) => flags.includes(flag)) && !own.has(flag) && !SHARED_FLAGS.has(flag)) {
       throw new Error(`${flag} does not apply to a ${kind} job`);
+    }
+    if (kind === "smart" && RULE_FLAGS.has(flag)) {
+      if (flag === "--rules" ? ruleFlag !== undefined : rulesFile !== undefined) {
+        throw new Error("--rules replaces the rule flags; give one or the other");
+      }
+      if (flag !== "--rules") {
+        ruleFlag = flag;
+      }
     }
     switch (flag) {
       case "--name": {
@@ -2711,6 +2735,33 @@ export function parseJobCreate(argv: readonly string[]): JobCreateArgs {
       case "--favourited-within":
         rules.push({ type: "favourited-within", days: positiveInteger(arg, takesValue(), 3650) });
         break;
+      case "--explicit":
+        rules.push({ type: "explicit", explicit: oneOfFlag("--explicit", takesValue(), ["only", "none"] as const) });
+        break;
+      case "--released-within":
+      case "--added-within":
+        rules.push({ type: flag.slice(2), days: positiveInteger(arg, takesValue(), 36_500) });
+        break;
+      case "--in":
+      case "--not-in": {
+        const input = playlistInput(takesValue(), flag);
+        gather(inputRules, () => ({ type: flag.slice(2), inputs: [] }), flag).inputs.push(input);
+        break;
+      }
+      case "--title":
+      case "--album": {
+        const term = takesValue();
+        try {
+          compileTerm(term);
+        } catch (error) {
+          throw new Error(`${flag}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        gather(termRules, () => ({ type: flag.slice(2), terms: [] }), flag).terms.push(term);
+        break;
+      }
+      case "--rules":
+        rulesFile = takesValue();
+        break;
       case "--min-length":
         minLength = lengthSeconds(arg, takesValue());
         break;
@@ -2828,8 +2879,10 @@ export function parseJobCreate(argv: readonly string[]): JobCreateArgs {
           ...(maxLength !== undefined && { maxSeconds: maxLength }),
         });
       }
-      if (rules.length === 0) {
-        throw new Error("A smart job needs at least one rule: --hires, --cd, --decades, --genres, --favourited-within, --min-length, --max-length");
+      if (rules.length === 0 && rulesFile === undefined) {
+        throw new Error(
+          "A smart job needs at least one rule: --hires, --cd, --decades, --genres, --favourited-within, --min-length, --max-length, --explicit, --released-within, --added-within, --in, --not-in, --title, --album, or --rules <file>",
+        );
       }
       source = withNever({ type: "smart", from: inputs, rules, ...(smartOrder !== undefined && { order: smartOrder }) });
       break;
@@ -2899,8 +2952,15 @@ export function parseJobCreate(argv: readonly string[]): JobCreateArgs {
       ...(Object.keys(shape).length > 0 && { shape }),
     },
     artistQueries,
+    ...(rulesFile !== undefined && { rulesFile }),
   };
 }
+
+/** The smart job's flags that make rules (and so exclude `--rules`). */
+const RULE_FLAGS = new Set([
+  "--hires", "--cd", "--decades", "--genres", "--favourited-within", "--min-length", "--max-length",
+  "--explicit", "--released-within", "--added-within", "--in", "--not-in", "--title", "--album", "--rules",
+]);
 
 /** Flags every kind of job takes. */
 const SHARED_FLAGS = new Set([

@@ -997,6 +997,10 @@ npm run dev -- jobs create combined 1234 5678 favourites --name "Road trip mix" 
 npm run dev -- jobs create follow https://play.qobuz.com/playlist/9876 --archive --name "Editors' picks, kept" --apply
 # Smart: hi-res favourites added in the last 30 days, newest first
 npm run dev -- jobs create smart favourites --hires --favourited-within 30 --order newest-favourited --name "New in hi-res" --apply
+# Smart: your favourites without explicit songs or live versions, and not already in playlist 1234
+npm run dev -- jobs create smart favourites --explicit none --title live --not-in 1234 --name "Clean, new to me" --apply
+# Smart: the rules from a file (any and not groups), the favourites and a playlist as the sources
+npm run dev -- jobs create smart favourites 5678 --rules rules.json --name "Mellow" --apply
 # Discovery radio: each week 10 artists like these you do not follow, 3 tracks each
 npm run dev -- jobs create discovery "Air" "Bonobo" --artists-per-rotation 10 --tracks-per-artist 3 --name "Radio" --apply
 ```
@@ -1011,9 +1015,65 @@ gives the same order for the same tracks and moves little as tracks come and
 go, unless one artist has much of the playlist, when it can be reordered more.
 A smart source takes `--order
 as-listed|newest-favourited|newest-release|by-artist|shuffle|spread`, the last
-two as above. Smart rules (all must hold): `--hires`/`--cd`,
-`--decades 1990s,2000s`, `--genres jazz,soul`,
-`--favourited-within DAYS`, `--min-length`/`--max-length M:SS`. Discovery
+two as above.
+
+**Smart rules.** A song joins a smart playlist when it meets every rule.
+`--hires`/`--cd`, `--decades 1990s,2000s`, `--genres jazz,soul`,
+`--favourited-within DAYS` and `--min-length`/`--max-length M:SS` are as
+before. The newer rules are:
+
+- `--explicit only|none`: only songs marked explicit, or only songs not. A
+  TIDAL and Spotify say so for each song; for Qobuz crosstune reads the track's
+  parental warning (this has not been checked against the live service). A song
+  the service says nothing about matches neither `only` nor `none`.
+- `--released-within DAYS`: released in the last DAYS days. A release date
+  that is only a year or a month counts as the first day of it; a song with no
+  release date never matches.
+- `--added-within DAYS`: added to the playlist it is read from in the last DAYS
+  days (for the favourites, when you favourited it). A song with no added date
+  never matches.
+- `--in <playlist|favourites>` and `--not-in <playlist|favourites>`: also in,
+  or not in, one of these playlists (an id, a link or `favourites`). Repeat the
+  flag to name more; the song needs to be in any of them (`--in`) or in none of
+  them (`--not-in`). The same song counts as in the playlist by id, ISRC, or
+  artist and title, as in Combine.
+- `--title <term>` and `--album <term>`: the title (with its version, so
+  `live` finds "Song (Live)") or the album has any of the terms. Terms are as in
+  the exclusion filters: a plain term matches whole words, `/pattern/` is a
+  regular expression. Repeat the flag for more terms.
+
+Two kinds of group take other rules, so "this or that" and "not this" can be
+said. `any` holds when at least one of its rules does; `not` holds when its one
+rule does not. They go in a JSON file given with `--rules <file>`, which holds
+the whole list of rules (all of which must hold) and replaces the rule flags:
+give one or the other. The inputs, `--order`, `--never-list` and the shared
+options still apply. The file is read and checked before anything is signed in.
+
+```json
+[
+  { "type": "any", "rules": [
+    { "type": "genres", "genres": ["Jazz", "Soul"] },
+    { "type": "decades", "decades": ["1970s"] }
+  ] },
+  { "type": "not", "rule": { "type": "title", "terms": ["live", "/remaster(ed)?/"] } },
+  { "type": "not-in", "inputs": [{ "type": "playlist", "playlistId": "qobuz:1234" }] }
+]
+```
+
+`not` is plain negation, so it includes every song the rule does not match,
+including songs the rule knows nothing about: "not released within 30 days"
+includes a song with no release date, and "not explicit only" includes a song
+the service does not mark either way (use `--explicit none` to leave those
+out). Groups nest up to 3 deep, a group holds up to 20 rules, a list holds up
+to 10, and an `in` or `not-in` rule names up to 10 playlists. In the page,
+the fields cover one rule of each plain kind, and anything else (groups, `in`
+and `not-in`, a rule on artists, a second rule of a kind) is in the box *Advanced
+rules (JSON)*, where Preview checks it and says where it is wrong. If a
+playlist an `in` or `not-in` rule names cannot be read, the smart playlist does
+not refresh in that pass (it fails and tries again at the next) rather than
+guess which songs belong.
+
+Discovery
 keeps the same picks all week (or day, `--rotation day`), skips songs in your
 favourites (`--keep-favourite-tracks` to include them) and does not repeat a
 track for 8 rotations (`--avoid-repeats N`). A source may read other managed

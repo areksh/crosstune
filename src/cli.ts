@@ -291,6 +291,7 @@ import {
   formatRunSummary,
   formatSuggestions,
 } from "./jobs/format.js";
+import { readRulesFile } from "./cli/rules-file.js";
 import { emptyJobState, validateJob, type Job } from "./jobs/model.js";
 import { runPass } from "./jobs/refresh.js";
 import type { ManagedNever } from "./jobs/recipes/common.js";
@@ -672,6 +673,11 @@ async function main(): Promise<void> {
   let jobsArgs: JobsArgs | undefined;
   if (command === "jobs") {
     jobsArgs = parseJobsArgs(args.slice(1));
+    if (jobsArgs.action === "create" && jobsArgs.rulesFile !== undefined && jobsArgs.definition.source !== undefined) {
+      // Read and check the rules before any sign-in.
+      const rules = readRulesFile(jobsArgs.rulesFile, (file) => readFileSync(file, "utf8"));
+      jobsArgs = { ...jobsArgs, definition: { ...jobsArgs.definition, source: { ...jobsArgs.definition.source, rules } } };
+    }
     if (runJobsOffline(jobsArgs)) {
       output.flush();
       return;
@@ -3428,7 +3434,7 @@ function printUsage(): void {
       '  crosstune jobs create new-releases ("Artist" ... | --favourites | --playlist <id>) --name "<name>" [--similar N] [--window last-days:N|since:YYYY-MM-DD|latest:N] [--include albums,eps,live,compilations] [--max-releases N] [--hide-favourites] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [--never-list apply|ignore] [shared options]',
       '  crosstune jobs create combined <playlist|favourites>... --name "<name>" [--mode merge|only-first|common] [--order sequential|interleave|shuffle|spread] [--keep highest-quality|first] [--exact-ids-only] [shared options]',
       '  crosstune jobs create follow <playlist> --name "<name>" [--archive] [shared options]',
-      '  crosstune jobs create smart <playlist|favourites>... --name "<name>" [--hires|--cd] [--decades 1990s,2000s] [--genres jazz,soul] [--favourited-within DAYS] [--min-length M:SS] [--max-length M:SS] [--order as-listed|newest-favourited|newest-release|by-artist|shuffle|spread] [--never-list apply|ignore] [shared options]',
+      '  crosstune jobs create smart <playlist|favourites>... --name "<name>" [--hires|--cd] [--decades 1990s,2000s] [--genres jazz,soul] [--favourited-within DAYS] [--min-length M:SS] [--max-length M:SS] [--explicit only|none] [--released-within DAYS] [--added-within DAYS] [--in <playlist|favourites>]... [--not-in <playlist|favourites>]... [--title <term>]... [--album <term>]... [--rules <file.json>] [--order as-listed|newest-favourited|newest-release|by-artist|shuffle|spread] [--never-list apply|ignore] [shared options]',
       '  crosstune jobs create discovery ("Artist" ... | --favourites | --playlist <id>) --name "<name>" [--similar N] [--artists-per-rotation M] [--tracks-per-artist K] [--rotation day|week] [--avoid-repeats N] [--keep-favourite-tracks] [--never-list apply|ignore] [shared options]',
       "  crosstune jobs create tidy <playlist|favourites> (--dedupe | --upgrade | --repair)... [shared options]",
       "    shared options: [--into <playlist>] [--edits respect|mirror] [--every hour|day|week] [--at HH:MM] [--weekday mon..sun] [--dedupe[=every-pass|weekly|monthly]] [--upgrade[=...]] [--repair[=...]] [--repair-remove] [--dedupe-keep <chain>] [--suggest] [--max-tracks N] [--fit <minutes>] [--public] [--notify changes|failures|off] [--apply]",
@@ -3466,6 +3472,7 @@ function printUsage(): void {
       "Every change is recorded in history.jsonl beside the session (the last 200, up to 90 days); history lists them (--limit, default 20).",
       "undo shows how the latest change not yet undone (or the entry <id>) would be reversed, and reverses it only with --apply.",
       "jobs create previews the first pass and saves (and runs) the job only with --apply; defaults: --window last-days:30, albums and eps, --edits respect (tracks you remove stay out, tracks you add stay), --every day --at 06:00. --into manages one of your playlists instead of making one (respect edits only). Tidy-ups default to: repair weekly, upgrade monthly, dedupe every pass; they apply their changes (undoable in history) unless --suggest, which leaves them for jobs accept/ignore. --never-list apply|ignore makes a new-releases, smart or discovery playlist follow (or not) your never-list whatever settings never-in-managed says.",
+      "A smart job's --in/--not-in/--title/--album repeat (one rule each); --rules <file.json> gives the whole list of rules as JSON (with any and not groups) and cannot be mixed with the rule flags.",
       "Jobs run whenever run-due (from your OS scheduler: see schedule print) or serve (web UI + a ticker, for an always-on machine) runs; missed runs catch up once.",
       "login --print-url signs in on a machine without a browser: open the printed link anywhere and paste back the address you end up on.",
       "word-play reports only unless --apply is given; --split defaults to fewest, --max-span to 6 (1-8), --count to 25 (1-100); the playlist is named after the text unless --name is given.",

@@ -414,6 +414,7 @@ It gains from C2 and C3 (the album and artist matchers, linked favourites).
 | B2 notifications | built on branch `notifications`; plan `docs/superpowers/plans/2026-11-27-notifications.md`; ADR-0019 |
 | F4 upkeep | built on branch `scheduled-backup` (`runUpkeep`, `upkeep-state.json`); ADR-0020 |
 | B3 scheduled backup | built on branch `scheduled-backup`; ADR-0020 |
+| A4 richer smart rules | built on branch `smart-rules`; plan `docs/superpowers/plans/2026-11-27-smart-rules.md` |
 | everything else | not started |
 
 A1 reuses the editor's "no artist twice in a row" arrangement after a shuffle

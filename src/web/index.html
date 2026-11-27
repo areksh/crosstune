@@ -1990,9 +1990,42 @@
                       </select>
                     </label>
                   </div>
+                  <div class="managed-row">
+                    <label class="field">
+                      <span>Explicit</span>
+                      <select id="managed-smart-explicit">
+                        <option value="">Any</option>
+                        <option value="only">Only explicit</option>
+                        <option value="none">No explicit</option>
+                      </select>
+                    </label>
+                    <label class="field field-inline">
+                      <span>Released in the last ... days</span>
+                      <input id="managed-smart-released" type="number" min="1" max="36500" placeholder="any time" />
+                    </label>
+                    <label class="field field-inline">
+                      <span>Added in the last ... days</span>
+                      <input id="managed-smart-added" type="number" min="1" max="36500" placeholder="any time" />
+                    </label>
+                  </div>
+                  <div class="managed-row">
+                    <label class="field">
+                      <span>Title has any of (one per line)</span>
+                      <textarea id="managed-smart-title" rows="2"></textarea>
+                    </label>
+                    <label class="field">
+                      <span>Album has any of (one per line)</span>
+                      <textarea id="managed-smart-album" rows="2"></textarea>
+                    </label>
+                  </div>
                   <label class="field">
                     <span>Leave out artists (one per line)</span>
                     <textarea id="managed-smart-exclude" rows="2"></textarea>
+                  </label>
+                  <label class="field">
+                    <span>Advanced rules (JSON)</span>
+                    <textarea id="managed-smart-advanced" rows="4" spellcheck="false" placeholder="[]"></textarea>
+                    <small class="hint">A list of rules. Groups: {"type":"any","rules":[...]} and {"type":"not","rule":{...}}. Also {"type":"in","inputs":[...]} and "not-in" for other playlists.</small>
                   </label>
                 </div>
 

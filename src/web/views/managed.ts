@@ -31,6 +31,7 @@ import { readTerms } from "../tracks.js";
 import { isViewShown } from "../route-state.js";
 import { settings } from "../never.js";
 import { managedNeverLabel } from "../../ui/never-offer.js";
+import { advancedText, joinRules, splitRules, type FlatRules } from "../../ui/smart-form.js";
 
 interface JobsList {
   jobs: JobView[];
@@ -567,16 +568,20 @@ function openForm(job: Job | undefined): void {
   setChecked("managed-follow-archive", source?.type === "follow" && source.keepRemoved);
 
   // Smart.
-  const rules = source?.type === "smart" ? source.rules : [];
-  const rule = <T extends (typeof rules)[number]["type"]>(type: T) =>
-    rules.find((r): r is Extract<(typeof rules)[number], { type: T }> => r.type === type);
-  setValue("managed-smart-quality", rule("quality")?.quality ?? "");
-  setValue("managed-smart-days", String(rule("favourited-within")?.days ?? ""));
-  setValue("managed-smart-decades", (rule("decades")?.decades ?? []).join(", "));
-  setValue("managed-smart-genres", (rule("genres")?.genres ?? []).join(", "));
-  setValue("managed-smart-min", minutes(rule("duration")?.minSeconds));
-  setValue("managed-smart-max", minutes(rule("duration")?.maxSeconds));
-  setValue("managed-smart-exclude", (rule("artists")?.exclude ?? []).map((artist) => artist.name).join("\n"));
+  const { flat, advanced } = splitRules(source?.type === "smart" ? source.rules : []);
+  setValue("managed-smart-quality", flat.quality ?? "");
+  setValue("managed-smart-days", String(flat.favouritedWithin ?? ""));
+  setValue("managed-smart-decades", flat.decades.join(", "));
+  setValue("managed-smart-genres", flat.genres.join(", "));
+  setValue("managed-smart-min", minutes(flat.minSeconds));
+  setValue("managed-smart-max", minutes(flat.maxSeconds));
+  setValue("managed-smart-explicit", flat.explicit ?? "");
+  setValue("managed-smart-released", String(flat.releasedWithin ?? ""));
+  setValue("managed-smart-added", String(flat.addedWithin ?? ""));
+  setValue("managed-smart-title", flat.titleTerms.join("\n"));
+  setValue("managed-smart-album", flat.albumTerms.join("\n"));
+  setValue("managed-smart-advanced", advancedText(advanced));
+  setValue("managed-smart-exclude", "");
   setValue("managed-smart-order", source?.type === "smart" ? source.order : "as-listed");
 
   // Discovery.
@@ -882,32 +887,32 @@ async function readSource(kind: Kind): Promise<Record<string, unknown> | undefin
       if (chosenInputs.length === 0) {
         throw new Error("Tick the playlists (or the favourites) to choose from.");
       }
-      const rules: Record<string, unknown>[] = [];
       const quality = el<HTMLSelectElement>("managed-smart-quality").value;
-      if (quality !== "") {
-        rules.push({ type: "quality", quality });
+      const explicit = el<HTMLSelectElement>("managed-smart-explicit").value;
+      const decades = commaList("managed-smart-decades").map((decade) => (/^\d{2}s$/.test(decade) ? `19${decade}` : decade));
+      const flat: FlatRules = {
+        decades,
+        genres: commaList("managed-smart-genres"),
+        titleTerms: readTerms("managed-smart-title"),
+        albumTerms: readTerms("managed-smart-album"),
+      };
+      if (quality === "hires" || quality === "cd") {
+        flat.quality = quality;
+      }
+      if (explicit === "only" || explicit === "none") {
+        flat.explicit = explicit;
       }
       const days = optionalNumber("managed-smart-days");
-      if (days !== undefined) {
-        rules.push({ type: "favourited-within", days });
-      }
-      const decades = commaList("managed-smart-decades").map((decade) => (/^\d{2}s$/.test(decade) ? `19${decade}` : decade));
-      if (decades.length > 0) {
-        rules.push({ type: "decades", decades });
-      }
-      const genres = commaList("managed-smart-genres");
-      if (genres.length > 0) {
-        rules.push({ type: "genres", genres });
-      }
+      const released = optionalNumber("managed-smart-released");
+      const added = optionalNumber("managed-smart-added");
       const min = lengthOf("managed-smart-min", "At least");
       const max = lengthOf("managed-smart-max", "At most");
-      if (min !== undefined || max !== undefined) {
-        rules.push({
-          type: "duration",
-          ...(min !== undefined && { minSeconds: min }),
-          ...(max !== undefined && { maxSeconds: max }),
-        });
-      }
+      if (days !== undefined) flat.favouritedWithin = days;
+      if (released !== undefined) flat.releasedWithin = released;
+      if (added !== undefined) flat.addedWithin = added;
+      if (min !== undefined) flat.minSeconds = min;
+      if (max !== undefined) flat.maxSeconds = max;
+      const rules: unknown[] = joinRules(flat, el<HTMLTextAreaElement>("managed-smart-advanced").value);
       const excluded = readTerms("managed-smart-exclude");
       if (excluded.length > 0) {
         const previous = editing?.source?.type === "smart" ? editing.source.rules : [];
