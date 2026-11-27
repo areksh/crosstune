@@ -63,8 +63,8 @@ export function songSet(tracks: readonly Track[]): SongSet {
 /** What a rule may need besides the track: the clock, and the other playlists it names. */
 export interface RuleContext {
   now: Date;
-  /** The songs of an input a rule names; undefined when it could not be read this pass. */
-  inSongs(input: PlaylistInput): SongSet | undefined;
+  /** The songs of an input a rule names (the pass fails before this if one cannot be read). */
+  inSongs(input: PlaylistInput): SongSet;
 }
 
 /** Title and album terms, compiled once per rule and not per track. */
@@ -132,9 +132,9 @@ export function meetsRule(track: Track, rule: SmartRule, ctx: RuleContext): bool
       return added !== undefined && Date.parse(added) >= now.getTime() - rule.days * DAY_MS;
     }
     case "in":
-      return rule.inputs.some((input) => ctx.inSongs(input)?.has(track) === true);
+      return rule.inputs.some((input) => ctx.inSongs(input).has(track));
     case "not-in":
-      return !rule.inputs.some((input) => ctx.inSongs(input)?.has(track) === true);
+      return !rule.inputs.some((input) => ctx.inSongs(input).has(track));
     case "title":
     case "album":
       return termsMatch(track, rule);
@@ -207,23 +207,33 @@ export async function resolveSmart(
   // The playlists the rules name, each read once; those the job reads anyway are not read again.
   const keyOf = (input: PlaylistInput) => (input.type === "favourites" ? "favourites" : input.playlistId);
   const readByKey = new Map(read.map((entry) => [keyOf(entry.input), entry]));
-  const named = ruleInputs(def.rules).filter((input) => !readByKey.has(keyOf(input)));
+  const ruleNamed = ruleInputs(def.rules);
+  const named = ruleNamed.filter((input) => !readByKey.has(keyOf(input)));
   const readNamed = await readInputs(client, named);
   for (const entry of readNamed) {
     readByKey.set(keyOf(entry.input), entry);
   }
-  const notes = [...read, ...readNamed]
+  // Without a playlist a rule names, `in` and `not-in` could let the wrong songs in
+  // (an add goes through even on an incomplete pass), so the pass fails and is retried.
+  const ruleKeys = new Set(ruleNamed.map(keyOf));
+  const unreadable = [...read, ...readNamed].filter((entry) => entry.tracks === undefined && ruleKeys.has(keyOf(entry.input)));
+  if (unreadable.length > 0) {
+    const what = unreadable.map((entry) => `${describeInput(entry.input)} (${entry.error ?? "unknown error"})`).join(", ");
+    throw new Error(`Could not read ${what}.`);
+  }
+  const notes = read
     .filter((entry) => entry.error !== undefined)
     .map((entry) => `Could not read ${describeInput(entry.input)} (${entry.error ?? "unknown error"}).`);
-  const sets = new Map<string, SongSet | undefined>();
+  const sets = new Map<string, SongSet>();
   const ruleContext: Omit<RuleContext, "now"> = {
     inSongs: (input) => {
       const key = keyOf(input);
-      if (!sets.has(key)) {
-        const tracks = readByKey.get(key)?.tracks;
-        sets.set(key, tracks === undefined ? undefined : songSet(tracks));
+      let set = sets.get(key);
+      if (set === undefined) {
+        set = songSet(readByKey.get(key)?.tracks ?? []);
+        sets.set(key, set);
       }
-      return sets.get(key);
+      return set;
     },
   };
   // A track may be in a playlist and in the favourites: only the favourites

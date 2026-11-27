@@ -161,7 +161,7 @@ describe("follow source", () => {
 
 /** The rule context of the tests: the clock, and no other playlists. */
 const meetsRule = (track: Track, rule: SmartRule, now: Date, ctx: Partial<RuleContext> = {}) =>
-  meetsRuleAt(track, rule, { now, inSongs: () => undefined, ...ctx });
+  meetsRuleAt(track, rule, { now, inSongs: () => songSet([]), ...ctx });
 
 describe("smart source", () => {
   it.each([
@@ -453,10 +453,12 @@ describe("smart rules on a track", () => {
     expect(meetsRule(tr(3), rule, NOW, ctx)).toBe(true);
   });
 
-  it("consults only the playlists that could be read", () => {
-    const ctx = ctxOf(() => undefined);
-    expect(meetsRule(tr(1), { type: "in", inputs: [other] }, NOW, ctx)).toBe(false);
-    expect(meetsRule(tr(1), { type: "not-in", inputs: [other] }, NOW, ctx)).toBe(true);
+  it("treats a version label as part of the song", () => {
+    const rule: SmartRule = { type: "in", inputs: [other] };
+    const ctx = ctxOf(songs(tr(1, { artist: "Air", title: "Song" })));
+    expect(meetsRule(tr(2, { artist: "Air", title: "Song", version: "Live" }), rule, NOW, ctx)).toBe(false);
+    const live = ctxOf(songs(tr(1, { artist: "Air", title: "Song", version: "Live" })));
+    expect(meetsRule(tr(2, { artist: "Air", title: "Song", version: "Live" }), rule, NOW, live)).toBe(true);
   });
 
   it("matches a title or album term as the exclusion filter does", () => {
@@ -519,17 +521,37 @@ describe("smart source reading other playlists", () => {
     expect(result.complete).toBe(true);
   });
 
-  it("is incomplete, with a note, when a rule's playlist cannot be read", async () => {
+  const named = { type: "playlist", playlistId: qid(2) } as const;
+  it.each([
+    ["not-in", { type: "not-in", inputs: [named] }],
+    ["in", { type: "in", inputs: [named] }],
+    ["not around in", { type: "not", rule: { type: "in", inputs: [named] } }],
+    ["any around not-in", { type: "any", rules: [{ type: "explicit", explicit: "only" }, { type: "not-in", inputs: [named] }] }],
+  ])("fails the pass when a rule's playlist cannot be read (%s)", async (_label, rule) => {
+    const def = source<SmartSource>({ type: "smart", from: [{ type: "playlist", playlistId: qid(1) }], rules: [rule] });
+    const client = inputs({ p1: [tr(1), tr(2)], p2: new Error("down") });
+    await expect(resolveSmart(client, def, { now: NOW, jobId: "j" })).rejects.toThrow(/^Could not read playlist 2 \(down\)\.$/);
+  });
+
+  it("fails the pass when a playlist it reads itself is also named by a rule and cannot be read", async () => {
     const def = source<SmartSource>({
       type: "smart",
-      from: [{ type: "playlist", playlistId: qid(1) }],
-      rules: [{ type: "not-in", inputs: [{ type: "playlist", playlistId: qid(2) }, { type: "playlist", playlistId: qid(3) }] }],
+      from: [{ type: "playlist", playlistId: qid(2) }],
+      rules: [{ type: "not-in", inputs: [named] }],
     });
-    const client = inputs({ p1: [tr(1), tr(2), tr(3)], p2: new Error("down"), p3: [tr(3)] });
-    const result = await resolveSmart(client, def, { now: NOW, jobId: "j" });
+    await expect(resolveSmart(inputs({ p2: new Error("down") }), def, { now: NOW, jobId: "j" })).rejects.toThrow(/Could not read playlist 2/);
+  });
+
+  it("is still incomplete, with a note, when one of its own inputs cannot be read", async () => {
+    const def = source<SmartSource>({
+      type: "smart",
+      from: [{ type: "playlist", playlistId: qid(1) }, { type: "playlist", playlistId: qid(3) }],
+      rules: [{ type: "not-in", inputs: [named] }],
+    });
+    const result = await resolveSmart(inputs({ p1: [tr(1)], p2: [tr(2)], p3: new Error("down") }), def, { now: NOW, jobId: "j" });
     expect(result.complete).toBe(false);
-    expect(result.notes).toEqual([expect.stringMatching(/playlist 2 \(down\)/)]);
-    expect(ids(result)).toEqual([1, 2]);
+    expect(result.notes).toEqual([expect.stringMatching(/playlist 3 \(down\)/)]);
+    expect(ids(result)).toEqual([1]);
   });
 
   it("gives the same tracks for the same library and clock", async () => {
