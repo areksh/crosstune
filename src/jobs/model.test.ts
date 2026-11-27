@@ -8,6 +8,8 @@ import {
   parseJobsFile,
   parseJobState,
   playlistIdOf,
+  ruleInputs,
+  smartRules,
   sourceReads,
   validateJob,
   type JobState,
@@ -533,5 +535,112 @@ describe("ids in job files", () => {
       key: "dedupe:7,8",
       change: { keepTrackId: "qobuz:7", remove: [{ trackId: "qobuz:8", playlistTrackId: "qobuz:13" }] },
     });
+  });
+});
+
+describe("smart rules", () => {
+  const smartJob = (rules: unknown, overrides: Record<string, unknown> = {}, from: unknown = [{ type: "favourites" }]) =>
+    rawJob({ source: { type: "smart", from, rules }, ...overrides });
+  const deep = (levels: number): unknown => {
+    let rule: unknown = { type: "quality", quality: "hires" };
+    for (let i = 0; i < levels; i++) {
+      rule = { type: "any", rules: [rule] };
+    }
+    return rule;
+  };
+
+  it("reads a job stored before these rules exactly as before", () => {
+    const rules = [
+      { type: "quality", quality: "hires" },
+      { type: "decades", decades: ["1990s"] },
+      { type: "genres", genres: ["Jazz"] },
+      { type: "favourited-within", days: 30 },
+      { type: "artists", include: [{ id: qid(1), name: "Air" }] },
+      { type: "duration", minSeconds: 60, maxSeconds: 300 },
+    ];
+    expect(validateJob(smartJob(rules)).source).toEqual({
+      type: "smart",
+      from: [{ type: "favourites" }],
+      rules,
+      order: "as-listed",
+    });
+  });
+
+  const examples = [
+    { type: "explicit", explicit: "only" },
+    { type: "explicit", explicit: "none" },
+    { type: "released-within", days: 30 },
+    { type: "added-within", days: 36500 },
+    { type: "in", inputs: [{ type: "playlist", playlistId: qid(2) }, { type: "favourites" }] },
+    { type: "not-in", inputs: [{ type: "playlist", playlistId: qid(2) }] },
+    { type: "title", terms: ["live", "/demo/"] },
+    { type: "album", terms: ["greatest hits"] },
+    { type: "any", rules: [{ type: "explicit", explicit: "only" }, { type: "not", rule: { type: "title", terms: ["live"] } }] },
+    { type: "not", rule: { type: "any", rules: [{ type: "released-within", days: 7 }] } },
+  ];
+  it.each(examples)("accepts %j", (rule) => {
+    expect(smartRules([rule])).toEqual([rule]);
+  });
+
+  it.each([
+    [[{ type: "explicit", explicit: "yes" }], /rules\[0\]: explicit must be one of: only, none/],
+    [[{ type: "released-within", days: 0 }], /rules\[0\]: days must be a whole number from 1 to 36500/],
+    [[{ type: "in", inputs: [] }], /rules\[0\]: inputs must name 1 to 10 playlists/],
+    [[{ type: "title", terms: ["/(/"] }], /rules\[0\]: Invalid exclude pattern/],
+    [[{ type: "any", rules: [] }], /rules\[0\]: a group needs 1 to 20 rules/],
+    [[{ type: "not" }], /rules\[0\]: not needs a rule/],
+    [[{ type: "any", rules: [{ type: "mood" }] }], /rules\[0\]\.rules\[0\]: unknown rule type: mood/],
+    [[{ type: "not", rule: { type: "quality", quality: "x" } }], /rules\[0\]\.rule: rule quality must be one of/],
+    [[deep(4)], /nested more than 3 deep/],
+    ["text", /rules must be a list/],
+  ])("refuses %j", (raw, message) => {
+    expect(() => smartRules(raw)).toThrow(message);
+  });
+
+  it("keeps the messages of the old rules as they were", () => {
+    expect(() => smartRules([{ type: "decades", decades: ["90s"] }])).toThrow('rule decades must list decades written like "1990s"');
+    expect(() => smartRules([{ type: "favourited-within", days: 0 }])).toThrow("rule days must be a whole number from 1 to 3650");
+  });
+
+  it("accepts groups three deep", () => {
+    expect(smartRules([deep(3)])).toEqual([deep(3)]);
+  });
+
+  it("needs the favourites among the inputs for a favourited-within rule at any depth", () => {
+    expect(() =>
+      validateJob(smartJob([{ type: "not", rule: { type: "favourited-within", days: 7 } }], {}, [{ type: "playlist", playlistId: qid(2) }])),
+    ).toThrow(/favourited-within/);
+  });
+
+  it("lists every playlist the rules read, at any depth, once", () => {
+    const rules = smartRules([
+      { type: "in", inputs: [{ type: "playlist", playlistId: qid(2) }] },
+      { type: "any", rules: [{ type: "not", rule: { type: "not-in", inputs: [{ type: "favourites" }, { type: "playlist", playlistId: qid(2) }] } }] },
+      { type: "not-in", inputs: [{ type: "playlist", playlistId: qid(3) }] },
+    ]);
+    expect(ruleInputs(rules)).toEqual([
+      { type: "playlist", playlistId: qid(2) },
+      { type: "favourites" },
+      { type: "playlist", playlistId: qid(3) },
+    ]);
+  });
+
+  it("counts a rule's playlists among what the source reads", () => {
+    const job = validateJob(
+      smartJob([{ type: "in", inputs: [{ type: "playlist", playlistId: qid(5) }] }], {}, [{ type: "playlist", playlistId: qid(4) }, { type: "playlist", playlistId: qid(5) }]),
+    );
+    expect(sourceReads(job.source)).toEqual({ playlists: [qid(4), qid(5)], favourites: false });
+    const viaRule = validateJob(
+      smartJob([{ type: "not-in", inputs: [{ type: "playlist", playlistId: qid(6) }, { type: "favourites" }] }]),
+    );
+    expect(sourceReads(viaRule.source)).toEqual({ playlists: [qid(6)], favourites: true });
+  });
+
+  it("refuses a job that reads its own playlist through a rule", () => {
+    expect(() =>
+      validateJob(
+        smartJob([{ type: "not-in", inputs: [{ type: "playlist", playlistId: qid(3) }] }], { target: { type: "adopted", playlistId: qid(3) } }),
+      ),
+    ).toThrow(/itself/);
   });
 });

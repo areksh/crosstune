@@ -44,7 +44,7 @@ import {
   isIsoDate,
   type ReleaseWindow,
 } from "../features/new-releases.js";
-import type { TrackFilterSpec } from "../features/track-filter.js";
+import { compileTerm, type TrackFilterSpec } from "../features/track-filter.js";
 
 export type Schedule =
   | { every: "hour" }
@@ -118,7 +118,24 @@ export type SmartRule =
   | { type: "genres"; genres: string[] }
   | { type: "favourited-within"; days: number }
   | { type: "artists"; include?: ArtistRef[]; exclude?: ArtistRef[] }
-  | { type: "duration"; minSeconds?: number; maxSeconds?: number };
+  | { type: "duration"; minSeconds?: number; maxSeconds?: number }
+  | { type: "explicit"; explicit: "only" | "none" }
+  | { type: "released-within"; days: number }
+  | { type: "added-within"; days: number }
+  /** The song is (`in`) or is not (`not-in`) also in one of these playlists or the favourites. */
+  | { type: "in"; inputs: PlaylistInput[] }
+  | { type: "not-in"; inputs: PlaylistInput[] }
+  /** Any of the terms matches the title with its version label / the album title. */
+  | { type: "title"; terms: string[] }
+  | { type: "album"; terms: string[] }
+  | { type: "any"; rules: SmartRule[] }
+  | { type: "not"; rule: SmartRule };
+
+/** How many groups (`any`, `not`) may lie inside one another. */
+export const MAX_RULE_DEPTH = 3;
+export const MAX_GROUP_RULES = 20;
+export const MAX_RULE_INPUTS = 10;
+export const MAX_RULE_TERMS = 50;
 
 export const SMART_ORDERS = [
   "as-listed",
@@ -432,20 +449,51 @@ export function capList<T>(items: readonly T[], cap: number): T[] {
   return items.length <= cap ? [...items] : items.slice(items.length - cap);
 }
 
+function inputKey(input: PlaylistInput): string {
+  return input.type === "favourites" ? "favourites" : `p:${input.playlistId}`;
+}
+
+/** Every playlist or favourites the rules read through `in` / `not-in`, at any depth, once. */
+export function ruleInputs(rules: readonly SmartRule[]): PlaylistInput[] {
+  const found = new Map<string, PlaylistInput>();
+  const visit = (rule: SmartRule): void => {
+    if (rule.type === "in" || rule.type === "not-in") {
+      for (const input of rule.inputs) {
+        found.set(inputKey(input), input);
+      }
+    } else if (rule.type === "any") {
+      rule.rules.forEach(visit);
+    } else if (rule.type === "not") {
+      visit(rule.rule);
+    }
+  };
+  rules.forEach(visit);
+  return [...found.values()];
+}
+
+/** Whether any rule, at any depth, is of this type. */
+function hasRuleOfType(rules: readonly SmartRule[], type: SmartRule["type"]): boolean {
+  return rules.some((rule) =>
+    rule.type === type ||
+    (rule.type === "any" && hasRuleOfType(rule.rules, type)) ||
+    (rule.type === "not" && hasRuleOfType([rule.rule], type)),
+  );
+}
+
 /** What a source reads: playlist ids and whether it reads the favourite tracks. */
 export function sourceReads(source: SourceDef | undefined): { playlists: PlaylistId[]; favourites: boolean } {
   if (source === undefined) {
     return { playlists: [], favourites: false };
   }
   const fromInputs = (inputs: readonly PlaylistInput[]) => ({
-    playlists: inputs.flatMap((input) => (input.type === "playlist" ? [input.playlistId] : [])),
+    playlists: [...new Set(inputs.flatMap((input) => (input.type === "playlist" ? [input.playlistId] : [])))],
     favourites: inputs.some((input) => input.type === "favourites"),
   });
   switch (source.type) {
     case "combined":
       return fromInputs(source.inputs);
     case "smart":
-      return fromInputs(source.from);
+      return fromInputs([...source.from, ...ruleInputs(source.rules)]);
     case "follow":
       return { playlists: [source.playlistId], favourites: false };
     case "new-releases":
@@ -713,7 +761,7 @@ function followSource(value: Raw): FollowSource {
 
 const DECADE = /^(\d{3}0s|unknown)$/;
 
-function smartRule(raw: unknown): SmartRule {
+function legacyRule(raw: unknown): SmartRule {
   const value = record(raw, "rule");
   switch (value["type"]) {
     case "quality":
@@ -762,8 +810,100 @@ function smartRule(raw: unknown): SmartRule {
       };
     }
     default:
-      throw new Error("rule type must be quality, decades, genres, favourited-within, artists or duration");
+      throw new Error(`unknown rule type: ${String(value["type"])}`);
   }
+}
+
+const OLD_RULE_TYPES = ["quality", "decades", "genres", "favourited-within", "artists", "duration"];
+
+/** Run a check on a rule, putting its place in the rules before any message. */
+function at<T>(path: string, check: () => T): T {
+  try {
+    return check();
+  } catch (error) {
+    throw new Error(`${path}: ${(error as Error).message}`, { cause: error });
+  }
+}
+
+function termList(raw: unknown): string[] {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > MAX_RULE_TERMS || !raw.every((t) => typeof t === "string" && t.trim().length > 0)) {
+    throw new Error(`terms must list 1 to ${MAX_RULE_TERMS} words`);
+  }
+  const trimmed = (raw as string[]).map((term) => term.trim());
+  trimmed.forEach((term) => compileTerm(term));
+  return trimmed;
+}
+
+function smartRuleAt(raw: unknown, path: string, depth: number): SmartRule {
+  if (depth > MAX_RULE_DEPTH) {
+    throw new Error(`${path}: rules are nested more than ${MAX_RULE_DEPTH} deep`);
+  }
+  if (!isRecord(raw)) {
+    throw new Error(`${path}: rule must be an object`);
+  }
+  const type = raw["type"];
+  if (typeof type === "string" && OLD_RULE_TYPES.includes(type)) {
+    // The older rules keep their own messages as they were; inside a group the place is added.
+    return depth === 0 ? legacyRule(raw) : at(path, () => legacyRule(raw));
+  }
+  switch (type) {
+    case "explicit":
+      return at(path, () => {
+        if (raw["explicit"] !== "only" && raw["explicit"] !== "none") {
+          throw new Error("explicit must be one of: only, none");
+        }
+        return { type: "explicit", explicit: raw["explicit"] };
+      });
+    case "released-within":
+    case "added-within":
+      return at(path, () => ({ type, days: integer(raw["days"], "days", 1, 36_500) }));
+    case "in":
+    case "not-in":
+      return at(path, () => {
+        const named = raw["inputs"];
+        if (!Array.isArray(named) || named.length < 1 || named.length > MAX_RULE_INPUTS) {
+          throw new Error(`inputs must name 1 to ${MAX_RULE_INPUTS} playlists`);
+        }
+        return { type, inputs: playlistInputs(named, "inputs", 1, MAX_RULE_INPUTS) };
+      });
+    case "title":
+    case "album":
+      return at(path, () => ({ type, terms: termList(raw["terms"]) }));
+    case "any": {
+      const inner = at(path, () => {
+        const list = raw["rules"];
+        if (!Array.isArray(list) || list.length < 1 || list.length > MAX_GROUP_RULES) {
+          throw new Error(`a group needs 1 to ${MAX_GROUP_RULES} rules`);
+        }
+        return list as unknown[];
+      });
+      return { type: "any", rules: inner.map((rule, index) => smartRuleAt(rule, `${path}.rules[${index}]`, depth + 1)) };
+    }
+    case "not":
+      if (raw["rule"] === undefined) {
+        throw new Error(`${path}: not needs a rule`);
+      }
+      return { type: "not", rule: smartRuleAt(raw["rule"], `${path}.rule`, depth + 1) };
+    default:
+      throw new Error(`${path}: unknown rule type: ${String(type)}`);
+  }
+}
+
+/**
+ * Validate a list of rules (a job's, or a rules file's). The older rules keep
+ * their messages; the newer ones and anything in a group name the place:
+ * `rules[2].rules[0]: ...`.
+ *
+ * @throws {Error} if it is not a list of valid rules.
+ */
+export function smartRules(raw: unknown): SmartRule[] {
+  if (!Array.isArray(raw)) {
+    throw new Error("rules must be a list");
+  }
+  if (raw.length < 1 || raw.length > 10) {
+    throw new Error("rules must list from 1 to 10 rules");
+  }
+  return raw.map((rule, index) => smartRuleAt(rule, `rules[${index}]`, 0));
 }
 
 function smartSource(value: Raw): SmartSource {
@@ -772,8 +912,8 @@ function smartSource(value: Raw): SmartSource {
   if (!Array.isArray(rawRules) || rawRules.length === 0 || rawRules.length > 10) {
     throw new Error("source.rules must list from 1 to 10 rules");
   }
-  const rules = rawRules.map(smartRule);
-  if (rules.some((rule) => rule.type === "favourited-within") && !from.some((input) => input.type === "favourites")) {
+  const rules = smartRules(rawRules);
+  if (hasRuleOfType(rules, "favourited-within") && !from.some((input) => input.type === "favourites")) {
     throw new Error("a favourited-within rule needs the favourites among the inputs");
   }
   return withNever(

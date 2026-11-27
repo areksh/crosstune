@@ -226,6 +226,30 @@ describe("describeSource", () => {
     ).toBe("Smart: Favourites, hi-res, at most 5:00");
   });
 
+  it("describes each new rule and group in words", () => {
+    const names = new Map([[qid(4), "Road trip"], [qid(5), "Gym"]]);
+    const smart = (...rules: unknown[]) => ({ type: "smart", from: [{ type: "favourites" }], rules, order: "as-listed" }) as never;
+    const road = { type: "playlist", playlistId: qid(4) };
+    const gym = { type: "playlist", playlistId: qid(5) };
+    expect(describeSource(smart({ type: "explicit", explicit: "only" }, { type: "explicit", explicit: "none" }))).toBe(
+      "Smart: Favourites, explicit only, not explicit",
+    );
+    expect(describeSource(smart({ type: "released-within", days: 30 }, { type: "added-within", days: 1 }))).toBe(
+      "Smart: Favourites, released in the last 30 days, added in the last 1 day",
+    );
+    expect(describeSource(smart({ type: "in", inputs: [road, { type: "favourites" }] }, { type: "not-in", inputs: [gym] }), names)).toBe(
+      "Smart: Favourites, also in Road trip or Favourites, not in Gym",
+    );
+    expect(describeSource(smart({ type: "title", terms: ["live", "demo"] }, { type: "album", terms: ["hits"] }))).toBe(
+      'Smart: Favourites, title has "live" or "demo", album has "hits"',
+    );
+    expect(
+      describeSource(
+        smart({ type: "any", rules: [{ type: "explicit", explicit: "only" }, { type: "not", rule: { type: "title", terms: ["live"] } }] }),
+      ),
+    ).toBe('Smart: Favourites, any of (explicit only ; not (title has "live"))');
+  });
+
   it.each([
     ["apply", ", applying your never-list"],
     ["ignore", ", ignoring your never-list"],

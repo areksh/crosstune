@@ -89,7 +89,7 @@ function describeArtists(artists: Extract<SourceDef, { type: "new-releases" }>["
       : `the artists of ${describeInput({ type: "playlist", playlistId: artists.playlistId }, names)}`;
 }
 
-function describeRule(rule: SmartRule): string {
+function describeRule(rule: SmartRule, names: ReadonlyMap<PlaylistId, string>): string {
   switch (rule.type) {
     case "quality":
       return rule.quality === "hires" ? "hi-res" : "CD quality";
@@ -112,6 +112,23 @@ function describeRule(rule: SmartRule): string {
           ? `at least ${minutes(rule.minSeconds)}`
           : `at most ${minutes(rule.maxSeconds ?? 0)}`;
     }
+    case "explicit":
+      return rule.explicit === "only" ? "explicit only" : "not explicit";
+    case "released-within":
+      return `released in the last ${count(rule.days, "day")}`;
+    case "added-within":
+      return `added in the last ${count(rule.days, "day")}`;
+    case "in":
+      return `also in ${rule.inputs.map((input) => describeInput(input, names)).join(" or ")}`;
+    case "not-in":
+      return `not in ${rule.inputs.map((input) => describeInput(input, names)).join(" or ")}`;
+    case "title":
+    case "album":
+      return `${rule.type} has ${rule.terms.map((term) => `"${term}"`).join(" or ")}`;
+    case "any":
+      return `any of (${rule.rules.map((inner) => describeRule(inner, names)).join(" ; ")})`;
+    case "not":
+      return `not (${describeRule(rule.rule, names)})`;
   }
 }
 
@@ -138,7 +155,7 @@ function describeSourceBody(source: SourceDef, names: ReadonlyMap<PlaylistId, st
     case "follow":
       return `${source.keepRemoved ? "Archive of" : "Follows"} ${describeInput({ type: "playlist", playlistId: source.playlistId }, names)}`;
     case "smart":
-      return `Smart: ${list(source.from, names)}, ${source.rules.map(describeRule).join(", ")}`;
+      return `Smart: ${list(source.from, names)}, ${source.rules.map((rule) => describeRule(rule, names)).join(", ")}`;
     case "discovery":
       return `Discovery: ${source.artistsPerRotation} artists like ${describeArtists(source.seeds, names)}, ${source.tracksPerArtist} tracks each, new every ${source.rotation}`;
   }

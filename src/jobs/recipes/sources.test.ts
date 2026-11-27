@@ -3,12 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 import { shortId, type PlaylistId, type TrackId } from "../../services/ids.js";
 import { qid } from "../../services/ids.test-support.js";
 import type { Artist, Track } from "../../services/model.js";
-import { validateJob, type CombinedSource, type DiscoverySource, type SmartSource } from "../model.js";
+import { validateJob, type PlaylistInput, type SmartRule, type CombinedSource, type DiscoverySource, type SmartSource } from "../model.js";
 import { resolveCombined } from "./combined.js";
 import { neverFor, stableShuffle, stableSpread } from "./common.js";
 import { resolveDiscovery, rotationNumber, type DiscoveryClient } from "./discovery.js";
 import { resolveFollow } from "./follow.js";
-import { meetsRule, resolveSmart } from "./smart.js";
+import { meetsRule as meetsRuleAt, resolveSmart, songSet, type RuleContext } from "./smart.js";
 import { resolveSource } from "./index.js";
 
 const NOW = new Date("2026-11-02T12:00:00Z");
@@ -158,6 +158,10 @@ describe("follow source", () => {
     expect(archived.complete).toBe(false);
   });
 });
+
+/** The rule context of the tests: the clock, and no other playlists. */
+const meetsRule = (track: Track, rule: SmartRule, now: Date, ctx: Partial<RuleContext> = {}) =>
+  meetsRuleAt(track, rule, { now, inSongs: () => undefined, ...ctx });
 
 describe("smart source", () => {
   it.each([
@@ -385,5 +389,159 @@ describe("resolveSource and the never-list", () => {
     expect(never).not.toHaveBeenCalled();
     await resolveSource(client() as never, smart(), {}, { now: NOW, never });
     expect(never).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("smart rules on a track", () => {
+  const songs = (...tracks: Track[]): RuleContext["inSongs"] => {
+    const set = songSet(tracks);
+    return () => set;
+  };
+  const ctxOf = (inSongs: RuleContext["inSongs"]) => ({ inSongs });
+
+  it.each([
+    [{ explicit: true }, "only", true],
+    [{ explicit: false }, "only", false],
+    [{}, "only", false],
+    [{ explicit: false }, "none", true],
+    [{ explicit: true }, "none", false],
+    [{}, "none", false],
+  ] as const)("explicit %j %s -> %s", (extra, which, expected) => {
+    expect(meetsRule(tr(1, extra), { type: "explicit", explicit: which }, NOW)).toBe(expected);
+  });
+
+  it("matches a release within the days, not an older one, not one without a date", () => {
+    const rule: SmartRule = { type: "released-within", days: 30 };
+    expect(meetsRule(tr(1, { releaseDate: "2026-10-20" }), rule, NOW)).toBe(true);
+    expect(meetsRule(tr(1, { releaseDate: "2026-12-01" }), rule, NOW)).toBe(true);
+    expect(meetsRule(tr(1, { releaseDate: "2026-09-01" }), rule, NOW)).toBe(false);
+    expect(meetsRule(tr(1), rule, NOW)).toBe(false);
+    // A year or a month alone is the first day of that period.
+    expect(meetsRule(tr(1, { releaseDate: "2026-10" }), { type: "released-within", days: 40 }, NOW)).toBe(true);
+    expect(meetsRule(tr(1, { releaseDate: "1994" }), { type: "released-within", days: 40 }, NOW)).toBe(false);
+  });
+
+  it("matches a song added within the days", () => {
+    const rule: SmartRule = { type: "added-within", days: 7 };
+    expect(meetsRule(tr(1, { addedAt: "2026-10-30T00:00:00.000Z" }), rule, NOW)).toBe(true);
+    expect(meetsRule(tr(1, { addedAt: "2026-10-01T00:00:00.000Z" }), rule, NOW)).toBe(false);
+    expect(meetsRule(tr(1), rule, NOW)).toBe(false);
+    // A favourite has a favourited date instead.
+    expect(meetsRule(tr(1, { favouritedAt: "2026-10-30T00:00:00.000Z" }), rule, NOW)).toBe(true);
+  });
+
+  const other = { type: "playlist", playlistId: qid(9) } as const;
+  it("matches a song that is also in a named playlist, by id, by ISRC and by artist and title", () => {
+    const rule: SmartRule = { type: "in", inputs: [other] };
+    const ctx = ctxOf(songs(tr(1, { artist: "Air", title: "La Femme d'Argent", isrc: "FR-ABC-0000001" })));
+    expect(meetsRule(tr(1, { title: "Else" }), rule, NOW, ctx)).toBe(true);
+    expect(meetsRule(tr(2, { isrc: "frabc0000001" }), rule, NOW, ctx)).toBe(true);
+    expect(meetsRule(tr(3, { artist: "AIR", title: "La Femme d'Argent" }), rule, NOW, ctx)).toBe(true);
+    expect(meetsRule(tr(4, { artist: "Air", title: "Another" }), rule, NOW, ctx)).toBe(false);
+  });
+
+  it("matches not-in only when the song is in none of them", () => {
+    const a = { type: "playlist", playlistId: qid(8) } as const;
+    const lists = new Map([
+      ["8", songSet([tr(1)])],
+      ["9", songSet([tr(2)])],
+    ]);
+    const ctx = ctxOf((input) => (input.type === "playlist" ? lists.get(String(Number(shortId(input.playlistId)))) : undefined));
+    const rule: SmartRule = { type: "not-in", inputs: [a, other] };
+    expect(meetsRule(tr(1), rule, NOW, ctx)).toBe(false);
+    expect(meetsRule(tr(2), rule, NOW, ctx)).toBe(false);
+    expect(meetsRule(tr(3), rule, NOW, ctx)).toBe(true);
+  });
+
+  it("consults only the playlists that could be read", () => {
+    const ctx = ctxOf(() => undefined);
+    expect(meetsRule(tr(1), { type: "in", inputs: [other] }, NOW, ctx)).toBe(false);
+    expect(meetsRule(tr(1), { type: "not-in", inputs: [other] }, NOW, ctx)).toBe(true);
+  });
+
+  it("matches a title or album term as the exclusion filter does", () => {
+    const title: SmartRule = { type: "title", terms: ["live"] };
+    expect(meetsRule(tr(1, { title: "Song (Live at Wembley)" }), title, NOW)).toBe(true);
+    expect(meetsRule(tr(1, { title: "Song", version: "Live" }), title, NOW)).toBe(true);
+    expect(meetsRule(tr(1, { title: "Alive" }), title, NOW)).toBe(false);
+    expect(meetsRule(tr(1, { title: "Song 1999" }), { type: "title", terms: ["/\\d{4}/"] }, NOW)).toBe(true);
+    const album: SmartRule = { type: "album", terms: ["greatest hits", "demo"] };
+    expect(meetsRule(tr(1, { album: "Their Greatest Hits" }), album, NOW)).toBe(true);
+    expect(meetsRule(tr(1, { album: "Other" }), album, NOW)).toBe(false);
+    expect(meetsRule(tr(1), album, NOW)).toBe(false);
+  });
+
+  it("any holds when one of its rules does; not holds when its rule does not", () => {
+    const any: SmartRule = { type: "any", rules: [{ type: "explicit", explicit: "only" }, { type: "genres", genres: ["jazz"] }] };
+    expect(meetsRule(tr(1, { genre: "Jazz" }), any, NOW)).toBe(true);
+    expect(meetsRule(tr(1, { explicit: true }), any, NOW)).toBe(true);
+    expect(meetsRule(tr(1, { genre: "Rock", explicit: false }), any, NOW)).toBe(false);
+    const not: SmartRule = { type: "not", rule: { type: "explicit", explicit: "only" } };
+    expect(meetsRule(tr(1, { explicit: true }), not, NOW)).toBe(false);
+    expect(meetsRule(tr(1, { explicit: false }), not, NOW)).toBe(true);
+  });
+
+  it("lets not include a song whose value is unknown", () => {
+    expect(meetsRule(tr(1), { type: "not", rule: { type: "released-within", days: 30 } }, NOW)).toBe(true);
+  });
+
+  it("still needs every top-level rule", async () => {
+    const def = source<SmartSource>({
+      type: "smart",
+      from: [{ type: "playlist", playlistId: qid(1) }],
+      rules: [{ type: "explicit", explicit: "none" }, { type: "genres", genres: ["jazz"] }],
+    });
+    const client = inputs({
+      p1: [tr(1, { explicit: false, genre: "Jazz" }), tr(2, { explicit: false, genre: "Rock" }), tr(3, { explicit: true, genre: "Jazz" })],
+    });
+    expect(ids(await resolveSmart(client, def, { now: NOW, jobId: "j" }))).toEqual([1]);
+  });
+});
+
+describe("smart source reading other playlists", () => {
+  const rules = (...inputsNamed: PlaylistInput[][]): SmartRule[] =>
+    inputsNamed.map((named, index) => ({ type: index % 2 === 0 ? "in" : "not-in", inputs: named }));
+
+  it("reads the playlists a rule names once, however many rules name them", async () => {
+    const two: PlaylistInput = { type: "playlist", playlistId: qid(2) };
+    const def = source<SmartSource>({
+      type: "smart",
+      from: [{ type: "playlist", playlistId: qid(1) }, { type: "favourites" }],
+      rules: [
+        ...rules([two], [two, { type: "playlist", playlistId: qid(1) }], [{ type: "favourites" }]),
+        { type: "any", rules: [{ type: "in", inputs: [two] }] },
+      ],
+    });
+    const client = inputs({ p1: [tr(1), tr(2)], p2: [tr(1)], f: [tr(1)] });
+    const result = await resolveSmart(client, def, { now: NOW, jobId: "j" });
+    expect(client.getPlaylistTracks).toHaveBeenCalledTimes(2);
+    expect(client.getFavoriteTracks).toHaveBeenCalledTimes(1);
+    expect(result.complete).toBe(true);
+  });
+
+  it("is incomplete, with a note, when a rule's playlist cannot be read", async () => {
+    const def = source<SmartSource>({
+      type: "smart",
+      from: [{ type: "playlist", playlistId: qid(1) }],
+      rules: [{ type: "not-in", inputs: [{ type: "playlist", playlistId: qid(2) }, { type: "playlist", playlistId: qid(3) }] }],
+    });
+    const client = inputs({ p1: [tr(1), tr(2), tr(3)], p2: new Error("down"), p3: [tr(3)] });
+    const result = await resolveSmart(client, def, { now: NOW, jobId: "j" });
+    expect(result.complete).toBe(false);
+    expect(result.notes).toEqual([expect.stringMatching(/playlist 2 \(down\)/)]);
+    expect(ids(result)).toEqual([1, 2]);
+  });
+
+  it("gives the same tracks for the same library and clock", async () => {
+    const def = source<SmartSource>({
+      type: "smart",
+      from: [{ type: "playlist", playlistId: qid(1) }],
+      rules: [{ type: "in", inputs: [{ type: "playlist", playlistId: qid(2) }] }, { type: "released-within", days: 400 }],
+      order: "shuffle",
+    });
+    const lists = { p1: [1, 2, 3, 4, 5, 6].map((n) => tr(n, { releaseDate: "2026-01-01" })), p2: [tr(2), tr(3), tr(5), tr(6)] };
+    const run = async () => ids(await resolveSmart(inputs(lists), def, { now: NOW, jobId: "j" }));
+    expect(await run()).toEqual(await run());
+    expect([...(await run())].sort()).toEqual([2, 3, 5, 6]);
   });
 });

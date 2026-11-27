@@ -7,11 +7,14 @@
 
 import type { TrackId } from "../../services/ids.js";
 import type { Track } from "../../services/model.js";
+import { normaliseIsrc } from "../../services/isrc.js";
+import { trackSignature, toDedupTrack } from "../../features/deduplicate.js";
+import { isIsoDate, daysBefore } from "../../features/new-releases.js";
 import { decadeOf, qualityOf } from "../../features/stats.js";
 import { artistNameKey } from "../../features/spread.js";
 import { neverSpec, type NeverList } from "../../features/never-list.js";
-import { NO_FILTER, normaliseArtistName, trackExclusion, withStanding } from "../../features/track-filter.js";
-import type { ArtistRef, SmartRule, SmartSource } from "../model.js";
+import { NO_FILTER, compileTrackFilter, normaliseArtistName, trackExclusion, withStanding, type TrackFilter } from "../../features/track-filter.js";
+import { ruleInputs, type ArtistRef, type PlaylistInput, type SmartRule, type SmartSource } from "../model.js";
 import type { DesiredTrack } from "../reconcile.js";
 import { describeInput, inputLabel, readInputs, type PlaylistInputsClient } from "./combined.js";
 import { stableShuffle, stableSpread, type SourceResult } from "./common.js";
@@ -32,8 +35,66 @@ function artistMatches(track: Track, artists: readonly ArtistRef[]): boolean {
   );
 }
 
-/** Whether a track meets a rule (unknown values never match). */
-export function meetsRule(track: Track, rule: SmartRule, now: Date): boolean {
+/** The songs of a playlist, to ask whether a song is in it as Combine does: by id, ISRC or artist and title. */
+export interface SongSet {
+  has(track: Track): boolean;
+}
+
+export function songSet(tracks: readonly Track[]): SongSet {
+  const ids = new Set<TrackId>();
+  const isrcs = new Set<string>();
+  const signatures = new Set<string>();
+  const signatureOf = (track: Track) => trackSignature(toDedupTrack(track));
+  for (const track of tracks) {
+    ids.add(track.id);
+    if (track.isrc !== undefined) {
+      isrcs.add(normaliseIsrc(track.isrc));
+    }
+    signatures.add(signatureOf(track));
+  }
+  return {
+    has: (track) =>
+      ids.has(track.id) ||
+      (track.isrc !== undefined && isrcs.has(normaliseIsrc(track.isrc))) ||
+      signatures.has(signatureOf(track)),
+  };
+}
+
+/** What a rule may need besides the track: the clock, and the other playlists it names. */
+export interface RuleContext {
+  now: Date;
+  /** The songs of an input a rule names; undefined when it could not be read this pass. */
+  inSongs(input: PlaylistInput): SongSet | undefined;
+}
+
+/** Title and album terms, compiled once per rule and not per track. */
+const compiledTerms = new WeakMap<SmartRule, TrackFilter>();
+
+function termsMatch(track: Track, rule: Extract<SmartRule, { type: "title" | "album" }>): boolean {
+  let filter = compiledTerms.get(rule);
+  if (filter === undefined) {
+    filter = compileTrackFilter(rule.type === "title" ? { excludeTracks: rule.terms } : { excludeAlbums: rule.terms });
+    compiledTerms.set(rule, filter);
+  }
+  return trackExclusion(track, filter) !== undefined;
+}
+
+/** A release date as YYYY-MM-DD; a year or a year and month is the first day of it. */
+function wholeDate(releaseDate: string | undefined): string | undefined {
+  if (releaseDate === undefined) {
+    return undefined;
+  }
+  const padded = /^\d{4}$/.test(releaseDate)
+    ? `${releaseDate}-01-01`
+    : /^\d{4}-\d{2}$/.test(releaseDate)
+      ? `${releaseDate}-01`
+      : releaseDate.slice(0, 10);
+  return isIsoDate(padded) ? padded : undefined;
+}
+
+/** Whether a track meets a rule (unknown values never match; `not` negates plainly). */
+export function meetsRule(track: Track, rule: SmartRule, ctx: RuleContext): boolean {
+  const { now } = ctx;
   switch (rule.type) {
     case "quality":
       return qualityOf(track) === rule.quality;
@@ -59,6 +120,28 @@ export function meetsRule(track: Track, rule: SmartRule, now: Date): boolean {
         (rule.minSeconds === undefined || track.duration >= rule.minSeconds) &&
         (rule.maxSeconds === undefined || track.duration <= rule.maxSeconds)
       );
+    case "explicit":
+      // An unknown flag (undefined) equals neither true nor false.
+      return track.explicit === (rule.explicit === "only");
+    case "released-within": {
+      const date = wholeDate(track.releaseDate);
+      return date !== undefined && date >= daysBefore(now, rule.days);
+    }
+    case "added-within": {
+      const added = track.addedAt ?? track.favouritedAt;
+      return added !== undefined && Date.parse(added) >= now.getTime() - rule.days * DAY_MS;
+    }
+    case "in":
+      return rule.inputs.some((input) => ctx.inSongs(input)?.has(track) === true);
+    case "not-in":
+      return !rule.inputs.some((input) => ctx.inSongs(input)?.has(track) === true);
+    case "title":
+    case "album":
+      return termsMatch(track, rule);
+    case "any":
+      return rule.rules.some((inner) => meetsRule(track, inner, ctx));
+    case "not":
+      return !meetsRule(track, rule.rule, ctx);
   }
 }
 
@@ -121,9 +204,28 @@ export async function resolveSmart(
   },
 ): Promise<SourceResult> {
   const read = await readInputs(client, def.from);
-  const notes = read
+  // The playlists the rules name, each read once; those the job reads anyway are not read again.
+  const keyOf = (input: PlaylistInput) => (input.type === "favourites" ? "favourites" : input.playlistId);
+  const readByKey = new Map(read.map((entry) => [keyOf(entry.input), entry]));
+  const named = ruleInputs(def.rules).filter((input) => !readByKey.has(keyOf(input)));
+  const readNamed = await readInputs(client, named);
+  for (const entry of readNamed) {
+    readByKey.set(keyOf(entry.input), entry);
+  }
+  const notes = [...read, ...readNamed]
     .filter((entry) => entry.error !== undefined)
     .map((entry) => `Could not read ${describeInput(entry.input)} (${entry.error ?? "unknown error"}).`);
+  const sets = new Map<string, SongSet | undefined>();
+  const ruleContext: Omit<RuleContext, "now"> = {
+    inSongs: (input) => {
+      const key = keyOf(input);
+      if (!sets.has(key)) {
+        const tracks = readByKey.get(key)?.tracks;
+        sets.set(key, tracks === undefined ? undefined : songSet(tracks));
+      }
+      return sets.get(key);
+    },
+  };
   // A track may be in a playlist and in the favourites: only the favourites
   // say when it was added, so carry that over to whichever copy comes first.
   const favouritedAt = new Map<TrackId, string>();
@@ -149,7 +251,7 @@ export async function resolveSmart(
       const added = favouritedAt.get(raw.id);
       const track = added !== undefined && raw.favouritedAt !== added ? { ...raw, favouritedAt: added } : raw;
       if (
-        def.rules.every((rule) => meetsRule(track, rule, ctx.now)) &&
+        def.rules.every((rule) => meetsRule(track, rule, { now: ctx.now, ...ruleContext })) &&
         (never === undefined || trackExclusion(track, never) === undefined)
       ) {
         candidates.push({ track, source: inputLabel(entry.input), index: candidates.length });
