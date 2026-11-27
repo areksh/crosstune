@@ -15,7 +15,8 @@ import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "../../features/concurre
 import { compileTrackFilter, trackExclusion } from "../../features/track-filter.js";
 import type { CombinedSource, PlaylistInput } from "../model.js";
 import type { DesiredTrack } from "../reconcile.js";
-import { message, stableShuffle, type SourceResult } from "./common.js";
+import { artistNameKey } from "../../features/spread.js";
+import { message, stableShuffle, stableSpread, type SourceResult } from "./common.js";
 
 export interface PlaylistInputsClient {
   getFavoriteTracks(): Promise<Track[]>;
@@ -69,12 +70,19 @@ export async function resolveCombined(
     mode: def.mode,
     keep: def.keep,
     matchSongs: def.matchSongs,
-    order: def.order === "shuffle" ? "sequential" : def.order,
+    order: def.order === "shuffle" || def.order === "spread" ? "sequential" : def.order,
   });
   const filter = def.exclude === undefined ? undefined : compileTrackFilter(def.exclude);
   let kept = plan.tracks.filter((entry) => filter === undefined || trackExclusion(entry.track, filter) === undefined);
   if (def.order === "shuffle") {
     kept = stableShuffle(ctx.jobId, kept, (entry) => entry.track.id);
+  } else if (def.order === "spread") {
+    kept = stableSpread(
+      ctx.jobId,
+      kept,
+      (entry) => entry.track.id,
+      (entry) => artistNameKey(entry.track.artist, entry.track.id),
+    );
   }
   const tracks: DesiredTrack[] = kept.map((entry) => ({
     trackId: entry.track.id,

@@ -5,7 +5,7 @@ import { qid } from "../../services/ids.test-support.js";
 import type { Artist, Track } from "../../services/model.js";
 import { validateJob, type CombinedSource, type DiscoverySource, type SmartSource } from "../model.js";
 import { resolveCombined } from "./combined.js";
-import { neverFor, stableShuffle } from "./common.js";
+import { neverFor, stableShuffle, stableSpread } from "./common.js";
 import { resolveDiscovery, rotationNumber, type DiscoveryClient } from "./discovery.js";
 import { resolveFollow } from "./follow.js";
 import { meetsRule, resolveSmart } from "./smart.js";
@@ -50,6 +50,20 @@ describe("stableShuffle", () => {
   });
 });
 
+describe("stableSpread", () => {
+  const items = Array.from({ length: 12 }, (_, i) => ({ n: i + 1, artist: ["a", "b", "c"][i % 3]! }));
+  const spread = (list: typeof items) => stableSpread("job", list, (x) => qid(x.n), (x) => x.artist);
+
+  it("stableSpread gives the same order whatever order the items came in", () => {
+    expect(spread(items)).toEqual(spread([...items].reverse()));
+  });
+  it("stableSpread has no artist twice in a row where that can be done", () => {
+    const out = spread(items);
+    expect(out).toHaveLength(12);
+    expect(out.filter((x, i) => i > 0 && out[i - 1]!.artist === x.artist)).toEqual([]);
+  });
+});
+
 describe("combined source", () => {
   const def = (overrides: Record<string, unknown> = {}) =>
     source<CombinedSource>({
@@ -84,6 +98,40 @@ describe("combined source", () => {
     const b = await resolveCombined(client, def({ order: "shuffle" }), { jobId: "j" });
     expect(ids(a)).toEqual(ids(b));
     expect([...ids(a)].sort()).toEqual([1, 2, 3, 4, 5]);
+  });
+});
+
+describe("spread order in sources", () => {
+  const artists = { 1: "Air", 2: "Air", 3: "Air", 4: "Moby", 5: "Beck", 6: "Beck" } as const;
+  const list = (...n: (keyof typeof artists)[]) => n.map((i) => tr(i, { artist: artists[i], duration: 100 }));
+  const apart = (order: number[]) => order.filter((id, i) => i > 0 && artists[id as keyof typeof artists] === artists[order[i - 1] as keyof typeof artists]);
+
+  it("a combined source ordered spread keeps artists apart, the same way each pass", async () => {
+    const client = inputs({ p1: list(1, 2, 3, 4), p2: list(5, 6) });
+    const def = source<CombinedSource>({
+      type: "combined",
+      inputs: [{ type: "playlist", playlistId: qid(1) }, { type: "playlist", playlistId: qid(2) }],
+      order: "spread",
+    });
+    const a = ids(await resolveCombined(client, def, { jobId: "j" }));
+    const b = ids(await resolveCombined(inputs({ p1: list(4, 3, 2, 1), p2: list(6, 5) }), def, { jobId: "j" }));
+    expect([...a].sort()).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(apart(a)).toEqual([]);
+    expect(ids(await resolveCombined(client, def, { jobId: "j" }))).toEqual(a);
+    expect(apart(b)).toEqual([]);
+  });
+
+  it("a smart source ordered spread keeps artists apart", async () => {
+    const def = source<SmartSource>({
+      type: "smart",
+      from: [{ type: "playlist", playlistId: qid(1) }],
+      rules: [{ type: "duration", maxSeconds: 1000 }],
+      order: "spread",
+    });
+    const client = inputs({ p1: list(1, 2, 3, 4, 5, 6) });
+    const out = ids(await resolveSmart(client, def, { now: NOW, jobId: "j" }));
+    expect([...out].sort()).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(apart(out)).toEqual([]);
   });
 });
 

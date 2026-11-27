@@ -1032,6 +1032,24 @@ describe("playlist plan flags", () => {
     expect(() => parsePlaylistArgs(["--name", "x", "--fit"])).toThrow(/--fit/);
   });
 
+  it("takes --order spread for playlist-from-artists, similar-artists, combine and jobs create (combined, smart)", () => {
+    expect(parsePlaylistArgs(["--name", "x", "--order", "spread", "A"]).plan).toMatchObject({ order: "spread" });
+    expect(parseSimilarArgs(["--name", "x", "--order", "spread", "A"]).plan).toMatchObject({ order: "spread" });
+    expect(parseCombineArgs(["--playlist", "1", "--favourites", "--order", "spread"])).toMatchObject({ order: "spread" });
+    expect(parseJobsArgs(["create", "combined", "11", "favourites", "--order", "spread", "--name", "x"])).toMatchObject({
+      definition: { source: { type: "combined", order: "spread" } },
+    });
+    expect(parseJobsArgs(["create", "smart", "favourites", "--hires", "--order", "spread", "--name", "x"])).toMatchObject({
+      definition: { source: { type: "smart", order: "spread" } },
+    });
+  });
+
+  it("refuses --order spread for playlist-from-albums", () => {
+    expect(() => parseAlbumArgs(["--name", "x", "--order", "spread", "A - B"])).toThrow(
+      /--order must be one of: as-listed, shuffle/,
+    );
+  });
+
   it("takes as-listed or shuffle as the albums order", () => {
     const parsed = parseAlbumArgs(["--name", "x", "--order", "shuffle", "--fit", "45", "A - B"]);
     expect(parsed.entries).toEqual(["A - B"]);

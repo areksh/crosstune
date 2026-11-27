@@ -126,6 +126,7 @@ export const SMART_ORDERS = [
   "newest-release",
   "by-artist",
   "shuffle",
+  "spread",
 ] as const;
 export type SmartOrder = (typeof SMART_ORDERS)[number];
 

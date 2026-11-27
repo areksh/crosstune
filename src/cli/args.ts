@@ -63,7 +63,7 @@ import {
   type WordPlaySource,
 } from "../features/word-play.js";
 import type { ReleaseType } from "../services/model.js";
-import { NEVER_CHOICES, type NeverChoice, type Schedule, type Shape } from "../jobs/model.js";
+import { NEVER_CHOICES, SMART_ORDERS, type NeverChoice, type Schedule, type Shape } from "../jobs/model.js";
 import type { ScheduleTarget } from "../jobs/schedule-print.js";
 import { DEFAULT_LOG_LEVEL, parseLogLevel, type LogLevel } from "./logger.js";
 
@@ -2344,7 +2344,7 @@ export function parseJobCreate(argv: readonly string[]): JobCreateArgs {
         break;
       case "--order":
         if (kind === "smart") {
-          smartOrder = oneOfFlag("--order", takesValue(), ["as-listed", "newest-favourited", "newest-release", "by-artist", "shuffle"] as const);
+          smartOrder = oneOfFlag("--order", takesValue(), SMART_ORDERS);
         } else {
           combined["order"] = oneOfFlag("--order", takesValue(), COMBINE_ORDERS);
         }

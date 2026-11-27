@@ -189,6 +189,12 @@ describe("describeSource", () => {
     ).toBe("Combined: Road trip + Favourites (merged, shuffled)");
     expect(describeSource({ type: "follow", playlistId: qid(4), keepRemoved: true }, names)).toBe("Archive of Road trip");
     expect(
+      describeSource(
+        { type: "combined", inputs: [{ type: "playlist", playlistId: qid(4) }, { type: "favourites" }], mode: "merge", keep: "first", order: "spread", matchSongs: true },
+        names,
+      ),
+    ).toBe("Combined: Road trip + Favourites (merged, shuffled, artists apart)");
+    expect(
       describeSource({
         type: "smart",
         from: [{ type: "favourites" }],

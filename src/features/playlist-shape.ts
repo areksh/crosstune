@@ -6,8 +6,9 @@
  * those groups into the playlist as it will play:
  *
  *   - {@link orderGroups} flattens them `by-artist` (each group in turn),
- *     `take-turns` (round-robin between the groups) or `shuffle` (with an
- *     injectable random source, so a preview and the write agree);
+ *     `take-turns` (round-robin between the groups), `shuffle` (with an
+ *     injectable random source, so a preview and the write agree) or `spread`
+ *     (a shuffle with no group twice in a row where that can be done);
  *   - {@link fitToLength} trims them to at most a target length, dropping from
  *     the end of the groups in turn so each keeps its first (most popular)
  *     tracks; and
@@ -19,10 +20,11 @@
  */
 
 import { shuffle } from "./combine.js";
+import { keepApart } from "./spread.js";
 
 /** How the artists tools order the playlist. */
-export type PlaylistOrder = "by-artist" | "take-turns" | "shuffle";
-export const PLAYLIST_ORDERS: readonly PlaylistOrder[] = ["by-artist", "take-turns", "shuffle"];
+export type PlaylistOrder = "by-artist" | "take-turns" | "shuffle" | "spread";
+export const PLAYLIST_ORDERS: readonly PlaylistOrder[] = ["by-artist", "take-turns", "shuffle", "spread"];
 /** The CLI default, which keeps the order the tools always used. */
 export const DEFAULT_PLAYLIST_ORDER: PlaylistOrder = "by-artist";
 
@@ -48,6 +50,10 @@ export function orderGroups<T>(
   random: () => number = Math.random,
 ): T[] {
   const sequential = groups.flat();
+  if (order === "spread") {
+    const tagged = groups.flatMap((group, index) => group.map((item) => ({ item, index })));
+    return keepApart(shuffle(tagged, random), ({ index }) => String(index)).map(({ item }) => item);
+  }
   if (order === "shuffle") {
     return shuffle(sequential, random);
   }

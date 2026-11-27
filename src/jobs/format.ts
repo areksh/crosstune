@@ -110,6 +110,7 @@ function describeRule(rule: SmartRule): string {
   }
 }
 
+const COMBINE_ORDER_WORDS = { interleave: "taking turns", shuffle: "shuffled", spread: "shuffled, artists apart" } as const;
 const MODE_WORDS = { merge: "merged", "only-first": "only in the first", common: "in all of them" } as const;
 
 /** One line saying what fills a playlist. */
@@ -128,7 +129,7 @@ function describeSourceBody(source: SourceDef, names: ReadonlyMap<PlaylistId, st
       return `New releases: ${describeArtists(source.artists, names)}${similar}, ${describeWindow(source.window)}`;
     }
     case "combined":
-      return `Combined: ${list(source.inputs, names)} (${MODE_WORDS[source.mode]}${source.order === "sequential" ? "" : `, ${source.order === "shuffle" ? "shuffled" : "taking turns"}`})`;
+      return `Combined: ${list(source.inputs, names)} (${MODE_WORDS[source.mode]}${source.order === "sequential" ? "" : `, ${COMBINE_ORDER_WORDS[source.order]}`})`;
     case "follow":
       return `${source.keepRemoved ? "Archive of" : "Follows"} ${describeInput({ type: "playlist", playlistId: source.playlistId }, names)}`;
     case "smart":

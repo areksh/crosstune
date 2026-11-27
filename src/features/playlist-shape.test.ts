@@ -4,7 +4,9 @@ import { seededRandom } from "./combine.js";
 import {
   fitToLength,
   formatDuration,
+  isAlbumOrder,
   isPlaylistOrder,
+  PLAYLIST_ORDERS,
   orderGroups,
   parseFitMinutes,
   playsAs,
@@ -53,6 +55,25 @@ describe("orderGroups", () => {
   it("handles no groups and empty groups", () => {
     expect(orderGroups([], "take-turns")).toEqual([]);
     expect(ids(orderGroups([[], [item("x")], []], "take-turns"))).toEqual(["x"]);
+  });
+});
+
+describe("orderGroups: spread", () => {
+  it("spread keeps each group apart, and keeps every item", () => {
+    const groups = [["a1", "a2", "a3"], ["b1", "b2"], ["c1"]];
+    const out = orderGroups(groups, "spread", seededRandom(3));
+    expect([...out].sort()).toEqual(groups.flat().sort());
+    expect(out.filter((item, i) => i > 0 && out[i - 1]![0] === item[0])).toEqual([]);
+  });
+  it("spread draws from the random source it is given", () => {
+    const groups = [["a1", "a2", "a3", "a4"], ["b1", "b2", "b3", "b4"], ["c1", "c2", "c3"]];
+    expect(orderGroups(groups, "spread", seededRandom(1))).toEqual(orderGroups(groups, "spread", seededRandom(1)));
+    expect(orderGroups(groups, "spread", seededRandom(1))).not.toEqual(orderGroups(groups, "spread", seededRandom(2)));
+  });
+  it("lists spread among the playlist orders, and not among the album orders", () => {
+    expect(PLAYLIST_ORDERS).toContain("spread");
+    expect(isPlaylistOrder("spread")).toBe(true);
+    expect(isAlbumOrder("spread")).toBe(false);
   });
 });
 

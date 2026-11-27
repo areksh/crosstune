@@ -159,6 +159,19 @@ describe("validateJob", () => {
     });
   });
 
+  it("accepts order spread on a combined and on a smart source", () => {
+    const combined = validateJob(
+      rawJob({
+        source: { type: "combined", inputs: [{ type: "playlist", playlistId: qid(5) }, { type: "favourites" }], order: "spread" },
+      }),
+    );
+    expect(combined.source).toMatchObject({ order: "spread" });
+    const smart = validateJob(
+      rawJob({ source: { type: "smart", from: [{ type: "favourites" }], rules: [{ type: "quality", quality: "hires" }], order: "spread" } }),
+    );
+    expect(smart.source).toMatchObject({ order: "spread" });
+  });
+
   it("fills follow, smart and discovery defaults", () => {
     expect(validateJob(rawJob({ source: { type: "follow", playlistId: qid(9) } })).source).toEqual({
       type: "follow",

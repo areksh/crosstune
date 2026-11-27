@@ -27,6 +27,7 @@ import {
   type SameSongOptions,
 } from "./deduplicate.js";
 import { applyMove, mergeOrder, stayingIds } from "./playlist-order.js";
+import { keepApart } from "./spread.js";
 import { songKeys } from "./song-picker.js";
 import { normaliseArtistName } from "./track-filter.js";
 
@@ -363,25 +364,7 @@ export function shuffleIds(entries: readonly Entry[], random: () => number = Mat
  * another artist, unless one artist has so many left that they must go now.
  */
 export function spreadArtists(entries: readonly Entry[]): EntryId[] {
-  const left = entries.map((entry) => ({ id: entry.playlistTrackId, artist: artistKey(entry) }));
-  const counts = new Map<string, number>();
-  left.forEach(({ artist }) => counts.set(artist, (counts.get(artist) ?? 0) + 1));
-  const out: EntryId[] = [];
-  let last: string | undefined;
-  while (left.length > 0) {
-    let pressing: string | undefined;
-    for (const [artist, count] of counts) {
-      if (artist !== last && count * 2 > left.length) {
-        pressing = artist;
-      }
-    }
-    const index = left.findIndex(({ artist }) => (pressing === undefined ? artist !== last : artist === pressing));
-    const [next] = left.splice(Math.max(index, 0), 1);
-    counts.set(next!.artist, counts.get(next!.artist)! - 1);
-    last = next!.artist;
-    out.push(next!.id);
-  }
-  return out;
+  return keepApart(entries, artistKey).map((entry) => entry.playlistTrackId);
 }
 
 function artistKey(entry: Entry): string {

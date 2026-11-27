@@ -10,6 +10,7 @@ import { compareIds, shortId, type ArtistId, type PlaylistId, type TrackId } fro
 import type { Artist } from "../../services/model.js";
 import type { NeverList } from "../../features/never-list.js";
 import { fitToLength } from "../../features/playlist-shape.js";
+import { keepApart } from "../../features/spread.js";
 import {
   seedsFromPlaylist,
   walkSimilarArtists,
@@ -164,4 +165,14 @@ export function stableShuffle<T>(seed: string, items: readonly T[], idOf: (item:
     .map((item) => ({ item, rank: hashText(`${seed}:${shortId(idOf(item))}`) }))
     .sort((a, b) => a.rank - b.rank || compareIds(idOf(a.item), idOf(b.item)))
     .map(({ item }) => item);
+}
+
+/** {@link stableShuffle}, then no `keyOf` twice in a row where that can be done. */
+export function stableSpread<T>(
+  seed: string,
+  items: readonly T[],
+  idOf: (item: T) => TrackId,
+  keyOf: (item: T) => string,
+): T[] {
+  return keepApart(stableShuffle(seed, items, idOf), keyOf);
 }

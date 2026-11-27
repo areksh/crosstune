@@ -25,6 +25,7 @@ import { labelOf } from "../services/errors.js";
 import { parseId, shortId, type PlaylistId, type TrackId } from "../services/ids.js";
 import type { Playlist, Track } from "../services/model.js";
 import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
+import { keepApart, artistNameKey } from "./spread.js";
 import { findDuplicateGroups, selectKeeper, toDedupTrack, type DedupTrack } from "./deduplicate.js";
 
 /** Which songs the result keeps. */
@@ -32,8 +33,8 @@ export type CombineMode = "merge" | "only-first" | "common";
 export const COMBINE_MODES: readonly CombineMode[] = ["merge", "only-first", "common"];
 
 /** How the result is ordered. */
-export type CombineOrder = "sequential" | "interleave" | "shuffle";
-export const COMBINE_ORDERS: readonly CombineOrder[] = ["sequential", "interleave", "shuffle"];
+export type CombineOrder = "sequential" | "interleave" | "shuffle" | "spread";
+export const COMBINE_ORDERS: readonly CombineOrder[] = ["sequential", "interleave", "shuffle", "spread"];
 
 /** Which copy of a song that appears more than once is kept. */
 export type CombineKeep = "highest-quality" | "first";
@@ -300,6 +301,12 @@ function orderSongs(
   }
   if (order === "shuffle") {
     return shuffle(sequential, random);
+  }
+  if (order === "spread") {
+    return keepApart(shuffle(sequential, random), (song) => {
+      const copy = song.copies[0]!;
+      return artistNameKey(copy.track.artist, String(copy.track.id));
+    });
   }
   // Interleave: take turns between the inputs, skipping any that ran out.
   const queues: Song[][] = Array.from({ length: inputCount }, () => []);

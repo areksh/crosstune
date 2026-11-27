@@ -161,6 +161,41 @@ describe("combineTracks: order", () => {
   });
 });
 
+describe("combineTracks: spread", () => {
+  const air = (id: number, artist = "Air", extra: Partial<Track> = {}) => track(id, `T${id}`, artist, extra);
+  const a = input("A", air(1), air(2), air(3), air(4, "Moby"));
+  const b = input("B", air(5, "Beck"), air(6, "Cat Power"));
+  const adjacentAir = (order: number[], tracks: Track[]) =>
+    order.filter((id, i) => i > 0 && tracks.find((t) => t.id === id)?.artist === "Air" && tracks.find((t) => t.id === order[i - 1])?.artist === "Air");
+
+  it("spread shuffles with no artist twice in a row", () => {
+    const all = [...a.tracks, ...b.tracks];
+    const once = ids([a, b], { order: "spread", random: seededRandom(5) });
+    expect([...once].sort()).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(adjacentAir(once, all)).toEqual([]);
+    expect(ids([a, b], { order: "spread", random: seededRandom(5) })).toEqual(once);
+  });
+
+  it("spread treats the same artist on two services as one", () => {
+    const tracks = [
+      air(1, "Air", { artistId: "qobuz:1" }),
+      air(2, "AIR", { artistId: "tidal:9" }),
+      air(3, "Moby"),
+      air(4, "Beck"),
+    ];
+    for (let seed = 1; seed <= 20; seed += 1) {
+      const out = ids([input("A", ...tracks)], { order: "spread", random: seededRandom(seed) });
+      expect(adjacentAir(out, tracks)).toEqual([]);
+    }
+  });
+
+  it("spread never drops a song without an artist", () => {
+    const tracks = [air(1, "Air"), { id: 2, title: "T2" } as Track, { id: 3, title: "T3" } as Track, air(4, "Air")];
+    const out = ids([input("A", ...tracks)], { order: "spread", random: seededRandom(2) });
+    expect([...out].sort()).toEqual([1, 2, 3, 4]);
+  });
+});
+
 describe("shuffle and seededRandom", () => {
   it("does not mutate its input", () => {
     const items = [1, 2, 3];

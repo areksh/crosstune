@@ -8,12 +8,13 @@
 import type { TrackId } from "../../services/ids.js";
 import type { Track } from "../../services/model.js";
 import { decadeOf, qualityOf } from "../../features/stats.js";
+import { artistNameKey } from "../../features/spread.js";
 import { neverSpec, type NeverList } from "../../features/never-list.js";
 import { NO_FILTER, normaliseArtistName, trackExclusion, withStanding } from "../../features/track-filter.js";
 import type { ArtistRef, SmartRule, SmartSource } from "../model.js";
 import type { DesiredTrack } from "../reconcile.js";
 import { describeInput, inputLabel, readInputs, type PlaylistInputsClient } from "./combined.js";
-import { stableShuffle, type SourceResult } from "./common.js";
+import { stableShuffle, stableSpread, type SourceResult } from "./common.js";
 
 const DAY_MS = 86_400_000;
 
@@ -98,6 +99,13 @@ function order(candidates: Candidate[], def: SmartSource, jobId: string): Candid
     }
     case "shuffle":
       return stableShuffle(jobId, candidates, (candidate) => candidate.track.id);
+    case "spread":
+      return stableSpread(
+        jobId,
+        candidates,
+        (candidate) => candidate.track.id,
+        (candidate) => artistNameKey(candidate.track.artist, candidate.track.id),
+      );
   }
 }
 
