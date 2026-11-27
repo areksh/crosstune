@@ -13,16 +13,28 @@ export interface UpkeepDeps {
   warn(line: string): void;
 }
 
+/** What the caller keeps for the life of the process. */
+export interface UpkeepMemo {
+  /** Epoch milliseconds before which no backup is attempted: its state could not be saved. */
+  notBefore?: number;
+}
+
+/** How long a backup whose state could not be saved is left alone. */
+export const SAVE_RETRY_MS = 15 * 60 * 1000;
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
 /** @param jobsStatus what the job runner said: a `busy` pass leaves the backup to the one that holds the lock. */
-export async function runUpkeep(deps: UpkeepDeps, jobsStatus?: string): Promise<void> {
+export async function runUpkeep(deps: UpkeepDeps, jobsStatus?: string, memo?: UpkeepMemo): Promise<void> {
   if (jobsStatus === "busy") {
     return;
   }
   try {
+    if (memo?.notBefore !== undefined && deps.now().getTime() < memo.notBefore) {
+      return;
+    }
     const { config } = deps.config();
     if (config === undefined) {
       return;
@@ -33,10 +45,21 @@ export async function runUpkeep(deps: UpkeepDeps, jobsStatus?: string): Promise<
       return;
     }
     const outcome = await deps.run(config);
+    try {
+      deps.state.save({ ...before, backup: afterRun(before.backup, config, outcome, now) });
+      if (memo !== undefined) {
+        delete memo.notBefore;
+      }
+    } catch (error) {
+      if (memo === undefined) {
+        throw error;
+      }
+      memo.notBefore = now.getTime() + SAVE_RETRY_MS;
+      deps.warn(`Backup: its state could not be saved (${messageOf(error)}); not trying again for 15 minutes.`);
+    }
     for (const line of describeOutcome(outcome)) {
       deps.log(`Backup: ${line}`);
     }
-    deps.state.save({ ...before, backup: afterRun(before.backup, config, outcome, now) });
   } catch (error) {
     try {
       deps.warn(`Backup skipped: ${messageOf(error)}`);

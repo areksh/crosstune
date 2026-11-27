@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { BackupConfig, BackupOutcome, UpkeepState } from "./model.js";
 import { withUnconnected } from "./unconnected.js";
-import { runUpkeep, type UpkeepDeps } from "./upkeep.js";
+import { runUpkeep, SAVE_RETRY_MS, type UpkeepDeps, type UpkeepMemo } from "./upkeep.js";
 
 const NOW = new Date("2026-11-27T06:00:00.000Z");
 const CONFIG: BackupConfig = { directory: "/b", keep: 14, schedule: { every: "day", at: "04:00" } };
@@ -93,6 +93,51 @@ describe("runUpkeep", () => {
     expect(saved?.failures).toBe(1);
     expect(new Date(saved?.nextRunAt ?? "").getTime()).toBeLessThan(new Date("2026-11-28T04:00:00.000Z").getTime());
     expect(new Date(saved?.nextRunAt ?? "").getTime()).toBeGreaterThan(NOW.getTime());
+  });
+});
+
+describe("runUpkeep after a failed save", () => {
+  it("saves before logging, so a throwing log prevents nothing", async () => {
+    const deps = setup({ log: vi.fn(() => { throw new Error("log broke"); }) });
+    await expect(runUpkeep(deps)).resolves.toBeUndefined();
+    expect(deps.state.save).toHaveBeenCalledTimes(1);
+    expect(deps.state.save.mock.calls[0]?.[0]).toMatchObject({ backup: { failures: 0, nextRunAt: "2026-11-28T04:00:00.000Z" } });
+  });
+
+  it("with a memo, does not try again for 15 minutes, and warns once", async () => {
+    let clock = NOW.getTime();
+    const deps = setup({ now: () => new Date(clock) });
+    deps.state.save.mockImplementation(() => {
+      throw new Error("read-only");
+    });
+    const memo: UpkeepMemo = {};
+    for (let i = 0; i < 3; i += 1) {
+      await runUpkeep(deps, undefined, memo);
+      clock += 60_000;
+    }
+    expect(deps.run).toHaveBeenCalledTimes(1);
+    expect(deps.warn).toHaveBeenCalledTimes(1);
+    expect(deps.warn).toHaveBeenCalledWith("Backup: its state could not be saved (read-only); not trying again for 15 minutes.");
+    clock = NOW.getTime() + SAVE_RETRY_MS + 60_000;
+    await runUpkeep(deps, undefined, memo);
+    expect(deps.run).toHaveBeenCalledTimes(2);
+  });
+
+  it("a successful save clears the memo", async () => {
+    const deps = setup();
+    const memo: UpkeepMemo = { notBefore: NOW.getTime() - 1 };
+    await runUpkeep(deps, undefined, memo);
+    expect(memo.notBefore).toBeUndefined();
+  });
+
+  it("without a memo, a failing save is retried at every call", async () => {
+    const deps = setup();
+    deps.state.save.mockImplementation(() => {
+      throw new Error("read-only");
+    });
+    await runUpkeep(deps);
+    await runUpkeep(deps);
+    expect(deps.run).toHaveBeenCalledTimes(2);
   });
 });
 

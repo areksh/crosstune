@@ -475,7 +475,7 @@ import { afterRun, describeOutcome } from "./backup/plan.js";
 import type { ExportClient } from "./features/import-export.js";
 import { runBackup } from "./backup/run.js";
 import { withUnconnected } from "./backup/unconnected.js";
-import { runUpkeep } from "./backup/upkeep.js";
+import { runUpkeep, type UpkeepMemo } from "./backup/upkeep.js";
 import { fileBackupFiles } from "./cli/backup-files.js";
 import { fileUpkeepState } from "./cli/upkeep-store.js";
 import { describeSchedule } from "./jobs/format.js";
@@ -1590,10 +1590,14 @@ async function runScheduledPass(
       warn: (line) => logger.warn(line),
     },
     summary.status,
+    upkeepMemo,
   );
   await notifyAfterPass(() => passFacts(summary, linksRun, links, accounts), notifyDeps(), summary.status);
   return summary;
 }
+
+/** Kept for the life of the process: a backup whose state cannot be saved is not retried every minute. */
+const upkeepMemo: UpkeepMemo = {};
 
 /** The backup settings, read at each use (a throw: an unreadable settings.json). */
 function readBackupSettings(): { config?: BackupConfig; problems: string[] } {
