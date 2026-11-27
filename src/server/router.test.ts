@@ -2748,6 +2748,58 @@ describe("split routes", () => {
     expect(res.status).toBe(200);
   });
 
+  it("names the parts of a playlist the library does not list after the playlist", async () => {
+    const res = await handleApi(
+      request("POST", "/api/split/resolve", { source, by: { way: "decade" } }),
+      deps({
+        service: splitService({
+          getUserPlaylists: vi.fn(async () => [] as Playlist[]),
+          getPlaylist: vi.fn(async (id: number): Promise<Playlist> => ({ id, name: "Shared Mix" })),
+        }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect((res.body as { parts: { name: string }[] }).parts.map((p) => p.name)).toEqual([
+      "Shared Mix: 1990s",
+      "Shared Mix: 2000s",
+    ]);
+  });
+
+  it("says which part's name it refuses, and why", async () => {
+    const createPlaylist = vi.fn(async (name: string) => ({ id: qid(1), name }));
+    const d = deps({ service: service({ createPlaylist }) });
+    const long = `${"Long name ".repeat(4)}and then some more${"!".repeat(200)}`;
+    const tooLong = await handleApi(
+      request("POST", "/api/split/commit", { parts: [{ name: "Fine", trackIds: [qid(1)] }, { name: long, trackIds: [qid(2)] }] }),
+      d,
+    );
+    expect(tooLong.status).toBe(400);
+    expect(tooLong.body).toEqual({
+      error: `"${long.slice(0, 40)}…" is too long: a playlist's name can have at most 200 characters.`,
+    });
+    const empty = await handleApi(request("POST", "/api/split/commit", { parts: [{ name: "  ", trackIds: [qid(1)] }] }), d);
+    expect(empty.status).toBe(400);
+    expect(empty.body).toEqual({ error: "Every playlist needs a name." });
+    expect(createPlaylist).not.toHaveBeenCalled();
+  });
+
+  it("refuses songs all of another service than the one the request is on, making nothing", async () => {
+    const createPlaylist = vi.fn(async (name: string) => ({ id: qid(1), name }));
+    // As hub.scoped gives the route: a service that knows its name.
+    const named = { ...service({ createPlaylist }), name: "qobuz" as const };
+    const res = await handleApi(
+      request("POST", "/api/split/commit", {
+        parts: [
+          { name: "A", trackIds: ["tidal:5", "tidal:6"] },
+          { name: "B", trackIds: ["tidal:7"] },
+        ],
+      }),
+      deps({ service: named }),
+    );
+    expect(res.status).toBe(400);
+    expect(createPlaylist).not.toHaveBeenCalled();
+  });
+
   it("commits the parts as one history entry called Split", async () => {
     const { journal, account, deps: d } = historyDeps();
     const res = await handleApi(

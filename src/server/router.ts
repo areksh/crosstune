@@ -142,6 +142,7 @@ import {
   SPLIT_WAYS,
   commitSplit,
   planSplit,
+  readSplitSource,
   type SplitBy,
   type SplitChoice,
 } from "../features/split.js";
@@ -2073,7 +2074,7 @@ async function splitResolve(body: unknown, deps: ApiDeps): Promise<ApiResponse> 
   if (template !== undefined && typeof template !== "string") {
     return { status: 400, body: { error: "template must be a string" } };
   }
-  const library = await collectLibrary(deps.service, parsed);
+  const library = await readSplitSource(deps.service, parsed);
   try {
     return { status: 200, body: planSplit(library, by.value, template) };
   } catch (error) {
@@ -2139,8 +2140,12 @@ async function splitCommit(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
   const services = new Set<string>();
   for (const part of raw) {
     const name = isRecord(part) && typeof part["name"] === "string" ? part["name"].trim() : "";
-    if (name.length === 0 || name.length > 200) {
-      return bad("each part needs a name of 1 to 200 characters");
+    if (name.length === 0) {
+      return bad("Every playlist needs a name.");
+    }
+    if (name.length > 200) {
+      const shown = name.length > 40 ? `${name.slice(0, 40)}…` : name;
+      return bad(`"${shown}" is too long: a playlist's name can have at most 200 characters.`);
     }
     const given = isRecord(part) ? part["trackIds"] : undefined;
     if (!Array.isArray(given) || given.length === 0) {

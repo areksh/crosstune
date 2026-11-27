@@ -7,8 +7,8 @@ import {
   planSplit,
   resolveSplit,
   type SplitPlan,
+  type SplitSourceClient,
 } from "./split.js";
-import type { StatsClient } from "./stats.js";
 
 function t(id: number, extra: Partial<Track> = {}): Track {
   return { id, title: `T${id}`, ...extra } as unknown as Track;
@@ -139,7 +139,7 @@ describe("planSplit", () => {
     expect(none.note).toBe("These songs do not say when they were added.");
   });
 
-  it("splits by quality, leaving out empty classes", () => {
+  it("splits by quality from the bit depth and rate, leaving out empty classes", () => {
     const plan = planSplit(
       lib("X", t(1, { bitDepth: 16, samplingRate: 44.1 }), t(2, { bitDepth: 24, samplingRate: 96 }), t(3, { bitDepth: 24 })),
       { way: "quality" },
@@ -148,8 +148,51 @@ describe("planSplit", () => {
       ["Hi-res", [2, 3]],
       ["CD quality", [1]],
     ]);
-    const other = planSplit(lib("X", t(1), t(2, { bitDepth: 16 })), { way: "quality" });
-    expect(other.parts.map((p) => p.label)).toEqual(["CD quality", "Other quality"]);
+    expect(plan.unknown).toBe(0);
+  });
+
+  it("splits by quality from the service's tier when that is all it says (TIDAL)", () => {
+    const plan = planSplit(
+      lib("X", t(1, { quality: "hires" }), t(2, { quality: "lossless" }), t(3, { quality: "lossy" }), t(4, { quality: "hires" })),
+      { way: "quality" },
+    );
+    expect(parts(plan)).toEqual([
+      ["Hi-res", [1, 4]],
+      ["CD quality", [2]],
+      ["Other quality", [3]],
+    ]);
+    expect(plan.unknown).toBe(0);
+    expect(plan.note).toBeUndefined();
+  });
+
+  it("puts songs of unknown quality last, the bit depth and rate winning over the tier", () => {
+    const plan = planSplit(
+      lib(
+        "X",
+        t(1, { bitDepth: 24, samplingRate: 96 }),
+        t(2, { quality: "lossless" }),
+        t(3),
+        t(4, { quality: "lossy" }),
+        t(5, { bitDepth: 16, samplingRate: 44.1, quality: "hires" }),
+        t(6, { hires: true }),
+      ),
+      { way: "quality" },
+    );
+    expect(parts(plan)).toEqual([
+      ["Hi-res", [1, 6]],
+      ["CD quality", [2, 5]],
+      ["Other quality", [4]],
+      ["Unknown quality", [3]],
+    ]);
+    expect(plan.unknown).toBe(1);
+    expect(plan.parts.map((p) => p.key)).toEqual(["quality:hires", "quality:cd", "quality:other", "unknown"]);
+  });
+
+  it("makes nothing by quality when no song says what quality it is (Spotify)", () => {
+    const plan = planSplit(lib("X", t(1), t(2), t(3)), { way: "quality" });
+    expect(plan.parts).toEqual([]);
+    expect(plan.unknown).toBe(0);
+    expect(plan.note).toBe("None of these songs says what quality it is: not every service tells.");
   });
 
   it("cuts parts of at most N minutes, in order", () => {
@@ -214,6 +257,66 @@ describe("planSplit", () => {
     expect(keys).toEqual(["artist:air", "artist:can", "rest"]);
   });
 
+  const everyWay = [
+    { way: "decade" },
+    { way: "genre" },
+    { way: "artist", top: 10, rest: true },
+    { way: "artist", top: 1, rest: false },
+    { way: "year-added" },
+    { way: "quality" },
+    { way: "length", minutes: 60 },
+    { way: "count", tracks: 2 },
+  ] as const;
+
+  function song(id: number, extra: Partial<Track> = {}): Track {
+    return t(id, {
+      releaseDate: "1990-01-01",
+      genre: "Jazz",
+      artist: id % 2 === 0 ? "Air" : "Can",
+      addedAt: "2020-01-01",
+      bitDepth: 16,
+      samplingRate: 44.1,
+      duration: 200,
+      ...extra,
+    });
+  }
+
+  it.each(everyWay)("leaves local files out of a split %j, keeping episodes and videos", (by) => {
+    const plan = planSplit(
+      lib("X", song(1), song(2, { other: "local" }), song(3, { other: "episode" }), song(4), song(5, { other: "video" }), song(6, { other: "local" })),
+      by,
+    );
+    const placed = plan.parts.flatMap((p) => p.trackIds as unknown as number[]);
+    expect(placed).not.toContain(2);
+    expect(placed).not.toContain(6);
+    expect(placed).toContain(3);
+    expect(placed).toContain(5);
+    expect(plan.notCopied).toBe(2);
+  });
+
+  it("counts no local files where there are none, and no song left out for one", () => {
+    expect(planSplit(lib("X", song(1), song(2)), { way: "decade" }).notCopied).toBe(0);
+    const plan = planSplit(lib("X", song(1), song(2), song(4), song(3, { other: "local" })), { way: "artist", top: 1, rest: false });
+    expect(plan.parts.map((p) => [p.label, p.count])).toEqual([["Air", 2]]);
+    expect(plan.leftOut).toBe(1);
+    expect(plan.notCopied).toBe(1);
+  });
+
+  it("gives no parts for a source of only local files", () => {
+    const plan = planSplit(lib("X", song(1, { other: "local" }), song(2, { other: "local" })), { way: "decade" });
+    expect(plan.parts).toEqual([]);
+    expect(plan.notCopied).toBe(2);
+  });
+
+  it("does not expand a placeholder in the source's own name", () => {
+    const plan = planSplit(lib("Mix {n} of {part}", t(1, { releaseDate: "1990" }), t(2, { releaseDate: "2001" })), {
+      way: "decade",
+    });
+    expect(plan.parts.map((p) => p.name)).toEqual(["Mix {n} of {part}: 1990s", "Mix {n} of {part}: 2000s"]);
+    const numbered = planSplit(lib("{name} {part}", t(1, { releaseDate: "1990" })), { way: "decade" }, "{n}. {name}");
+    expect(numbered.parts.map((p) => p.name)).toEqual(["1. {name} {part}"]);
+  });
+
   it("gives no parts for an empty source", () => {
     const plan = planSplit(lib("X"), { way: "decade" });
     expect(plan.parts).toEqual([]);
@@ -222,12 +325,13 @@ describe("planSplit", () => {
 });
 
 describe("resolveSplit", () => {
-  function client(): StatsClient {
+  function client() {
     return {
       getFavoriteTracks: vi.fn(async () => [t(1, { releaseDate: "1990" }), t(2, { releaseDate: "2005" })]),
       getPlaylistTracks: vi.fn(async () => [t(3, { releaseDate: "1980" }), t(4, { releaseDate: "1985" })]),
       getUserPlaylists: vi.fn(async () => [{ id: 7, name: "Road Trip" }] as never),
-    };
+      getPlaylist: vi.fn(async () => ({ id: 7, name: "Road Trip" }) as never),
+    } satisfies SplitSourceClient;
   }
 
   it("reads a playlist and names the parts after it", async () => {
@@ -236,6 +340,29 @@ describe("resolveSplit", () => {
     expect(c.getPlaylistTracks).toHaveBeenCalledWith(7);
     expect(plan.source).toBe("Road Trip");
     expect(plan.parts.map((p) => p.name)).toEqual(["Road Trip: 1980s"]);
+  });
+
+  it("names a playlist that is not in the library by asking for it", async () => {
+    const c = { ...client(), getUserPlaylists: vi.fn(async () => [] as never), getPlaylist: vi.fn(async () => ({ id: 7, name: "Shared Mix" }) as never) };
+    const plan = await resolveSplit(c, { type: "playlist", playlistId: "qobuz:7" as never }, { way: "decade" });
+    expect(c.getPlaylist).toHaveBeenCalledWith("qobuz:7");
+    expect(plan.source).toBe("Shared Mix");
+    expect(plan.parts.map((p) => p.name)).toEqual(["Shared Mix: 1980s"]);
+  });
+
+  it("keeps the fallback name when asking for an unlisted playlist fails, and does not ask for a listed one", async () => {
+    const c = {
+      ...client(),
+      getUserPlaylists: vi.fn(async () => [] as never),
+      getPlaylist: vi.fn(async () => {
+        throw new Error("not found");
+      }),
+    };
+    const plan = await resolveSplit(c, { type: "playlist", playlistId: "qobuz:7" as never }, { way: "decade" });
+    expect(plan.source).toBe("Playlist 7");
+    const listed = client();
+    await resolveSplit(listed, { type: "playlist", playlistId: 7 as never }, { way: "decade" });
+    expect(listed.getPlaylist).not.toHaveBeenCalled();
   });
 
   it("reads the favourites", async () => {
@@ -317,7 +444,7 @@ describe("commitSplit", () => {
       { name: "B", trackIds: ["qobuz:2"] },
       { name: "C", trackIds: ["tidal:3"] },
     ];
-    await expect(commitSplit(w as never, choices as never)).rejects.toThrow();
+    await expect(commitSplit(w as never, choices as never)).rejects.toThrow("tidal:3 is not on Qobuz");
     expect(w.createPlaylist).not.toHaveBeenCalled();
   });
 
@@ -351,14 +478,36 @@ it("formatSplit lists the parts, the unknown count and the note", () => {
     { way: "decade" },
   );
   expect(formatSplit(plan)).toBe(
-    ["  X: 1990s  2 songs, 1:05", "  X: Unknown decade  1 songs, 0:04", "1 songs have no decade."].join("\n"),
+    [
+      "  X: 1990s  2 songs, 1:05",
+      "  X: Unknown decade  1 song, 0:04",
+      "1 song has no decade and is in the last playlist.",
+    ].join("\n"),
   );
+  const two = planSplit(lib("X", t(1, { releaseDate: "1990" }), t(2), t(3)), { way: "decade" });
+  expect(formatSplit(two)).toContain("2 songs have no decade and are in the last playlist.");
+  const quality = planSplit(lib("X", t(1, { quality: "hires" }), t(2)), { way: "quality" });
+  expect(formatSplit(quality)).toContain("1 song has no known quality and is in the last playlist.");
   const one = planSplit(lib("X", t(1, { releaseDate: "1990" })), { way: "decade" });
   const left = planSplit(lib("X", t(1, { artist: "Air" }), t(2, { artist: "Can" })), {
     way: "artist",
     top: 1,
     rest: false,
   });
-  expect(formatSplit(left)).toContain("1 songs by other artists are left out.");
+  expect(formatSplit(left)).toContain("1 song by another artist, or none, is left out.");
+  const lefts = planSplit(lib("X", t(1, { artist: "Air" }), t(2, { artist: "Can" }), t(3)), {
+    way: "artist",
+    top: 1,
+    rest: false,
+  });
+  expect(formatSplit(lefts)).toContain("2 songs by other artists, or none, are left out.");
   expect(formatSplit(one)).toContain("Everything would go into one playlist.");
+});
+
+it("formatSplit counts the local files left out", () => {
+  const one = planSplit(lib("X", t(1, { releaseDate: "1990" }), t(2, { other: "local" })), { way: "decade" });
+  expect(formatSplit(one).split("\n")).toContain("1 local file is left out: it cannot be added to a playlist.");
+  const two = planSplit(lib("X", t(1, { other: "local" }), t(2, { other: "local" })), { way: "decade" });
+  expect(formatSplit(two)).toBe("2 local files are left out: they cannot be added to a playlist.");
+  expect(formatSplit(planSplit(lib("X", t(1, { releaseDate: "1990" })), { way: "decade" }))).not.toContain("local");
 });

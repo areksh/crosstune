@@ -6,10 +6,11 @@
  * they were added, quality, or into runs of a length or a song count, and
  * writes nothing. {@link commitSplit} makes the playlists. The source is only
  * read; within a part the songs keep the source's order, repeats included.
+ * Local files are left out of every split: no service adds them to a playlist.
  */
 
-import { checkAllOn, type PlaylistId, type TrackId } from "../services/ids.js";
-import type { Track } from "../services/model.js";
+import { checkAllOn, shortId, type PlaylistId, type TrackId } from "../services/ids.js";
+import type { Playlist, Track } from "../services/model.js";
 import type { PlaylistWriterClient } from "./playlist-from-artists.js";
 import {
   collectLibrary,
@@ -59,6 +60,8 @@ export interface SplitPlan {
   unknown: number;
   /** Songs in no part: by other artists, when the artist split has no "Other artists" part. */
   leftOut: number;
+  /** Local files, left out of every part: they cannot be added to a playlist. */
+  notCopied: number;
   /** Why there is nothing worth making, when so. */
   note?: string;
 }
@@ -121,11 +124,30 @@ function cut(tracks: readonly Track[], weight: (track: Track) => number, limit: 
   return runs;
 }
 
-const QUALITY_LABELS = [
-  ["hires", "Hi-res"],
-  ["cd", "CD quality"],
-  ["unknown", "Other quality"],
-] as const;
+const QUALITY_LABELS = { hires: "Hi-res", cd: "CD quality", other: "Other quality" } as const;
+type SplitQuality = keyof typeof QUALITY_LABELS;
+
+/**
+ * A song's quality for a split: from its bit depth and rate where known (as
+ * {@link qualityOf}), else from the service's tier (TIDAL says only that);
+ * undefined when it says neither (Spotify).
+ */
+function splitQualityOf(track: Track): SplitQuality | undefined {
+  const known = qualityOf(track);
+  if (known !== "unknown") {
+    return known;
+  }
+  switch (track.quality) {
+    case "hires":
+      return "hires";
+    case "lossless":
+      return "cd";
+    case "lossy":
+      return "other";
+    default:
+      return undefined;
+  }
+}
 
 function yearAdded(track: Track): string | undefined {
   const year = (track.addedAt ?? track.favouritedAt)?.slice(0, 4);
@@ -190,12 +212,19 @@ function groupBy(tracks: readonly Track[], by: SplitBy): Grouped {
       };
     }
     case "quality": {
-      const groups = QUALITY_LABELS.map(([cls, label]) => ({
-        key: `quality:${cls}`,
-        label,
-        tracks: tracks.filter((track) => qualityOf(track) === cls),
-      })).filter((g) => g.tracks.length > 0);
-      return { groups };
+      const { groups, unplaced } = group(tracks, (track) => {
+        const cls = splitQualityOf(track);
+        return cls === undefined ? undefined : { key: `quality:${cls}`, label: QUALITY_LABELS[cls] };
+      });
+      if (groups.length === 0) {
+        return {
+          groups: [],
+          ...(tracks.length > 0 && { note: "None of these songs says what quality it is: not every service tells." }),
+        };
+      }
+      const order = Object.values(QUALITY_LABELS) as string[];
+      groups.sort((a, b) => order.indexOf(a.label) - order.indexOf(b.label));
+      return { groups: withUnknown(groups, unplaced, "Unknown quality") };
     }
     case "length":
       return { groups: cut(tracks, seconds, by.minutes * 60) };
@@ -251,7 +280,8 @@ export function planSplit(
 ): SplitPlan {
   checkTemplate(template);
   checkBy(by);
-  const { groups, note } = groupBy(library.tracks, by);
+  const tracks = library.tracks.filter((track) => track.other !== "local");
+  const { groups, note } = groupBy(tracks, by);
   if (groups.length > MAX_PARTS) {
     throw tooMany(groups.length);
   }
@@ -279,19 +309,48 @@ export function planSplit(
     by,
     parts,
     unknown,
-    leftOut: by.way === "artist" ? library.tracks.length - parts.reduce((sum, p) => sum + p.count, 0) : 0,
+    leftOut: by.way === "artist" ? tracks.length - parts.reduce((sum, p) => sum + p.count, 0) : 0,
+    notCopied: library.tracks.length - tracks.length,
     ...(finalNote !== undefined && { note: finalNote }),
   };
 }
 
+export interface SplitSourceClient extends StatsClient {
+  getPlaylist(playlistId: PlaylistId): Promise<Playlist>;
+}
+
+export type SplitSource = Exclude<StatsSource, { type: "everything" }>;
+
+/**
+ * Read a source's songs and its name. A playlist the library does not list (a
+ * link to someone else's) is asked for by its id, so that its parts are named
+ * after it; if that fails, it keeps the name made from its id.
+ */
+export async function readSplitSource(
+  client: SplitSourceClient,
+  source: SplitSource,
+): Promise<Pick<Library, "label" | "tracks">> {
+  const library = await collectLibrary(client, source);
+  // collectLibrary's name for a playlist that getUserPlaylists does not list.
+  if (source.type !== "playlist" || library.label !== `Playlist ${shortId(source.playlistId)}`) {
+    return library;
+  }
+  try {
+    const name = (await client.getPlaylist(source.playlistId)).name.trim();
+    return name === "" ? library : { ...library, label: name };
+  } catch {
+    return library;
+  }
+}
+
 /** Read a source and plan its split. Writes nothing. */
 export async function resolveSplit(
-  client: StatsClient,
-  source: Exclude<StatsSource, { type: "everything" }>,
+  client: SplitSourceClient,
+  source: SplitSource,
   by: SplitBy,
   template?: string,
 ): Promise<SplitPlan> {
-  return planSplit(await collectLibrary(client, source), by, template);
+  return planSplit(await readSplitSource(client, source), by, template);
 }
 
 export interface SplitChoice {
@@ -356,15 +415,43 @@ function clock(totalSeconds: number): string {
   return `${hours}:${String(minutes).padStart(2, "0")}`;
 }
 
+/** "1 song", "2 songs", "1,240 songs" (as the CLI's `count`, which this layer may not import). */
+function count(n: number, noun: string, plural = `${noun}s`): string {
+  return `${n.toLocaleString("en-GB")} ${n === 1 ? noun : plural}`;
+}
+
+/** Songs that went to the last, "Unknown ..." playlist (the CLI and the page). */
+export function unknownText(by: SplitBy, n: number): string {
+  const what =
+    by.way === "decade" ? "decade" : by.way === "genre" ? "genre" : by.way === "quality" ? "known quality" : "year";
+  return `${count(n, "song")} ${n === 1 ? "has" : "have"} no ${what} and ${n === 1 ? "is" : "are"} in the last playlist.`;
+}
+
+/** Songs in no part, by an artist outside the top ones or by none. */
+export function leftOutText(n: number): string {
+  return n === 1
+    ? "1 song by another artist, or none, is left out."
+    : `${count(n, "song")} by other artists, or none, are left out.`;
+}
+
+/** Local files, in no part. */
+export function notCopiedText(n: number): string {
+  return n === 1
+    ? "1 local file is left out: it cannot be added to a playlist."
+    : `${count(n, "local file")} are left out: they cannot be added to a playlist.`;
+}
+
 /** The CLI's report of a plan. */
 export function formatSplit(plan: SplitPlan): string {
-  const lines = plan.parts.map((p) => `  ${p.name}  ${p.count} songs, ${clock(p.seconds)}`);
+  const lines = plan.parts.map((p) => `  ${p.name}  ${count(p.count, "song")}, ${clock(p.seconds)}`);
   if (plan.leftOut > 0) {
-    lines.push(`${plan.leftOut} songs by other artists are left out.`);
+    lines.push(leftOutText(plan.leftOut));
   }
   if (plan.unknown > 0) {
-    const what = plan.by.way === "decade" ? "decade" : plan.by.way === "genre" ? "genre" : "year";
-    lines.push(`${plan.unknown} songs have no ${what}.`);
+    lines.push(unknownText(plan.by, plan.unknown));
+  }
+  if (plan.notCopied > 0) {
+    lines.push(notCopiedText(plan.notCopied));
   }
   if (plan.note !== undefined) {
     lines.push(plan.note);

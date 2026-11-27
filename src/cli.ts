@@ -2862,11 +2862,15 @@ function planSplitCommand(argv: string[]): (client: MusicService) => Promise<voi
     output.assign({ plan, applied: false });
     const parts = plan.parts.length;
     if (parts === 0) {
-      logger.info(plan.note ?? "Nothing to split.");
+      // formatSplit has printed the note, when there is one.
+      if (plan.note === undefined) {
+        logger.info("Nothing to split.");
+      }
       return;
     }
     if (!args.apply) {
-      logger.info(`\n(dry run -- pass --apply to create these ${parts} playlists)`);
+      const flags = parts > CONFIRM_PARTS ? "--apply --yes" : "--apply";
+      logger.info(`\n(dry run -- pass ${flags} to create these ${parts} playlists)`);
       return;
     }
     if (parts > CONFIRM_PARTS && !args.yes) {
@@ -2877,6 +2881,9 @@ function planSplitCommand(argv: string[]): (client: MusicService) => Promise<voi
     const result = await commitSplit(client, plan.parts, { isPublic: args.isPublic });
     output.assign({ applied: true, result });
     logger.info(`\nCreated ${count(result.made.length, "playlist")}.`);
+    for (const made of result.made) {
+      logger.info(`  "${made.name}" (id ${shortId(made.playlistId)}), ${count(made.count, "song")}`);
+    }
     for (const failure of result.failed) {
       logger.error(
         failure.playlistId === undefined
@@ -2885,6 +2892,7 @@ function planSplitCommand(argv: string[]): (client: MusicService) => Promise<voi
       );
     }
     if (result.failed.length > 0) {
+      logger.error("Running this again would make every playlist again; to start over, undo this first: crosstune undo --apply");
       process.exitCode = 1;
     }
   };
