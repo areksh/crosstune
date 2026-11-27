@@ -500,7 +500,8 @@ import { runBackup, type ServiceToBackUp } from "./backup/run.js";
 import { withUnconnected } from "./backup/unconnected.js";
 import { backUpNow as backUpNowWith, onceWarnedConfig, runUpkeep, type UpkeepMemo } from "./backup/upkeep.js";
 import { fileBackupFiles } from "./cli/backup-files.js";
-import { leaveHeartbeat } from "./backup/heartbeat.js";
+import { fileLastPass } from "./cli/last-pass-store.js";
+import { leaveHeartbeat } from "./jobs/heartbeat.js";
 import { fileUpkeepState } from "./cli/upkeep-store.js";
 import { describeSchedule } from "./jobs/format.js";
 import { attentionOf, digestOf, formatDigest } from "./jobs/digest.js";
@@ -1602,14 +1603,18 @@ function linkConnect(connections: Connections): LinkConnect {
 
 /** What a run of the due links did, for whoever wants to tell of it. */
 interface LinksRun {
+  /** How many links are enabled, as the run read them. */
+  enabled: number;
   reports: JobRunReport[];
   blocked: NonNullable<LinksSummary["blocked"]>[];
 }
 
 /** Sync the links that are due; conflicts are reported and leave a non-zero exit. */
 async function runLinksNow(links: LinksService, options: { all?: boolean; exitCode?: boolean } = {}): Promise<LinksRun> {
-  const ran: LinksRun = { reports: [], blocked: [] };
-  for (const view of links.list().links) {
+  const ran: LinksRun = { enabled: 0, reports: [], blocked: [] };
+  const listed = links.list().links;
+  ran.enabled = listed.filter((view) => view.link.enabled).length;
+  for (const view of listed) {
     const due =
       view.link.enabled &&
       view.state.paused === undefined &&
@@ -1652,7 +1657,22 @@ async function runScheduledPass(
   accounts: Accounts,
   options: { exitCode?: boolean; afterJobs?: (summary: RunSummary) => void },
 ): Promise<RunSummary> {
-  const summary = await runDue(deps, new Date());
+  // What the jobs file held, as `runDue` read it: for the heartbeat, which is left only when something is scheduled.
+  let enabledJobs = 0;
+  const summary = await runDue(
+    {
+      ...deps,
+      jobs: {
+        ...deps.jobs,
+        load: () => {
+          const loaded = deps.jobs.load();
+          enabledJobs = loaded.file.jobs.filter((job) => job.enabled).length;
+          return loaded;
+        },
+      },
+    },
+    new Date(),
+  );
   options.afterJobs?.(summary);
   const linksRun = await runLinksNow(links, options.exitCode === false ? { exitCode: false } : {});
   await runUpkeep(
@@ -1668,8 +1688,22 @@ async function runScheduledPass(
     upkeepMemo,
   );
   await notifyAfterPass(() => passFacts(summary, linksRun, links, accounts), notifyDeps(links, accounts), summary.status);
-  leaveHeartbeat(fileUpkeepState(configDir()), new Date(), summary.status, (line) => logger.warn(line));
+  leaveHeartbeat(
+    fileLastPass(configDir()),
+    new Date(),
+    { status: summary.status, scheduled: enabledJobs > 0 || linksRun.enabled > 0 || backupIsSet() },
+    (line) => logger.warn(line),
+  );
   return summary;
+}
+
+/** Whether a scheduled backup is set: the settings file is the one thing an idle pass may read (ADR-0020). */
+function backupIsSet(): boolean {
+  try {
+    return readScheduledBackupSettings().config !== undefined;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -1825,7 +1859,7 @@ function passFacts(jobs: RunSummary, linksRun: LinksRun, links: LinksService, ac
  */
 function standingAttention(accounts: Accounts, links: LinksService): string[] {
   const idle: RunSummary = { status: "nothing-due", reports: [], invalid: [] };
-  return attentionOf(noticesOf(passFacts(idle, { reports: [], blocked: [] }, links, accounts)));
+  return attentionOf(noticesOf(passFacts(idle, { enabled: 0, reports: [], blocked: [] }, links, accounts)));
 }
 
 /** The scheduled backup's failures in a row, whole and per service; nothing when none is set up or the state cannot be read. */
