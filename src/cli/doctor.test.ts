@@ -151,6 +151,12 @@ describe("checkBundle", () => {
     expect(result.label).toBe("Qobuz web player");
     expect(result.fix !== undefined).toBe(status === "fail");
   });
+  it("says only what a fresh read proves: the web player could be read, with the cache's age", () => {
+    expect(checkBundle({ fresh: "ok", cachedAt: new Date(NOW.getTime() - 3 * DAY).toISOString() }, NOW, true).detail).toBe(
+      "Qobuz's web player could be read (cached 3 days ago).",
+    );
+    expect(checkBundle({ fresh: "ok" }, NOW, true).detail).toBe("Qobuz's web player could be read.");
+  });
   it("shortens the problem to one line", () => {
     const result = checkBundle({ fresh: "failed", problem: "bad\nthing https://x.example/a?token=abc" }, NOW, true);
     expect(result.detail).not.toContain("\n");

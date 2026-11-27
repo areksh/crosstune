@@ -33,7 +33,7 @@ export type Listening = { ok: true } | { ok: false; problem: string };
 export interface SignInListener {
   listen(): Promise<Listening>;
   close(): void;
-  /** Whether the port is held now. */
+  /** Whether the port is held now, or being bound. */
   listening(): boolean;
   /** The next sign-in to come back, whether it worked or not. */
   nextResult(): Promise<SignInResult>;
@@ -134,7 +134,7 @@ export function signInListener(options: {
 
   return {
     close,
-    listening: () => server !== undefined,
+    listening: () => server !== undefined || binding !== undefined,
     listen: async () => {
       expireLater();
       if (server !== undefined) {

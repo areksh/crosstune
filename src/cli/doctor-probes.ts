@@ -114,7 +114,7 @@ function isMissing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === "ENOENT";
 }
 
-/** Run `check` over a guarded read, 0 (or the fallback) when it throws. */
+/** What `read` gives, or `fallback` when it throws. */
 function guarded<T>(fallback: T, read: () => T): T {
   try {
     return read();

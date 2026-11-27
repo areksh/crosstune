@@ -227,7 +227,8 @@ export function checkBundle(
   const age = Number.isFinite(cached) && cached <= now.getTime() ? `, saved ${ago(now.getTime() - cached)}` : "";
   switch (answer.fresh) {
     case "ok":
-      return { id, label, status: "ok", detail: `It was read afresh${age}.` };
+      // A read of the page and its bundle; not proof that Qobuz accepts its secrets.
+      return { id, label, status: "ok", detail: `Qobuz's web player could be read${age === "" ? "" : ` (cached ${age.slice(", saved ".length)})`}.` };
     case "skipped":
       return { id, label, status: "skip", detail: `Not read afresh${age}.` };
     case "failed":

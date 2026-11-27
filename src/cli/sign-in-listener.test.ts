@@ -49,7 +49,9 @@ describe("signInListener", () => {
   it("says whether it holds the port", async () => {
     const { listener } = await setup();
     expect(listener.listening()).toBe(false);
-    await listener.listen();
+    const binding = listener.listen();
+    expect(listener.listening()).toBe(true); // a bind in progress counts
+    await binding;
     expect(listener.listening()).toBe(true);
     listener.close();
     expect(listener.listening()).toBe(false);

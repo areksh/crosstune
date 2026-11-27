@@ -308,7 +308,7 @@ describe("the sign-in port probe", () => {
   it("says ours, without trying, when the server holds it", async () => {
     const { server, port } = await holdPort();
     expect(await realProbes(deps({ port, ownsSignInPort: true })).signInPort()).toEqual({ port, state: "ours" });
-    server.close();
+    await new Promise((resolve) => server.close(resolve));
   });
   it("says unknown for any other error", async () => {
     expect(await realProbes(deps({ port: -5 })).signInPort()).toMatchObject({ state: "unknown" });
