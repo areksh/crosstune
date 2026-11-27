@@ -816,6 +816,11 @@ export interface ImportArgs {
 export const LIST_REFUSED =
   "--list is for a file that holds several lists (an Apple Music library, a TuneMyMusic file).";
 
+/** The command line's error when an import file's format cannot be told, naming every format. */
+export function importFormatUnknown(): string {
+  return `Could not tell the format from the file's content or name; pass --format <${IMPORT_FORMATS.join("|")}>`;
+}
+
 /**
  * Parse the arguments for the `import` command.
  *
@@ -934,6 +939,9 @@ export function parseImportArgs(argv: readonly string[]): ImportArgs {
   }
   if (files.length > 1) {
     throw new Error("Give only one file to import");
+  }
+  if (list !== undefined && targets[0]!.type === "account") {
+    throw new Error("--list does not apply to restoring a backup");
   }
   if (list !== undefined && format !== undefined && !(FOREIGN_FORMATS as readonly string[]).includes(format)) {
     throw new Error(LIST_REFUSED);

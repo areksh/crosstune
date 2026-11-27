@@ -266,6 +266,7 @@ import {
   parseHistoryArgs,
   parseImportArgs,
   LIST_REFUSED,
+  importFormatUnknown,
   parseJobsArgs,
   parseLoginArgs,
   parseDoctorArgs,
@@ -408,7 +409,7 @@ import {
   chooseImportFormat,
   decodeImportBytes,
   describeRead,
-  listsIn,
+  readForCommandLine,
   type ForeignFormat,
 } from "./features/import-formats.js";
 import {
@@ -432,6 +433,7 @@ import {
   type ImportFormat,
   type ImportOption,
   type ImportTarget,
+  type ParsedCollection,
 } from "./features/import-export.js";
 import {
   buildPlaylistFromAlbums,
@@ -2991,12 +2993,16 @@ function planImport(argv: string[]): (client: MusicService) => Promise<void> {
     throw new Error(LIST_REFUSED);
   }
   // Parse before signing in, so a malformed file fails fast.
-  const parsed = parseCollection(content, format, kind, args.list === undefined ? {} : { list: args.list });
-  const readLines = describeRead(
-    format,
-    foreign && kind === "tracks" ? listsIn(content, format as ForeignFormat) : undefined,
-    args.list,
-  );
+  let parsed: ParsedCollection;
+  let readLines: string[];
+  if (foreign) {
+    const read = readForCommandLine(content, format as ForeignFormat, kind, args.list);
+    parsed = { kind: "tracks", items: read.songs };
+    readLines = read.lines;
+  } else {
+    parsed = parseCollection(content, format, kind);
+    readLines = describeRead(format, undefined, undefined);
+  }
 
   return async (client: MusicService): Promise<void> => {
     for (const line of readLines) logger.info(line);
@@ -3107,9 +3113,7 @@ function planRestore(
 function resolveImportFormat(args: ImportArgs, content: string): ImportFormat {
   const chosen = chooseImportFormat(args.format, content, args.file);
   if (chosen === undefined) {
-    throw new Error(
-      "Could not infer the format from the filename; pass --format <json|csv|text|m3u|spotify>",
-    );
+    throw new Error(importFormatUnknown());
   }
   return chosen;
 }

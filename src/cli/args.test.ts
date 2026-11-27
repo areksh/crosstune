@@ -21,6 +21,7 @@ import {
   parseHealthArgs,
   parseHistoryArgs,
   parseImportArgs,
+  importFormatUnknown,
   parseNewReleasesArgs,
   parsePlaylistArgs,
   parseSettingsArgs,
@@ -439,6 +440,19 @@ describe("parseImportArgs", () => {
       "--list is for a file that holds several lists (an Apple Music library, a TuneMyMusic file).",
     );
     expect(() => parseImportArgs(["--favourites", "--list"])).toThrow(/--list/);
+  });
+
+  it("refuses --list when restoring a backup", () => {
+    expect(() => parseImportArgs(["--account", "--list", "A", "backup.json"])).toThrow(
+      "--list does not apply to restoring a backup",
+    );
+  });
+
+  it("names every import format when the format cannot be told", () => {
+    expect(importFormatUnknown()).toBe(
+      "Could not tell the format from the file's content or name; pass --format " +
+        "<json|csv|text|m3u|spotify|apple-xml|apple-text|shazam|tunemymusic|soundiiz>",
+    );
   });
 
   it("parses a favourites target and a file", () => {
