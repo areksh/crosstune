@@ -49,13 +49,8 @@ export function describeWindow(window: ReleaseWindow): string {
   }
 }
 
-export function describeResult(result: RunResultSummary): string {
-  if (result.status === "failed") {
-    return `failed: ${result.error ?? "unknown error"}`;
-  }
-  if (result.status === "paused") {
-    return "paused";
-  }
+/** What a run changed: "+2 tracks, -1 track", or "no changes". */
+export function describeChanges(result: RunResultSummary): string {
   const parts = [
     ...(result.added > 0 ? [`+${count(result.added, "track")}`] : []),
     ...(result.removed > 0 ? [`-${count(result.removed, "track")}`] : []),
@@ -64,7 +59,17 @@ export function describeResult(result: RunResultSummary): string {
     ...((result.tidyRemoved ?? 0) > 0 ? [`${result.tidyRemoved} tidied away`] : []),
     ...((result.suggested ?? 0) > 0 ? [count(result.suggested ?? 0, "suggestion")] : []),
   ];
-  return `${result.status}: ${parts.length > 0 ? parts.join(", ") : "no changes"}`;
+  return parts.length > 0 ? parts.join(", ") : "no changes";
+}
+
+export function describeResult(result: RunResultSummary): string {
+  if (result.status === "failed") {
+    return `failed: ${result.error ?? "unknown error"}`;
+  }
+  if (result.status === "paused") {
+    return "paused";
+  }
+  return `${result.status}: ${describeChanges(result)}`;
 }
 
 /** How a playlist or the favourites is named, given the names known. */
@@ -186,7 +191,7 @@ export function formatJobList(list: { jobs: JobView[]; invalid: InvalidJob[]; fl
     lines.push(`${job.id}  ${job.name} -- ${describeTarget(job, job.target.type === "created" ? state.playlistId : undefined)}`);
     lines.push(`    ${describeSource(job.source)}`);
     lines.push(
-      `    ${describeTidy(job.tidy)}; ${describeSchedule(job.schedule)}${job.source === undefined ? "" : `; ${job.edits === "respect" ? "respects your edits" : "strict mirror"}`}`,
+      `    ${describeTidy(job.tidy)}; ${describeSchedule(job.schedule)}${job.source === undefined ? "" : `; ${job.edits === "respect" ? "respects your edits" : "strict mirror"}`}${job.notify === "failures" ? ", tells you of failures only" : job.notify === "off" ? ", tells you nothing" : ""}`,
     );
     const status = stateError !== undefined
       ? `skipped: ${stateError}`

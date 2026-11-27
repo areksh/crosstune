@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { qid } from "../services/ids.test-support.js";
 import {
+  describeChanges,
   describeResult,
   describeSchedule,
   describeSource,
@@ -62,7 +63,28 @@ describe("describe*", () => {
   });
 });
 
+describe("describeChanges", () => {
+  it("lists what changed, or says nothing did", () => {
+    expect(describeChanges({ at: "", status: "ok", added: 2, removed: 1, dismissed: 1, replaced: 2, tidyRemoved: 1, suggested: 1, notes: [] })).toBe(
+      "+2 tracks, -1 track, 1 dismissed, 2 replaced, 1 tidied away, 1 suggestion",
+    );
+    expect(describeChanges({ at: "", status: "ok", added: 0, removed: 0, dismissed: 0, notes: [] })).toBe("no changes");
+  });
+});
+
 describe("formatJobList", () => {
+  it("says on a job's line when it tells less than everything", () => {
+    const line = (notify?: string) =>
+      formatJobList({
+        jobs: [{ job: validateJob({ ...JSON.parse(JSON.stringify(job)), ...(notify && { notify }) }), state: emptyJobState(), recentRuns: [] }],
+        invalid: [],
+        flags: {},
+      });
+    expect(line()).not.toContain("tells you");
+    expect(line("failures")).toContain("respects your edits, tells you of failures only");
+    expect(line("off")).toContain("respects your edits, tells you nothing");
+  });
+
   it("says when there are no jobs", () => {
     expect(formatJobList({ jobs: [], invalid: [], flags: {} })).toMatch(/No jobs yet/);
   });

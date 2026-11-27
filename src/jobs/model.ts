@@ -226,6 +226,10 @@ export interface Shape {
 
 export type EditMode = "respect" | "mirror";
 
+/** What a managed playlist tells about (absent: everything); `changes` is the same as absent. */
+export const JOB_NOTIFY = ["failures", "off"] as const;
+export type JobNotify = (typeof JOB_NOTIFY)[number];
+
 export interface PlaylistJob {
   id: string;
   name: string;
@@ -238,6 +242,8 @@ export interface PlaylistJob {
   source?: SourceDef;
   shape?: Shape;
   tidy: TidySet;
+  /** Which notifications this job may cause; absent: all of them. */
+  notify?: JobNotify;
 }
 
 /** The service of the playlist (or favourites) a job manages. */
@@ -941,6 +947,13 @@ export function validateJob(raw: unknown): Job {
   const shaped = shape(value["shape"]);
   if (shaped !== undefined) {
     job.shape = shaped;
+  }
+  const notify = value["notify"];
+  if (notify !== undefined && notify !== "changes") {
+    if (!(JOB_NOTIFY as readonly unknown[]).includes(notify)) {
+      throw new Error("notify must be one of: changes, failures, off");
+    }
+    job.notify = notify as JobNotify;
   }
   checkJob(job);
   return job;

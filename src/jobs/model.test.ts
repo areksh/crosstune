@@ -72,6 +72,22 @@ describe("validateJob", () => {
     });
   });
 
+  it("keeps a notify choice of failures or off, and leaves out changes and absence", () => {
+    expect(validateJob(rawJob({ notify: "failures" })).notify).toBe("failures");
+    expect(validateJob(rawJob({ notify: "off" })).notify).toBe("off");
+    expect(validateJob(rawJob({ notify: "changes" }))).not.toHaveProperty("notify");
+    expect(validateJob(rawJob())).not.toHaveProperty("notify");
+  });
+
+  it("round-trips a notify choice through its own output", () => {
+    const job = validateJob(rawJob({ notify: "off" }));
+    expect(validateJob(JSON.parse(JSON.stringify(job)))).toEqual(job);
+  });
+
+  it("refuses a notify choice it does not know", () => {
+    expect(() => validateJob(rawJob({ notify: "always" }))).toThrow("notify must be one of: changes, failures, off");
+  });
+
   it("reads a version 1 job as a created playlist with that source", () => {
     const job = validateJob(v1Job({ isPublic: true, edits: "mirror", shape: { maxTracks: 5 } }));
     expect(job).toMatchObject({
