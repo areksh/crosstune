@@ -95,10 +95,10 @@ describe("forgetting while a capture runs", () => {
     const store = fileSnapshotStore(dir);
     store.save(history);
     const held = fileSnapshotsLock(dir)();
-    expect(() => forgetSnapshots(dir, "spotify", { waitMs: 0 })).toThrow("A capture is running; try again in a moment.");
+    expect(() => forgetSnapshots(dir, "spotify")).toThrow("A capture is running; try again in a moment.");
     expect(store.keys()).toHaveLength(1);
     held?.release();
-    forgetSnapshots(dir, "spotify", { waitMs: 0 });
+    forgetSnapshots(dir, "spotify");
     expect(store.keys()).toEqual([]);
     // The lock is let go afterwards.
     expect(fileSnapshotsLock(dir)()).toBeDefined();
@@ -114,5 +114,13 @@ describe("forgetting while a capture runs", () => {
     expect(runForget(dir, true)).toBe("Every snapshot was removed.");
     expect(store.keys()).toEqual([]);
     expect(runForget(dir, false)).toBe("Nothing is kept.");
+  });
+
+  it("does not wait for the lock", () => {
+    const held = fileSnapshotsLock(dir)();
+    const began = Date.now();
+    expect(() => forgetSnapshots(dir)).toThrow("A capture is running");
+    expect(Date.now() - began).toBeLessThan(1_000);
+    held?.release();
   });
 });

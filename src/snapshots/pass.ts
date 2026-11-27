@@ -107,8 +107,10 @@ function runOf(outcome: CaptureOutcome, at: string, memory: ServiceSeen): Servic
 
 /** How long after a capture in which no service answered the next is tried, and after how many such captures in a row it is longer. */
 function retryAfter(failures: number): number {
-  return failures >= 4 ? 6 * 3_600_000 : RETRY_MS;
+  return failures >= 4 ? LONGEST_WAIT_MS : RETRY_MS;
 }
+
+const LONGEST_WAIT_MS = 6 * 3_600_000;
 
 /** Keep that a capture found no service to read, and when to try again. */
 function keepFailure(deps: SnapshotsDeps, now: Date): void {
@@ -128,8 +130,15 @@ function tell(deps: SnapshotsDeps, memo: SnapshotsMemo, outcome: CaptureOutcome)
   } else {
     warned.delete(unread);
   }
+  // A note warned of is warned of again if it clears and comes back.
+  const prefix = `note:${outcome.service}:`;
+  for (const kind of [...warned].filter((candidate) => candidate.startsWith(prefix))) {
+    if (!outcome.notes.some((note) => `${prefix}${note}` === kind)) {
+      warned.delete(kind);
+    }
+  }
   for (const note of outcome.notes) {
-    warnOnce(deps, memo, `note:${outcome.service}:${note}`, `Snapshots: ${label}: ${note}`);
+    warnOnce(deps, memo, `${prefix}${note}`, `Snapshots: ${label}: ${note}`);
   }
   const first = outcome.failed[0];
   if (first === undefined) {
@@ -148,13 +157,28 @@ async function capture(deps: SnapshotsDeps, memo: SnapshotsMemo): Promise<PassRe
     return nothing();
   }
   const before = deps.state.load();
+  // History is read once for the whole capture, whichever services change.
+  let history: { entries: readonly HistoryEntry[] } | { error: unknown } | undefined;
+  const historyOnce = (): readonly HistoryEntry[] => {
+    if (history === undefined) {
+      try {
+        history = { entries: deps.history() };
+      } catch (error) {
+        history = { error };
+      }
+    }
+    if ("error" in history) {
+      throw history.error;
+    }
+    return history.entries;
+  };
   const outcomes: CaptureOutcome[] = [];
   const kept = new Map<ServiceName, ServiceSeen>();
   for (const client of clients) {
     const slice = sliceOf(before, client.service);
     let result: { outcome: CaptureOutcome; seen: ServiceSeen };
     try {
-      result = await captureService(client, deps.store, slice, now, { history: deps.history, clock: deps.now });
+      result = await captureService(client, deps.store, slice, now, { history: historyOnce, clock: deps.now });
     } catch (error) {
       result = { outcome: { service: client.service, ok: false, read: 0, changed: 0, deleted: 0, failed: [], error: lineOf(error), touched: [], outside: [], notes: [] }, seen: slice };
     }
@@ -164,7 +188,8 @@ async function capture(deps: SnapshotsDeps, memo: SnapshotsMemo): Promise<PassRe
   }
   deps.state.update((fresh) => {
     const next: SnapshotsState = { ...fresh, services: { ...fresh.services }, seen: fresh.seen, pendingEmpty: fresh.pendingEmpty };
-    if (outcomes.some((outcome) => outcome.ok)) {
+    // A service refused for being another account's answered: that capture ran, and is not retried every 15 minutes.
+    if (outcomes.some((outcome) => outcome.ok || outcome.refused === true)) {
       next.lastRunAt = at;
       delete next.retryAt;
       delete next.failures;
@@ -234,7 +259,10 @@ export async function runSnapshots(deps: SnapshotsDeps, jobsStatus?: string, mem
     const due = (): boolean => {
       const state = deps.state.load();
       const now = deps.now();
-      return !(state.retryAt !== undefined && now.getTime() < Date.parse(state.retryAt)) && isDue(state.lastRunAt, config.schedule, now);
+      // A retry time more than the longest wait ahead is a clock that was ahead: it blocks nothing.
+      const retry = state.retryAt === undefined ? NaN : Date.parse(state.retryAt);
+      const waiting = now.getTime() < retry && retry - now.getTime() <= LONGEST_WAIT_MS;
+      return !waiting && isDue(state.lastRunAt, config.schedule, now);
     };
     if (!due()) {
       return nothing();
@@ -243,7 +271,7 @@ export async function runSnapshots(deps: SnapshotsDeps, jobsStatus?: string, mem
     if (result === undefined) {
       return nothing();
     }
-    if (result.outcomes.some((outcome) => outcome.ok)) {
+    if (result.outcomes.some((outcome) => outcome.ok || outcome.refused === true)) {
       delete memo.notBefore;
     } else {
       memo.notBefore = deps.now().getTime() + RETRY_MS;

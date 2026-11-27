@@ -11,6 +11,7 @@
 import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { parseHistory, type HistoryEntry } from "../features/history.js";
 import type { HistoryStore } from "../features/journal.js";
 import { pauseSync as pause, tryAcquireLock } from "./file-lock.js";
 import { configDir } from "./config-dir.js";
@@ -65,4 +66,29 @@ export function fileHistoryStore(
       }
     },
   };
+}
+
+/**
+ * The entries of the history file, for a reader that must tell "no history yet"
+ * (the file is missing: no entries) from "could not be read" (anything else, and
+ * a non-empty file of which no line parses), which the store's own `read` does
+ * not: it gives "" for both.
+ *
+ * @throws {Error} when the file cannot be read, or holds nothing crosstune can read.
+ */
+export function readHistoryEntriesStrict(filePath: string = defaultHistoryPath()): HistoryEntry[] {
+  let text: string;
+  try {
+    text = readFileSync(filePath, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return [];
+    }
+    throw new Error(`History cannot be read (${(error as NodeJS.ErrnoException).code ?? "error"})`);
+  }
+  const records = parseHistory(text);
+  if (text.trim() !== "" && records.length === 0) {
+    throw new Error("History holds no line crosstune can read");
+  }
+  return records.flatMap((record) => (record.type === "entry" ? [record] : []));
 }

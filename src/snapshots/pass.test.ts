@@ -2,6 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { HistoryEntry } from "../features/history.js";
 import type { PlaylistId } from "../services/ids.js";
+import { readHistoryEntriesStrict } from "../cli/history-store.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fakeClient, memoryStore, playlist, track, type FakeClient, type MemoryStore } from "./capture.test-support.js";
 import { captureNow, runSnapshots, type SnapshotsDeps, type SnapshotsMemo } from "./pass.js";
 import type { SnapshotsConfig } from "./settings.js";
@@ -379,5 +383,67 @@ describe("runSnapshots over many days", () => {
     r.deps.services = async () => [];
     await runSnapshots(r.deps, undefined, {});
     expect(r.state.current.retryAt).toBe(new Date(day(1).getTime() + 15 * 60_000).toISOString());
+  });
+
+  it("warns again of a note when it comes back after it cleared", async () => {
+    const r = rig();
+    const all = Array.from({ length: 12 }, (_, i) => playlist("spotify", i + 1));
+    r.client.playlists = all;
+    await runSnapshots(r.deps, undefined, r.memo);
+    const pass = async (n: number, listed: typeof all) => {
+      r.client.playlists = listed;
+      r.clock.now = day(n);
+      await runSnapshots(r.deps, undefined, r.memo);
+    };
+    await pass(2, all.slice(0, 3));
+    await pass(3, all);
+    await pass(4, all.slice(0, 3));
+    expect(r.warnings.filter((w) => w.includes("Most of your playlists were not listed"))).toHaveLength(2);
+  });
+
+  it("is not told by an unreadable History that everything changed outside crosstune: one warning, no mark", async () => {
+    const r = rig();
+    const folder = mkdtempSync(join(tmpdir(), "crosstune-history-"));
+    try {
+      r.deps.history = () => readHistoryEntriesStrict(folder);
+      await runSnapshots(r.deps, undefined, r.memo);
+      r.client.tracks["spotify:p1"] = [track("spotify", 1)];
+      r.client.tracks["spotify:p2"] = [track("spotify", 2)];
+      r.clock.now = day(2);
+      const result = await runSnapshots(r.deps, undefined, r.memo);
+      expect(result.outcomes[0]!.changed).toBe(2);
+      expect(result.outside).toEqual([]);
+      expect([...r.store.histories.values()].some((h) => h.versions.some((v) => v.outside === true))).toBe(false);
+      expect(r.warnings.filter((w) => w.includes("could not be worked out"))).toHaveLength(1);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  it("counts a service refused for another account as having answered: no retry wait, the capture ran", async () => {
+    const r = rig();
+    await runSnapshots(r.deps, undefined, r.memo);
+    r.client.accountId = "spotify:bob";
+    r.clock.now = day(2);
+    const result = await runSnapshots(r.deps, undefined, {});
+    expect(result.ran).toBe(true);
+    expect(result.outcomes[0]).toMatchObject({ ok: false, refused: true });
+    expect(r.state.current.retryAt).toBeUndefined();
+    expect(r.state.current.failures).toBeUndefined();
+    expect(r.state.current.lastRunAt).toBe(day(2).toISOString());
+    // Not due again the same day, in any process.
+    r.clock.now = day(2, 9);
+    const calls = r.client.calls.length;
+    expect((await runSnapshots(r.deps, undefined, {})).ran).toBe(false);
+    expect(r.client.calls.length).toBe(calls);
+  });
+
+  it("does not let a retry time far in the future block a capture", async () => {
+    const r = rig();
+    r.state.current.retryAt = new Date(day(1).getTime() + 10 * 3_600_000).toISOString();
+    expect((await runSnapshots(r.deps, undefined, r.memo)).ran).toBe(true);
+    r.state.current.retryAt = new Date(day(2).getTime() + 3_600_000).toISOString();
+    r.clock.now = day(3);
+    expect((await runSnapshots(r.deps, undefined, {})).ran).toBe(true);
   });
 });

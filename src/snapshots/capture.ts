@@ -64,6 +64,8 @@ export interface CaptureOutcome {
   outside: { key: ListKey; name: string; deleted?: true }[];
   /** Things the pass should say though the capture went on. */
   notes: string[];
+  /** The service is signed in as another account than the snapshots belong to: it answered, but nothing was read. */
+  refused?: true;
 }
 
 /** One service's memory between captures. */
@@ -162,6 +164,15 @@ function readOfArtists(artists: readonly Artist[]): ListRead {
   return { ids: artists.map((artist) => String(artist.id)), songs };
 }
 
+/** The account a list's file names; undefined when it names none or cannot be read. */
+function filesAccount(store: SnapshotStore, key: ListKey): string | undefined {
+  try {
+    return store.load(key)?.account;
+  } catch {
+    return undefined;
+  }
+}
+
 const otherAccount = (service: ServiceName): string =>
   `These snapshots belong to another ${labelOf(service)} account; sign in as it, or run crosstune forget ${service} to start afresh.`;
 
@@ -180,14 +191,21 @@ export async function captureService(
 ): Promise<{ outcome: CaptureOutcome; seen: ServiceSeen }> {
   const service = client.service;
   const outcome: CaptureOutcome = { service, ok: false, read: 0, changed: 0, deleted: 0, failed: [], touched: [], outside: [], notes: [] };
-  const refuse = (error: string): { outcome: CaptureOutcome; seen: ServiceSeen } => ({ outcome: { ...outcome, error }, seen });
+  const refuse = (error: string, refused = false): { outcome: CaptureOutcome; seen: ServiceSeen } => ({
+    outcome: { ...outcome, error, ...(refused && { refused: true as const }) },
+    seen,
+  });
   let listed: Playlist[];
   let account: UserId | undefined;
   try {
     // Before anything else is read: whose lists are these?
     account = client.account()?.id;
     if (account !== undefined && seen.account !== undefined && seen.account !== account) {
-      return refuse(otherAccount(service));
+      return refuse(otherAccount(service), true);
+    }
+    // With no account in the state (it was lost, or never kept), the files of the service say whose they are.
+    if (account !== undefined && seen.account === undefined && store.keys(service).some((key) => filesAccount(store, key) !== undefined && filesAccount(store, key) !== account)) {
+      return refuse(otherAccount(service), true);
     }
     listed = await client.getUserPlaylists();
   } catch (error) {
@@ -197,7 +215,22 @@ export async function captureService(
   const owners: ReadonlySet<UserId> | undefined = account === undefined ? undefined : new Set([account]);
   const own = owners === undefined ? listed : listed.filter((playlist) => isOwnPlaylist(playlist, owners));
   const at = now.toISOString();
-  const clock = options.clock ?? (() => new Date());
+  const clock = options.clock ?? (() => now);
+  // History is read once for the capture, when the first list needs judging; a failure is remembered too.
+  let entries: { entries: readonly HistoryEntry[] } | { error: unknown } | undefined;
+  const historyOnce = (): readonly HistoryEntry[] => {
+    if (entries === undefined) {
+      try {
+        entries = { entries: (options.history as () => readonly HistoryEntry[])() };
+      } catch (error) {
+        entries = { error };
+      }
+    }
+    if ("error" in entries) {
+      throw entries.error;
+    }
+    return entries.entries;
+  };
   /** Marks of this pass's reads that stay held back; a mark of a list not read now is dropped. */
   const pendingEmpty: Record<string, string> = {};
 
@@ -213,7 +246,7 @@ export async function captureService(
     }
     try {
       const last = history.versions[history.versions.length - 1] as ListHistory["versions"][number];
-      if (!changedOutside(history, options.history(), readAt).some((change) => change.at === last.at)) {
+      if (!changedOutside(history, historyOnce(), readAt).some((change) => change.at === last.at)) {
         return history;
       }
       outcome.outside.push({ key: history.key, name: last.name, ...(last.deleted === true && { deleted: true as const }) });
@@ -228,7 +261,7 @@ export async function captureService(
   };
 
   /** Keep a version of `key` from a read that succeeded, completed at `readAt`. */
-  const keep = (key: ListKey, name: string, read: ListRead, readAt: Date): void => {
+  const keep = (key: ListKey, name: string, read: ListRead, readAt: Date, short?: { read: number; count: number }): void => {
     outcome.read += 1;
     try {
       const history = store.load(key);
@@ -236,17 +269,27 @@ export async function captureService(
         outcome.failed.push({ key, error: otherAccount(service) });
         return;
       }
-      const text = listText(key);
       const newest = history?.versions.at(-1);
-      if (read.ids.length === 0 && newest !== undefined && newest.deleted !== true && newest.ids.length > 0) {
-        const marked = seen.pendingEmpty[text];
+      // A read far short of the service's count, or an empty read of a list that had songs, is believed
+      // only when a later read, at least 12 hours on, says the same.
+      const doubtful =
+        short !== undefined
+          ? `${listText(key)}#short`
+          : read.ids.length === 0 && newest !== undefined && newest.deleted !== true && newest.ids.length > 0
+            ? listText(key)
+            : undefined;
+      if (doubtful !== undefined) {
+        const marked = seen.pendingEmpty[doubtful];
         const heldFor = marked === undefined ? NaN : now.getTime() - Date.parse(marked);
         if (!(heldFor >= HOLD_EMPTY_MS)) {
-          pendingEmpty[text] = heldFor >= 0 ? (marked as string) : at;
+          pendingEmpty[doubtful] = heldFor >= 0 ? (marked as string) : at;
+          if (short !== undefined) {
+            outcome.notes.push(`${name} was read incompletely (${short.read} of ${short.count}); it is held back until a later read agrees.`);
+          }
           return;
         }
       }
-      const result = addVersion(history, key, { at, name, ids: read.ids, songs: read.songs, ...(account !== undefined && { account }) });
+      const result = addVersion(history, key, { at: readAt.toISOString(), name, ids: read.ids, songs: read.songs, ...(account !== undefined && { account }) });
       if (result.history !== history) {
         store.save(thin(result.added ? judged(result.history, readAt) : result.history, now));
       }
@@ -263,20 +306,18 @@ export async function captureService(
     try {
       const read = readOfTracks(await client.getPlaylistTracks(playlist.id));
       const counted = playlist.trackCount;
-      if (counted !== undefined && counted >= COUNT_CHECKED_FROM && read.ids.length * 2 < counted) {
-        throw new Error(`${playlist.name} was read incompletely (${read.ids.length} of ${counted})`);
-      }
-      return { playlist, read, error: undefined, readAt: clock() };
+      const short = counted !== undefined && counted >= COUNT_CHECKED_FROM && read.ids.length * 2 < counted ? { read: read.ids.length, count: counted } : undefined;
+      return { playlist, read, short, error: undefined, readAt: clock() };
     } catch (error) {
-      return { playlist, read: undefined, error: lineOf(error), readAt: clock() };
+      return { playlist, read: undefined, short: undefined, error: lineOf(error), readAt: clock() };
     }
   });
-  for (const { playlist, read, error, readAt } of reads) {
+  for (const { playlist, read, short, error, readAt } of reads) {
     const key: ListKey = { service, kind: "playlist", id: String(playlist.id) };
     if (read === undefined) {
       outcome.failed.push({ key, error: error ?? "could not be read" });
     } else {
-      keep(key, playlist.name, read, readAt);
+      keep(key, playlist.name, read, readAt, short);
     }
   }
 
@@ -314,7 +355,9 @@ export async function captureService(
     });
   const missing = kept.filter(({ key }) => !listedIds.has(key.id));
   const large = missing.length > LARGE_ABSENCE_MIN && missing.length * 2 > kept.length;
-  const absentSince = large ? (seen.largeAbsenceSince ?? at) : undefined;
+  // A time later than now (a clock that was ahead) counts for nothing.
+  const sinceBefore = seen.largeAbsenceSince !== undefined && Date.parse(seen.largeAbsenceSince) <= now.getTime() ? seen.largeAbsenceSince : undefined;
+  const absentSince = large ? (sinceBefore ?? at) : undefined;
   const believed = absentSince !== undefined && now.getTime() - Date.parse(absentSince) >= LARGE_ABSENCE_MS;
   const missingSince: Record<string, string> = {};
   if (large && !believed) {
@@ -338,7 +381,8 @@ export async function captureService(
         continue;
       }
       try {
-        store.save(thin(judged(markDeleted(history, at), clock()), now));
+        const readAt = clock();
+        store.save(thin(judged(markDeleted(history, readAt.toISOString()), readAt), now));
         outcome.deleted += 1;
         outcome.touched.push(key);
       } catch (error) {

@@ -341,21 +341,34 @@ describe("snapshots belong to an account", () => {
     expect(deletedAnywhere(store)).toBe(0);
   });
 
-  it("refuses each list of another account on its own file when the state was lost", async () => {
+  it("refuses the whole service, whichever account the state names, when the files name another", async () => {
     const { alice, bob, store } = twoAccounts();
     await capture(alice, store, EMPTY_SEEN, D1);
+    const files = store.keys().length;
     const day2 = await capture(bob, store, EMPTY_SEEN, D2);
     const day3 = await capture(bob, store, day2.seen, D3);
-    expect(day2.outcome.ok).toBe(true);
-    const refused = day2.outcome.failed.filter((f) => f.error === MESSAGE).map((f) => `${f.key.kind}:${f.key.id}`).sort();
-    expect(refused).toEqual(["favourite-albums:", "favourite-artists:", "favourite-tracks:", "playlist:spotify:p1", "playlist:spotify:p2"]);
+    for (const result of [day2, day3]) {
+      expect(result.outcome).toMatchObject({ ok: false, error: MESSAGE, read: 0, changed: 0, refused: true });
+      expect(result.seen.account).toBeUndefined();
+    }
+    expect(store.keys()).toHaveLength(files);
+    expect(store.keys().some((k) => k.id === "spotify:p9")).toBe(false);
     expect(store.load(FAV)!.versions).toHaveLength(1);
-    expect(store.load(FAV)!.account).toBe("spotify:alice");
     expect(deletedAnywhere(store)).toBe(0);
-    expect(day3.outcome.deleted).toBe(0);
-    // Bob's own list is kept, as his.
-    expect(store.load({ ...PL1, id: "spotify:p9" })!.account).toBe("spotify:bob");
-    expect(day2.outcome.outside).toEqual([]);
+    expect(bob.calls).not.toContain("getUserPlaylists");
+    // Alice, signing in again, resumes as if nothing happened, and the state learns her account.
+    const back = await capture(alice, store, EMPTY_SEEN, D4);
+    expect(back.outcome.ok).toBe(true);
+    expect(back.seen.account).toBe("spotify:alice");
+  });
+
+  it("still refuses a list whose own file names another account, when the files disagree among themselves", async () => {
+    const { alice, bob, store } = twoAccounts();
+    await capture(alice, store, EMPTY_SEEN, D1);
+    const orphan = store.load(PL1)!;
+    store.save({ ...orphan, key: { ...PL1, id: "spotify:p9" }, account: "spotify:bob" });
+    const result = await capture(bob, store, EMPTY_SEEN, D2);
+    expect(result.outcome).toMatchObject({ ok: false, error: MESSAGE });
   });
 
   it("makes no check for a service that names no account", async () => {
@@ -463,23 +476,51 @@ describe("what is kept of an empty read", () => {
   });
 });
 
-describe("a playlist read incompletely", () => {
-  it("is not stored when the read has fewer than half of the songs the service counts", async () => {
+describe("a playlist read far short of its count", () => {
+  function counted(read: number, count = 40) {
     const { client, store } = setup();
-    client.playlists = [
-      playlist("spotify", 1, { trackCount: 20 }),
-      playlist("spotify", 2, { trackCount: 20 }),
-      playlist("spotify", 3, { trackCount: 8 }),
-      playlist("spotify", 4),
-    ];
-    client.tracks["spotify:p1"] = [1, 2, 3, 4, 5].map((n) => track("spotify", n));
-    client.tracks["spotify:p2"] = Array.from({ length: 10 }, (_, n) => track("spotify", n + 10));
-    client.tracks["spotify:p3"] = [track("spotify", 1)];
-    client.tracks["spotify:p4"] = [track("spotify", 1)];
-    const { outcome } = await capture(client, store, EMPTY_SEEN, D1);
-    expect(outcome.failed).toEqual([{ key: PL1, error: "Playlist 1 was read incompletely (5 of 20)" }]);
+    client.playlists = [playlist("spotify", 1, { trackCount: count }), playlist("spotify", 2)];
+    const set = (n: number) => (client.tracks["spotify:p1"] = Array.from({ length: n }, (_, i) => track("spotify", i + 100)));
+    set(read);
+    return { client, store, set };
+  }
+  const KEY = "spotify:playlist:spotify:p1#short";
+
+  it("is held back like an empty read, with a note and no failure, and stored when read short again 12 hours on", async () => {
+    const { client, store } = counted(19);
+    const first = await capture(client, store, EMPTY_SEEN, D1);
     expect(store.load(PL1)).toBeUndefined();
-    expect(["spotify:p2", "spotify:p3", "spotify:p4"].every((id) => store.load({ ...PL1, id }) !== undefined)).toBe(true);
+    expect(first.outcome.failed).toEqual([]);
+    expect(first.outcome.notes).toEqual(["Playlist 1 was read incompletely (19 of 40); it is held back until a later read agrees."]);
+    expect(first.seen.pendingEmpty).toEqual({ [KEY]: D1.toISOString() });
+    const soon = await capture(client, store, first.seen, at(D1, 3_600_000));
+    expect(store.load(PL1)).toBeUndefined();
+    expect(soon.seen.pendingEmpty).toEqual({ [KEY]: D1.toISOString() });
+    const second = await capture(client, store, first.seen, D2);
+    expect(store.load(PL1)!.versions[0]!.ids).toHaveLength(19);
+    expect(second.seen.pendingEmpty).toEqual({});
+  });
+
+  it("is stored at once, and the mark cleared, when a later read is not short", async () => {
+    const { client, store, set } = counted(19);
+    const first = await capture(client, store, EMPTY_SEEN, D1);
+    set(40);
+    const second = await capture(client, store, first.seen, D2);
+    expect(store.load(PL1)!.versions[0]!.ids).toHaveLength(40);
+    expect(second.seen.pendingEmpty).toEqual({});
+    expect(second.outcome.notes).toEqual([]);
+  });
+
+  it("is stored as before with no count, a small count, or half or more read", async () => {
+    for (const [read, count] of [[1, undefined], [1, 8], [20, 40], [10, 10]] as const) {
+      const { client, store } = counted(read, count as number);
+      if (count === undefined) {
+        client.playlists[0] = playlist("spotify", 1);
+      }
+      const result = await capture(client, store, EMPTY_SEEN, D1);
+      expect(store.load(PL1)).toBeDefined();
+      expect(result.outcome.notes).toEqual([]);
+    }
   });
 });
 
@@ -521,7 +562,7 @@ describe("judging a change as outside crosstune", () => {
     const { client, store } = setup();
     const entries: HistoryEntry[] = [];
     const options = { history: () => entries, clock: () => at(D2, 1_000) };
-    await captureService(client, store, EMPTY_SEEN, D1, options);
+    await captureService(client, store, EMPTY_SEEN, D1, { ...options, clock: () => D1 });
     client.tracks["spotify:p1"] = [track("spotify", 1)];
     const read = client.getPlaylistTracks;
     client.getPlaylistTracks = async (id) => {
@@ -558,5 +599,65 @@ describe("judging a change as outside crosstune", () => {
     expect(outcome.outside).toEqual([]);
     expect(store.load(PL1)!.versions[1]!.outside).toBeUndefined();
     expect(outcome.notes.join("\n")).toContain("history unreadable");
+  });
+});
+
+describe("dating and judging", () => {
+  const writes = (atTime: Date): HistoryEntry => ({
+    id: "aaaa1111",
+    at: atTime.toISOString(),
+    tool: "x",
+    source: "cli",
+    label: "x",
+    ops: [{ kind: "add-tracks", playlistId: "spotify:p1" as PlaylistId, entries: [] }],
+  });
+
+  it("dates a version when its list was read, so one write is never counted in two windows", async () => {
+    const { client, store } = setup();
+    const entries: HistoryEntry[] = [];
+    const run = (now: Date, readAt: Date) => captureService(client, store, EMPTY_SEEN, now, { history: () => entries, clock: () => readAt });
+    await run(D1, D1);
+    // Day 2: the capture starts 04:30:00, crosstune writes at :10, the list is read at :20.
+    client.tracks["spotify:p1"] = [track("spotify", 1)];
+    entries.push(writes(at(D2, 10_000)));
+    const second = await run(D2, at(D2, 20_000));
+    expect(store.load(PL1)!.versions[1]!.at).toBe(at(D2, 20_000).toISOString());
+    expect(second.outcome.outside).toEqual([]);
+    // The person changes it at noon; day 3's version is judged outside.
+    client.tracks["spotify:p1"] = [track("spotify", 1), track("spotify", 5)];
+    const third = await run(D3, at(D3, 20_000));
+    expect(third.outcome.outside).toEqual([{ key: PL1, name: "Playlist 1" }]);
+    expect(store.load(PL1)!.versions[2]!.outside).toBe(true);
+  });
+
+  it("reads History once per capture, however many lists changed", async () => {
+    const { client, store } = setup();
+    let reads = 0;
+    const options = { history: () => (reads += 1, [] as HistoryEntry[]) };
+    await captureService(client, store, EMPTY_SEEN, D1, options);
+    expect(reads).toBe(0);
+    client.tracks["spotify:p1"] = [track("spotify", 1)];
+    client.tracks["spotify:p2"] = [track("spotify", 2)];
+    client.favTracks = [track("spotify", 3)];
+    const { outcome } = await captureService(client, store, EMPTY_SEEN, D2, options);
+    expect(outcome.outside).toHaveLength(3);
+    expect(reads).toBe(1);
+  });
+
+  it("does not trust a large-absence time or a first-missing time that is in the future", async () => {
+    const lib = fakeClient("spotify");
+    lib.playlists = Array.from({ length: 12 }, (_, i) => playlist("spotify", i + 1));
+    lib.playlists.forEach((p, i) => (lib.tracks[p.id] = [track("spotify", i + 1)]));
+    const store = memoryStore();
+    await capture(lib, store, EMPTY_SEEN, D1);
+    const all = lib.playlists;
+    lib.playlists = all.slice(0, 4);
+    const future = at(D2, 3 * DAY).toISOString();
+    const large = await capture(lib, store, { seen: {}, pendingEmpty: {}, largeAbsenceSince: future }, D2);
+    expect(large.seen.largeAbsenceSince).toBe(D2.toISOString());
+    lib.playlists = all.slice(1);
+    const missing = await capture(lib, store, { seen: { "spotify:p1": future }, pendingEmpty: {} }, D2);
+    expect(missing.seen.seen).toEqual({ "spotify:p1": D2.toISOString() });
+    expect(missing.outcome.deleted).toBe(0);
   });
 });

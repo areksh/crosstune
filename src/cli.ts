@@ -314,7 +314,7 @@ import {
   type SettingsArgs,
 } from "./cli/args.js";
 import { clearCredentials } from "./cli/bundle-store.js";
-import { fileHistoryStore } from "./cli/history-store.js";
+import { fileHistoryStore, readHistoryEntriesStrict } from "./cli/history-store.js";
 import { configDir } from "./cli/config-dir.js";
 import { fileCredentialStore, initClientWithCache } from "./cli/init.js";
 import { count, publicNote, shellWord } from "./cli/text.js";
@@ -544,7 +544,6 @@ import { diffVersions, formatDiff } from "./snapshots/diff.js";
 import { pickVersion, resolveList, rowLine, rowsOf, versionLines } from "./snapshots/list.js";
 import { captureNow, runSnapshots, type PassResult, type SnapshotsDeps, type SnapshotsMemo } from "./snapshots/pass.js";
 import { DEFAULT_SNAPSHOT_SCHEDULE, readSnapshotsConfig, snapshotsConfig, type SnapshotsConfig } from "./snapshots/settings.js";
-import { parseHistory as parseHistoryText } from "./features/history.js";
 import type { LinkConnect, LinksSummary } from "./sync/runner.js";
 import { linksService, type LinksService } from "./sync/service.js";
 import { signInListener, type SignInListener } from "./cli/sign-in-listener.js";
@@ -728,8 +727,9 @@ async function main(): Promise<void> {
     if (!isServiceName(service) || args.length > 2) {
       throw new Error("forget takes one service: qobuz, tidal or spotify");
     }
-    openConnections(journal).accounts.forget(service);
+    // What is kept is forgotten first: a capture running refuses before anything is signed out or removed.
     forgetService(service);
+    openConnections(journal).accounts.forget(service);
     output.flush();
     return;
   }
@@ -1201,6 +1201,8 @@ function logConnected(accounts: Accounts): void {
  */
 function forgetService(service: ServiceName): void {
   const dir = configDir();
+  // First: while a capture runs this refuses, and nothing is left half-forgotten.
+  forgetSnapshots(dir, service);
   fileMatches(dir).forgetService(service);
   const links = fileLinkStore(dir);
   const linkStates = fileLinkStateStore(dir);
@@ -1217,7 +1219,6 @@ function forgetService(service: ServiceName): void {
   // Nothing of it needs a sign-in any more: its flags would be told for ever.
   const global = fileGlobalStore(dir);
   global.save(unflag(global.load(), [service]));
-  forgetSnapshots(dir, service);
   const history = fileHistoryStore();
   const rewrite = (): number => {
     const { text, dropped } = forgetInHistoryText(history.read(), service);
@@ -1951,7 +1952,8 @@ function snapshotsDeps(connect: RunDueDeps["connect"], config: SnapshotsDeps["co
     state: fileSnapshotsState(dir),
     store: fileSnapshotStore(dir),
     services: () => connectedForSnapshots(connect),
-    history: () => parseHistoryText(fileHistoryStore().read()).flatMap((record) => (record.type === "entry" ? [record] : [])),
+    // Strict: a History that cannot be read must not read as "crosstune wrote nothing".
+    history: () => readHistoryEntriesStrict(),
     lock: fileSnapshotsLock(dir),
     now: () => new Date(),
     warn: (line) => logger.warn(line),

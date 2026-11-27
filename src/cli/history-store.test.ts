@@ -5,7 +5,9 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { tryAcquireLock } from "./file-lock.js";
-import { defaultHistoryPath, fileHistoryStore } from "./history-store.js";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { serializeRecords } from "../features/history.js";
+import { defaultHistoryPath, fileHistoryStore, readHistoryEntriesStrict } from "./history-store.js";
 
 describe("history-store", () => {
   let dir: string;
@@ -53,5 +55,28 @@ describe("history-store", () => {
     expect(store.read()).toBe("new\n");
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(readdirSync(dirname(file))).toEqual(["history.jsonl"]);
+  });
+
+  describe("readHistoryEntriesStrict", () => {
+    const entry = serializeRecords([{ type: "entry", id: "aaaa1111", at: "2026-03-01T05:00:00.000Z", tool: "x", source: "cli", label: "x", ops: [] }]);
+
+    it("reads a missing file as no entries, and a file's entries as they are", () => {
+      expect(readHistoryEntriesStrict(file)).toEqual([]);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, `${entry}not json\n`);
+      expect(readHistoryEntriesStrict(file).map((e) => e.id)).toEqual(["aaaa1111"]);
+      writeFileSync(file, "");
+      expect(readHistoryEntriesStrict(file)).toEqual([]);
+    });
+
+    it("throws for what cannot be read: a directory in its place, a file nothing of which parses", () => {
+      mkdirSync(file, { recursive: true });
+      expect(() => readHistoryEntriesStrict(file)).toThrow();
+      rmSync(file, { recursive: true });
+      writeFileSync(file, "garbage\nmore garbage\n");
+      expect(() => readHistoryEntriesStrict(file)).toThrow(/no line/);
+      // The reader every other caller uses still reads either as empty.
+      expect(fileHistoryStore(file).read()).toBe("garbage\nmore garbage\n");
+    });
   });
 });
