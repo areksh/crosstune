@@ -52,7 +52,7 @@ import { findArtistByName } from "./artist-match.js";
 import { compareQuality } from "./upgrade.js";
 import {
   FOREIGN_FORMATS,
-  IMPORT_FORMAT_LABELS,
+  foreignKindRefusal,
   SPOTIFY_COLUMNS,
   isSpotifyExport,
   parseCsv,
@@ -378,12 +378,9 @@ export function parseCollection(
   options: { list?: string } = {},
 ): ParsedCollection {
   const effective = effectiveImportFormat(content, format);
+  const refusal = foreignKindRefusal(effective, kind);
+  if (refusal !== undefined) throw new Error(refusal);
   if (isForeignFormat(effective)) {
-    if (kind !== "tracks") {
-      throw new Error(
-        `A ${IMPORT_FORMAT_LABELS[effective]} export holds tracks; import it into favourite tracks or a playlist`,
-      );
-    }
     return { kind: "tracks", items: parseForeign(content, effective, options) };
   }
   switch (effective) {

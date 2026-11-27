@@ -13,7 +13,7 @@
  * by `import-export.ts`) so that this module imports nothing from it but types.
  */
 
-import type { ImportFormat, ParsedTrack } from "./import-export.js";
+import type { CollectionKind, ImportFormat, ParsedTrack } from "./import-export.js";
 import { LEAF, MAX_XML_DEPTH, looksLikePlist, readPlist, type Shape, type Value } from "./plist.js";
 
 export const FOREIGN_FORMATS = [
@@ -41,12 +41,27 @@ export const IMPORT_FORMAT_LABELS: Record<ImportFormat, string> = {
 
 export { MAX_XML_DEPTH };
 
+const isForeign = (format: ImportFormat): format is ForeignFormat =>
+  (FOREIGN_FORMATS as readonly string[]).includes(format);
+
+/**
+ * Why a file of one of the formats above cannot go to favourite albums or
+ * artists (they hold tracks); undefined for tracks, or for any other format.
+ */
+export function foreignKindRefusal(format: ImportFormat, kind: CollectionKind): string | undefined {
+  return isForeign(format) && kind !== "tracks"
+    ? `A ${IMPORT_FORMAT_LABELS[format]} export holds tracks; import it into favourite tracks or a playlist`
+    : undefined;
+}
+
 // --- Bytes to text ----------------------------------------------------------
 
 /**
  * Bytes to text: UTF-8 (with or without a mark), UTF-16 either order (by its
- * mark, or by its zero bytes), else the old Mac encoding when the bytes are
- * not valid UTF-8. The result never starts with a byte-order mark.
+ * mark, or by its zero bytes); bytes that are not valid UTF-8 are still read
+ * as UTF-8 when they mostly are (a stray byte becomes one replacement mark),
+ * else as Windows-1252 or the old Mac encoding, whichever reads more like
+ * text. The result never starts with a byte-order mark.
  */
 export function decodeImportBytes(bytes: Uint8Array): string {
   if (bytes.length === 0) return "";
@@ -77,49 +92,111 @@ export function decodeImportBytes(bytes: Uint8Array): string {
       try {
         text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       } catch {
-        text = decodeLegacy(bytes);
+        text = mostlyUtf8(bytes) ?? decodeLegacy(bytes);
       }
     }
   }
   return stripBom(text);
 }
 
-/** Characters a legacy text may sensibly hold beyond letters: typographic dashes, quotes, ellipsis, bullet. */
-const TYPOGRAPHIC = new Set("\u2013\u2014\u2018\u2019\u201c\u201d\u2026\u2022");
+/**
+ * Bytes that are not valid UTF-8, read as UTF-8 anyway when they mostly are:
+ * at least one valid character beyond ASCII, and at least three for each
+ * invalid sequence (which becomes a replacement mark). Undefined otherwise.
+ */
+function mostlyUtf8(bytes: Uint8Array): string | undefined {
+  const text = new TextDecoder("utf-8").decode(bytes);
+  let bad = 0;
+  let good = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80 || (code >= 0xdc00 && code <= 0xdfff)) continue; // ASCII, or the second half of a pair
+    if (code === 0xfffd) bad += 1;
+    else good += 1;
+  }
+  return good >= 1 && good >= 3 * bad ? text : undefined;
+}
 
-/** How many characters beyond ASCII are neither letters nor typographic punctuation. */
-function oddCharacters(text: string): number {
+// How each byte reads in a legacy encoding, as bit flags.
+const LETTER = 1;
+const UPPER = 2;
+const LOWER = 4;
+/** Odd wherever it is: neither a letter nor typographic, or a letter names rarely hold. */
+const ODD = 8;
+/** Typographic punctuation, odd between two letters. */
+const TYPOGRAPHIC = 16;
+/** The curly apostrophe: typographic, and at home between two letters. */
+const APOSTROPHE = 32;
+
+const TYPOGRAPHIC_CHARACTERS = new Set("–—‘’“”…•");
+const RARE_LETTERS = new Set("ŠšŽžŸƒÿıﬁﬂ");
+
+/** The flags of each of the 256 bytes in one encoding; undefined when the platform lacks it. */
+function classTable(label: string): Uint8Array | undefined {
+  const decoder = ((): InstanceType<typeof TextDecoder> | undefined => {
+    try {
+      return new TextDecoder(label);
+    } catch {
+      return undefined;
+    }
+  })();
+  if (decoder === undefined) return undefined;
+  const table = new Uint8Array(256);
+  for (let byte = 0; byte < 256; byte += 1) {
+    const ch = decoder.decode(Uint8Array.of(byte));
+    let flags = 0;
+    // A modifier letter (ˆ ˜) is no letter here.
+    if (/^[\p{L}]$/u.test(ch) && !/^\p{Lm}$/u.test(ch)) flags |= LETTER;
+    if (/^[\p{Lu}\p{Lt}]$/u.test(ch)) flags |= UPPER;
+    if (/^\p{Ll}$/u.test(ch)) flags |= LOWER;
+    if (TYPOGRAPHIC_CHARACTERS.has(ch)) flags |= TYPOGRAPHIC;
+    if (ch === "’") flags |= APOSTROPHE;
+    if (RARE_LETTERS.has(ch) || (flags & (LETTER | TYPOGRAPHIC)) === 0) flags |= ODD;
+    table[byte] = flags;
+  }
+  return table;
+}
+
+let legacyTables: { windows: Uint8Array | undefined; mac: Uint8Array | undefined } | undefined;
+
+/**
+ * How many bytes beyond ASCII read oddly in an encoding: neither a letter nor
+ * typographic, a rare letter, a capital straight after a small letter, or
+ * typographic punctuation (but the curly apostrophe) between two letters.
+ */
+function oddBytes(bytes: Uint8Array, table: Uint8Array): number {
   let odd = 0;
-  for (const ch of text) {
-    if (ch.charCodeAt(0) >= 0x80 && !/\p{L}/u.test(ch) && !TYPOGRAPHIC.has(ch)) odd += 1;
+  const last = bytes.length - 1;
+  for (let i = 0; i <= last; i += 1) {
+    const byte = bytes[i]!;
+    if (byte < 0x80) continue;
+    const flags = table[byte]!;
+    if ((flags & ODD) !== 0) {
+      odd += 1;
+      continue;
+    }
+    const before = i > 0 ? table[bytes[i - 1]!]! : 0;
+    if ((flags & UPPER) !== 0 && (before & LOWER) !== 0) {
+      odd += 1;
+    } else if ((flags & TYPOGRAPHIC) !== 0 && (flags & APOSTROPHE) === 0 && (before & LETTER) !== 0) {
+      const after = i < last ? table[bytes[i + 1]!]! : 0;
+      if ((after & LETTER) !== 0) odd += 1;
+    }
   }
   return odd;
 }
 
 /**
- * Bytes that are not valid UTF-8: Windows-1252 or the old Mac encoding. The
- * one whose text has fewer odd symbols wins; a tie goes to where the high bytes
- * fall (0xC0-0xFF is mostly Windows letters, 0x80-0x9F mostly Mac ones), and a
- * tie again to the Mac encoding.
+ * Bytes that are not UTF-8: Windows-1252 or the old Mac encoding, whichever
+ * reads with fewer odd bytes ({@link oddBytes}); a tie goes to Windows-1252.
  */
 function decodeLegacy(bytes: Uint8Array): string {
-  let win: string;
-  let mac: string;
-  try {
-    win = new TextDecoder("windows-1252").decode(bytes);
-    mac = new TextDecoder("macintosh").decode(bytes);
-  } catch {
-    return new TextDecoder("latin1").decode(bytes);
-  }
-  const byOdd = oddCharacters(win) - oddCharacters(mac);
-  if (byOdd !== 0) return byOdd < 0 ? win : mac;
-  let low = 0;
-  let upper = 0;
-  for (const byte of bytes) {
-    if (byte >= 0xc0) upper += 1;
-    else if (byte >= 0x80 && byte <= 0x9f) low += 1;
-  }
-  return upper > low ? win : mac;
+  legacyTables ??= { windows: classTable("windows-1252"), mac: classTable("macintosh") };
+  const { windows, mac } = legacyTables;
+  if (windows === undefined) return new TextDecoder("latin1").decode(bytes);
+  if (mac === undefined) return new TextDecoder("windows-1252").decode(bytes);
+  const label = oddBytes(bytes, mac) < oddBytes(bytes, windows) ? "macintosh" : "windows-1252";
+  return new TextDecoder(label).decode(bytes);
 }
 
 // --- CSV --------------------------------------------------------------------
@@ -258,7 +335,8 @@ function cellsOf(headerLine: string): string[] {
  * `text` or `m3u`.
  */
 export function recogniseImport(content: string): ImportFormat | undefined {
-  const text = stripBom(content);
+  // The start of a file tells what it is: a long file (or a long line) is not read whole.
+  const text = stripBom(content).slice(0, RECOGNITION_PREFIX);
   if (isAppleXml(text)) return "apple-xml";
   const first = nextLine(text, 0);
   if (first === undefined) return undefined;
@@ -289,8 +367,18 @@ export function recogniseImport(content: string): ImportFormat | undefined {
   if (columns.length >= 5 && columns.includes("name") && columns.includes("artist")) {
     return "apple-text";
   }
+  // An Apple Music text export re-saved by a spreadsheet as a comma or semicolon CSV.
+  if (header.includes("name") && header.includes("artist") && APPLE_TEXT_COLUMNS.some((name) => header.includes(name))) {
+    return "apple-text";
+  }
   return undefined;
 }
+
+/** How much of the content recognition looks at. */
+const RECOGNITION_PREFIX = 64 * 1024;
+
+/** Columns of Apple Music's text export that no other tool's CSV here has with `name` and `artist`. */
+const APPLE_TEXT_COLUMNS = ["composer", "grouping", "track number", "disc number", "date added", "kind"];
 
 /**
  * The format of a file to import: the one given, else what its content is
@@ -365,7 +453,7 @@ const LIBRARY_SHAPE: Shape = {
 interface Library {
   songs: ParsedTrack[];
   songById: Map<string, ParsedTrack>;
-  /** The user's playlists (not the master library, folders or built-in ones), with unique names. */
+  /** The user's playlists (not the master library, folders or built-in ones), with unique names ({@link uniqueName}). */
   playlists: Array<{ name: string; items: string[] }>;
   hasMaster: boolean;
 }
@@ -396,10 +484,7 @@ function readLibrary(content: string): Library {
       if (entry.get("Master") === true || entry.get("Folder") === true) continue;
       if (entry.has("Distinguished Kind")) continue;
       const given = entry.get("Name");
-      const base = typeof given === "string" ? given : "";
-      let name = base;
-      for (let n = 2; taken.has(name); n += 1) name = `${base} (${n})`;
-      taken.add(name);
+      const name = uniqueName(typeof given === "string" ? given : "", taken);
       const items: string[] = [];
       const rawItems = entry.get("Playlist Items");
       if (Array.isArray(rawItems)) {
@@ -487,8 +572,10 @@ function csvTable(content: string, shazam: boolean): string[][] {
   return rows;
 }
 
-/** The rows of an Apple Music text export: tab-separated, never quoted. */
-function tabTable(content: string): string[][] {
+/** The rows of an Apple Music text export: tab-separated and never quoted, or re-saved as a CSV. */
+function appleTextTable(content: string): string[][] {
+  const header = nextLine(stripBom(content), 0);
+  if (header !== undefined && !header.line.includes("\t")) return csvTable(content, false);
   return stripBom(content)
     .split(/\r\n|\r|\n/)
     .filter((line) => line.trim().length > 0)
@@ -497,19 +584,21 @@ function tabTable(content: string): string[][] {
 
 interface TableRow {
   track: ParsedTrack;
-  list: string;
+  /** The playlist a TuneMyMusic row is in, and its Type (which names a group with no playlist name). */
+  list?: string;
+  type?: string;
   key?: string;
 }
 
 function tableRows(content: string, format: Exclude<ForeignFormat, "apple-xml">): TableRow[] {
   switch (format) {
     case "apple-text":
-      return readTable(tabTable(content), {
+      return readTable(appleTextTable(content), {
         title: ["name", ...TITLES],
         artist: ARTISTS,
         album: ALBUMS,
         isrc: ISRCS,
-      }).map((cells) => ({ track: trackOf(cells), list: "" }));
+      }).map((cells) => ({ track: trackOf(cells) }));
     case "shazam":
       return readTable(csvTable(content, true), {
         title: TITLES,
@@ -519,7 +608,6 @@ function tableRows(content: string, format: Exclude<ForeignFormat, "apple-xml">)
         trackKey: ["trackkey", "track key"],
       }).map((cells) => ({
         track: trackOf(cells),
-        list: "",
         ...(cells["trackKey"] !== undefined && { key: cells["trackKey"] }),
       }));
     case "tunemymusic":
@@ -529,14 +617,19 @@ function tableRows(content: string, format: Exclude<ForeignFormat, "apple-xml">)
         album: ALBUMS,
         isrc: ISRCS,
         playlist: ["playlist name"],
-      }).map((cells) => ({ track: trackOf(cells), list: cells["playlist"] ?? "" }));
+        type: ["type"],
+      }).map((cells) => ({
+        track: trackOf(cells),
+        ...(cells["playlist"] !== undefined && { list: cells["playlist"] }),
+        ...(cells["type"] !== undefined && { type: cells["type"] }),
+      }));
     case "soundiiz":
       return readTable(csvTable(content, false), {
         title: TITLES,
         artist: ARTISTS,
         album: ALBUMS,
         isrc: ISRCS,
-      }).map((cells) => ({ track: trackOf(cells), list: "" }));
+      }).map((cells) => ({ track: trackOf(cells) }));
   }
 }
 
@@ -585,14 +678,39 @@ export interface ImportList {
 
 /** A file read once: its lists, and its songs (all, or those of one list). */
 export interface OpenedImport {
-  /** The lists in the file's order, each with a name of its own (new objects on each read). */
+  /**
+   * The lists in the file's order, each with a name of its own (new objects on
+   * each read): a list with no name is called by its TuneMyMusic Type, else
+   * `(unnamed)`, made unique as {@link uniqueName} does.
+   */
   readonly lists: ImportList[];
+  /** How many songs `songs()` (no list) gives. */
+  readonly all: number;
+  /** Whether the file is a whole Apple library (it has the master library), so "all" is the library. */
+  readonly library: boolean;
   /**
    * The songs of one of `lists` (its exact name, else ignoring case), or, with
    * no list, every song of the file, each once. Every call hands out new
    * arrays and tracks.
    */
   songs(list?: string): ParsedTrack[];
+}
+
+/** The name a list is shown and chosen by: its own (or `(unnamed)`), with " (2)", " (3)"... when taken. */
+function uniqueName(given: string, taken: Set<string>): string {
+  const base = given.trim().length > 0 ? given : "(unnamed)";
+  let name = base;
+  for (let n = 2; taken.has(name); n += 1) name = `${base} (${n})`;
+  taken.add(name);
+  return name;
+}
+
+/**
+ * Whether a file's lists are a real choice: two or more, or one whose songs
+ * are not exactly what reading everything gives (a library with one playlist).
+ */
+export function hasListChoice(lists: readonly ImportList[], all: number): boolean {
+  return lists.length >= 2 || (lists.length === 1 && lists[0]!.count !== all);
 }
 
 function noSongs(format: ForeignFormat): Error {
@@ -603,7 +721,7 @@ function indexOfList(names: string[], wanted: string): number {
   let at = names.indexOf(wanted);
   if (at === -1) at = names.findIndex((name) => name.toLowerCase() === wanted.toLowerCase());
   if (at === -1) {
-    const shown = names.length === 0 ? "(none)" : names.map((n) => (n === "" ? "(unnamed)" : n)).join(", ");
+    const shown = names.length === 0 ? "(none)" : names.join(", ");
     throw new Error(`No list called "${wanted}" in this file; it has: ${shown}.`);
   }
   return at;
@@ -632,50 +750,68 @@ export function openForeign(content: string, format: ForeignFormat): OpenedImpor
     }));
     const songsOf = (items: string[]): ParsedTrack[] =>
       items.flatMap((id) => library.songById.get(id) ?? []);
+    // A file with a master library is a whole library; one without it and
+    // with a single playlist is that playlist's export.
+    const everything =
+      !library.hasMaster && library.playlists.length === 1 ? songsOf(library.playlists[0]!.items) : library.songs;
     return {
       get lists() {
         return copyLists(lists);
       },
+      all: everything.length,
+      library: library.hasMaster,
       songs(list) {
         if (list !== undefined) {
           const chosen = library.playlists[indexOfList(lists.map((l) => l.name), list)]!;
           return finish(songsOf(chosen.items));
         }
-        // A file with a master library is a whole library; one without it and
-        // with a single playlist is that playlist's export.
-        if (!library.hasMaster && library.playlists.length === 1) {
-          return finish(songsOf(library.playlists[0]!.items));
-        }
-        return finish(library.songs);
+        return finish(everything);
       },
     };
   }
   const rows = tableRows(content, format);
   if (format === "tunemymusic") {
-    const counts = new Map<string, number>();
-    for (const row of rows) counts.set(row.list, (counts.get(row.list) ?? 0) + 1);
-    if (counts.size === 0) throw noSongs(format);
-    const lists = [...counts].map(([name, count]) => ({ name, count }));
+    // Rows are grouped by playlist name; rows with none, by their Type.
+    const groups = new Map<string, { list: ImportList; rows: TableRow[] }>();
+    const taken = new Set<string>();
+    for (const row of rows) {
+      const key = row.list !== undefined ? `list:${row.list}` : `type:${row.type ?? ""}`;
+      let group = groups.get(key);
+      if (group === undefined) {
+        group = { list: { name: uniqueName(row.list ?? row.type ?? "", taken), count: 0 }, rows: [] };
+        groups.set(key, group);
+      }
+      group.list.count += 1;
+      group.rows.push(row);
+    }
+    if (groups.size === 0) throw noSongs(format);
+    const ordered = [...groups.values()];
+    const lists = ordered.map((group) => group.list);
+    const everything = withoutRepeats(rows).map((row) => row.track);
     return {
       get lists() {
         return copyLists(lists);
       },
+      all: everything.length,
+      library: false,
       songs(list) {
-        if (list === undefined) return finish(withoutRepeats(rows).map((row) => row.track));
-        const wanted = lists[indexOfList(lists.map((l) => l.name), list)]!.name;
-        return finish(rows.filter((row) => row.list === wanted).map((row) => row.track));
+        if (list === undefined) return finish(everything);
+        const chosen = ordered[indexOfList(lists.map((l) => l.name), list)]!;
+        return finish(chosen.rows.map((row) => row.track));
       },
     };
   }
   const kept = format === "shazam" ? withoutRepeats(rows) : rows;
   if (kept.length === 0) throw noSongs(format);
-  const lists = [{ name: "", count: kept.length }];
+  const lists = [{ name: uniqueName("", new Set()), count: kept.length }];
   return {
     get lists() {
       return copyLists(lists);
     },
+    all: kept.length,
+    library: false,
     songs(list) {
-      if (list !== undefined) indexOfList([""], list);
+      if (list !== undefined) indexOfList([lists[0]!.name], list);
       return finish(kept.map((row) => row.track));
     },
   };
@@ -701,21 +837,48 @@ export function parseForeign(
   return openForeign(content, format).songs(options.list);
 }
 
+const counted = (n: number, what: string): string => `${n} ${what}${n === 1 ? "" : "s"}`;
+
 /**
  * The lines the command line prints before its plan: what the file was read
- * as and, when it holds several lists and none was chosen, which.
+ * as and, when its lists are a real choice ({@link hasListChoice}) and none
+ * was chosen, which lists and how many songs everything was.
  */
 export function describeRead(
   format: ImportFormat,
-  lists: ImportList[] | undefined,
+  opened: { lists: ImportList[]; all: number } | undefined,
   chosen: string | undefined,
 ): string[] {
   const lines = [`Read as: ${IMPORT_FORMAT_LABELS[format]}`];
-  if (lists !== undefined && lists.length > 1 && chosen === undefined) {
-    const names = lists.slice(0, 3).map((list) => (list.name === "" ? "(unnamed)" : list.name));
+  if (opened !== undefined && chosen === undefined && hasListChoice(opened.lists, opened.all)) {
+    const { lists } = opened;
+    const names = lists.slice(0, 3).map((list) => list.name);
     lines.push(
-      `It holds ${lists.length} lists (${names.join(", ")}${lists.length > 3 ? "..." : ""}); everything in it was read. Use --list "<name>" for one.`,
+      `It holds ${counted(lists.length, "list")} (${names.join(", ")}${lists.length > 3 ? "..." : ""}); ` +
+        `everything in it was read: ${counted(opened.all, "song")}. Use --list "<name>" for one.`,
     );
   }
   return lines;
+}
+
+/**
+ * A file of one of the formats above as the command line reads it, opened
+ * once: its songs (all, or the list named) and the lines saying what was read.
+ *
+ * @throws {Error} for albums or artists ({@link foreignKindRefusal}), for a
+ *   list named in a file whose lists are no choice, and as {@link openForeign}.
+ */
+export function readForCommandLine(
+  content: string,
+  format: ForeignFormat,
+  kind: CollectionKind,
+  list: string | undefined,
+): { songs: ParsedTrack[]; lines: string[] } {
+  const refusal = foreignKindRefusal(format, kind);
+  if (refusal !== undefined) throw new Error(refusal);
+  const opened = openForeign(content, format);
+  if (list !== undefined && !hasListChoice(opened.lists, opened.all)) {
+    throw new Error("This file holds one list; --list is for a file that holds several.");
+  }
+  return { songs: opened.songs(list), lines: describeRead(format, opened, list) };
 }

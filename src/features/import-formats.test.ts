@@ -4,8 +4,11 @@ import {
   chooseImportFormat,
   describeRead,
   openForeign,
+  readForCommandLine,
   MAX_XML_DEPTH,
   decodeImportBytes,
+  foreignKindRefusal,
+  hasListChoice,
   listsIn,
   parseForeign,
   recogniseImport,
@@ -17,7 +20,7 @@ import {
   serializeCollection,
   type Collection,
 } from "./import-export.js";
-import { tagId, type TrackId } from "../services/ids.js";
+import { tagId, type AlbumId, type ArtistId, type TrackId } from "../services/ids.js";
 
 const bytes = (...values: number[]): Uint8Array => Uint8Array.from(values);
 const utf16 = (text: string, order: "le" | "be", mark: boolean): Uint8Array => {
@@ -178,6 +181,53 @@ describe("recogniseImport", () => {
     expect(recogniseImport('<?xml version="1.0"?><plist><dict><key>Other</key><string/></dict></plist>')).toBeUndefined();
     expect(recogniseImport("<html><body>Tracks</body></html>")).toBeUndefined();
     expect(recogniseImport("")).toBeUndefined();
+  });
+});
+
+describe("recogniseImport, more", () => {
+  const APPLE_AS_CSV =
+    "Name,Artist,Composer,Album,Grouping,Genre,Size,Time\n" +
+    'Halo,Beyoncé,,I Am... Sasha Fierce,,Pop,100,3:21\n' +
+    '"He said ""hi"", then left",Sigur Rós,,Takk...,,Rock,100,4:01\n';
+
+  it("knows an Apple Music text export re-saved as a comma or semicolon CSV, and reads it with the CSV reader", () => {
+    expect(recogniseImport(APPLE_AS_CSV)).toBe("apple-text");
+    const semicolons = "Name;Artist;Album;Track Number;Kind\nHalo;Beyoncé;I Am...;1;AAC audio file\n";
+    expect(recogniseImport(semicolons)).toBe("apple-text");
+    expect(recogniseImport("name,artist,date added\nHalo,Beyoncé,2024\n")).toBe("apple-text");
+    expect(parseForeign(APPLE_AS_CSV, "apple-text")).toEqual([
+      { title: "Halo", artist: "Beyoncé", album: "I Am... Sasha Fierce" },
+      { title: 'He said "hi", then left', artist: "Sigur Rós", album: "Takk..." },
+    ]);
+    expect(parseForeign(semicolons, "apple-text")).toEqual([{ title: "Halo", artist: "Beyoncé", album: "I Am..." }]);
+    expect(parseForeign(APPLE_TEXT, "apple-text")).toHaveLength(3);
+  });
+
+  it("leaves crosstune's own csv and a bare name,artist header alone, and lets the other tools' headers win", () => {
+    const own = (kind: "tracks" | "albums" | "artists"): Collection =>
+      kind === "tracks"
+        ? { kind, items: [{ id: tagId<TrackId>("qobuz", 1), title: "Halo", artist: "Beyoncé", album: "A", isrc: "X" }] }
+        : kind === "albums"
+          ? { kind, items: [{ id: tagId<AlbumId>("qobuz", "a1"), title: "A", artist: "B" }] }
+          : { kind, items: [{ id: tagId<ArtistId>("qobuz", 7), name: "Beyoncé" }] };
+    for (const kind of ["tracks", "albums", "artists"] as const) {
+      expect(recogniseImport(serializeCollection(own(kind), "csv")), kind).toBeUndefined();
+    }
+    expect(recogniseImport("name,artist\nHalo,Beyoncé\n")).toBeUndefined();
+    expect(recogniseImport("title,artist,name,kind,platform\nHalo,Beyoncé,x,y,spotify\n")).toBe("soundiiz");
+    expect(recogniseImport("Track name,Artist name,Playlist name,Name,Artist,Kind\nHalo,Beyoncé,Mine,x,y,z\n")).toBe(
+      "tunemymusic",
+    );
+    expect(recogniseImport(EXPORTIFY_NEW.replace("\n", ',"Name","Artist","Kind"\n'))).toBe("spotify");
+    expect(recogniseImport("Shazam Library\nTitle,Artist,Name,Kind\nHalo,Beyoncé,x,y\n")).toBe("shazam");
+  });
+
+  it("reads only the start of the content: a 31 MB file of one line is told in a moment", () => {
+    const line = "title,artist," + "x".repeat(31 * 1024 * 1024);
+    const started = Date.now();
+    expect(recogniseImport(line)).toBeUndefined();
+    expect(recogniseImport(`Name,Artist,Kind,${line}`)).toBe("apple-text");
+    expect(Date.now() - started).toBeLessThan(200);
   });
 });
 
@@ -344,7 +394,7 @@ describe("shazam", () => {
     ]);
     const keyless = "Shazam Library\r\nTitle,Artist\r\nHalo,Beyoncé\r\nhalo,BEYONCÉ\r\nOther,Beyoncé\r\n";
     expect(parseForeign(keyless, "shazam").map((t) => t.title)).toEqual(["Halo", "Other"]);
-    expect(listsIn(SHAZAM, "shazam")).toEqual([{ name: "", count: 3 }]);
+    expect(listsIn(SHAZAM, "shazam")).toEqual([{ name: "(unnamed)", count: 3 }]);
   });
 });
 
@@ -570,17 +620,103 @@ describe("decodeImportBytes, more", () => {
     expect(decodeImportBytes(utf16("坂本龍一", "le", true))).toBe("坂本龍一");
   });
 
-  const cp1252: Record<string, number> = { "é": 0xe9, "—": 0x97, "à": 0xe0, "ó": 0xf3, "–": 0x96, "Á": 0xc1, "æ": 0xe6 };
-  const macroman: Record<string, number> = { "é": 0x8e, "—": 0xd1, "à": 0x88, "ó": 0x97, "–": 0xd0, "Á": 0xe7, "æ": 0xbe };
-  const encode = (text: string, table: Record<string, number>): Uint8Array =>
-    Uint8Array.from([...text].map((ch) => table[ch] ?? ch.charCodeAt(0)));
+  /** A legacy encoder built from the decoder itself: each character's byte, found over 0x80-0xFF. */
+  const encoderFor = (label: string): ((text: string) => Uint8Array) => {
+    const decoder = new TextDecoder(label);
+    const byteOf = new Map<string, number>();
+    for (let byte = 0x80; byte <= 0xff; byte += 1) {
+      const ch = decoder.decode(Uint8Array.of(byte));
+      if (!byteOf.has(ch)) byteOf.set(ch, byte);
+    }
+    return (text) =>
+      Uint8Array.from([...text].map((ch) => {
+        const code = ch.charCodeAt(0);
+        if (code < 0x80) return code;
+        const byte = byteOf.get(ch);
+        if (byte === undefined) throw new Error(`test helper: ${label} has no ${ch}`);
+        return byte;
+      }));
+  };
+  const LEGACY = { "windows-1252": encoderFor("windows-1252"), macintosh: encoderFor("macintosh") };
 
-  for (const text of ["Beyoncé — Déjà Vu", "Sigur Rós – Ágætis byrjun"]) {
-    it(`tells Windows-1252 from the old Mac encoding: ${text}`, () => {
-      expect(decodeImportBytes(encode(text, cp1252))).toBe(text);
-      expect(decodeImportBytes(encode(text, macroman))).toBe(text);
-    });
+  const NAMED = [
+    "don’t stop",
+    "Don’t Stop Me Now",
+    "naïve “quoted” title",
+    "Beyoncé — Déjà Vu",
+    "Sigur Rós – Ágætis byrjun",
+    "Motörhead – Överkill",
+    "Café del Mar • Volumen Uno",
+    "Zoë Keating…",
+    "Señor Coconut",
+    "Björk - Jóga",
+    "François & the Atlas Mountains",
+  ];
+  for (const text of NAMED) {
+    for (const [label, encode] of Object.entries(LEGACY)) {
+      it(`reads ${label} back exactly: ${text}`, () => {
+        const encoded = encode(text);
+        expect(() => new TextDecoder("utf-8", { fatal: true }).decode(encoded)).toThrow();
+        expect(decodeImportBytes(encoded)).toBe(text);
+      });
+    }
   }
+
+  it("counts a modifier letter as odd: Windows-1252 bytes whose Mac reading has a circumflex accent", () => {
+    // In the Mac reading "ö" becomes "ˆ", a modifier letter; "½" reads as a letter there and as a symbol in Windows'.
+    expect(decodeImportBytes(LEGACY["windows-1252"]("Björk ½ live"))).toBe("Björk ½ live");
+  });
+
+  it("reads a table of cases exactly: ASCII, UTF-8 with accents or CJK, with a mark, UTF-16 of either order, and nothing", () => {
+    const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
+    const ascii = "title,artist\nHalo,Beyonce\n".repeat(20);
+    const cases: Array<[string, Uint8Array, string]> = [
+      ["plain ASCII", utf8(ascii), ascii],
+      ["UTF-8 with accents", utf8("Beyoncé — Déjà Vu, Sigur Rós"), "Beyoncé — Déjà Vu, Sigur Rós"],
+      ["UTF-8 with CJK", utf8("坂本龍一 – 戦場のメリークリスマス"), "坂本龍一 – 戦場のメリークリスマス"],
+      ["UTF-8 with a mark", Uint8Array.from([0xef, 0xbb, 0xbf, ...utf8("Zoë Keating…")]), "Zoë Keating…"],
+      ["UTF-16 LE with a mark", utf16("Señor Coconut “x”", "le", true), "Señor Coconut “x”"],
+      ["UTF-16 BE with a mark", utf16("Señor Coconut “x”", "be", true), "Señor Coconut “x”"],
+      ["UTF-16 LE without a mark, mostly ASCII", utf16("Track name,Artist\nJóga,Björk\n", "le", false), "Track name,Artist\nJóga,Björk\n"],
+      ["UTF-16 BE without a mark, mostly ASCII", utf16("Track name,Artist\nJóga,Björk\n", "be", false), "Track name,Artist\nJóga,Björk\n"],
+      ["nothing", new Uint8Array(), ""],
+    ];
+    for (const [what, input, expected] of cases) {
+      expect(decodeImportBytes(input), what).toBe(expected);
+    }
+  });
+
+  it("keeps a UTF-8 file with one invalid byte in the middle as UTF-8, with one replacement mark", () => {
+    const head = new TextEncoder().encode("Sigur Rós,Ágætis byrjun\nBeyoncé,Déjà Vu\n");
+    const tail = new TextEncoder().encode("Björk,Jóga\nZoë Keating,Into the Trees\n");
+    const decoded = decodeImportBytes(Uint8Array.from([...head, 0xff, ...tail]));
+    expect(decoded).toBe("Sigur Rós,Ágætis byrjun\nBeyoncé,Déjà Vu\n�Björk,Jóga\nZoë Keating,Into the Trees\n");
+    expect([...decoded].filter((ch) => ch === "�")).toHaveLength(1);
+  });
+
+  it("does not take a legacy file for UTF-8", () => {
+    for (const [label, encode] of Object.entries(LEGACY)) {
+      const decoded = decodeImportBytes(encode("Sigur Rós – Ágætis byrjun\nBeyoncé — Déjà Vu\nBjörk - Jóga\n"));
+      expect(decoded, label).not.toContain("�");
+      expect(decoded, label).toBe("Sigur Rós – Ágætis byrjun\nBeyoncé — Déjà Vu\nBjörk - Jóga\n");
+    }
+  });
+
+  it("chooses between the legacy encodings for 30 MB of mixed bytes quickly", () => {
+    const size = 30 * 1024 * 1024;
+    const data = new Uint8Array(size);
+    let seed = 12345;
+    for (let i = 0; i < size; i += 1) {
+      seed = (seed * 1103515245 + 12345) >>> 0;
+      // Half high bytes, half printable ASCII, never a zero.
+      const roll = seed >>> 24;
+      data[i] = roll < 128 ? 0x80 + roll : 0x20 + (roll % 0x5e);
+    }
+    const started = Date.now();
+    const text = decodeImportBytes(data);
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(text.length).toBe(size);
+  });
 });
 
 describe("chooseImportFormat", () => {
@@ -610,24 +746,187 @@ describe("chooseImportFormat", () => {
 
 describe("describeRead", () => {
   it("says what the file was read as", () => {
-    expect(describeRead("soundiiz", [{ name: "", count: 2 }], undefined)).toEqual(["Read as: Soundiiz (CSV)"]);
+    expect(describeRead("soundiiz", { lists: [{ name: "(unnamed)", count: 2 }], all: 2 }, undefined)).toEqual([
+      "Read as: Soundiiz (CSV)",
+    ]);
     expect(describeRead("json", undefined, undefined)).toEqual(["Read as: JSON"]);
   });
+});
 
-  it("adds the lists a file holds when none was chosen, the first three named", () => {
-    const lists = ["A", "B", "C", "D", "E"].map((name) => ({ name, count: 1 }));
-    expect(describeRead("apple-xml", lists, undefined)).toEqual([
-      "Read as: Apple Music / iTunes library (XML)",
-      'It holds 5 lists (A, B, C...); everything in it was read. Use --list "<name>" for one.',
+// --- Fix wave ----------------------------------------------------------------
+
+describe("foreignKindRefusal", () => {
+  it("refuses a foreign format for albums or artists with the existing message, and nothing else", () => {
+    expect(foreignKindRefusal("apple-xml", "albums")).toBe(
+      "A Apple Music / iTunes library (XML) export holds tracks; import it into favourite tracks or a playlist",
+    );
+    expect(foreignKindRefusal("shazam", "artists")).toBe(
+      "A Shazam library (CSV) export holds tracks; import it into favourite tracks or a playlist",
+    );
+    expect(foreignKindRefusal("apple-xml", "tracks")).toBeUndefined();
+    for (const format of ["json", "csv", "text", "m3u", "spotify"] as const) {
+      expect(foreignKindRefusal(format, "albums"), format).toBeUndefined();
+    }
+  });
+});
+
+describe("what all of a file is (openForeign's all and library)", () => {
+  it("a library of 4 songs with playlists of 2 and 1: all is 4, and it is a whole library", () => {
+    const xml = lib(
+      4,
+      pl("Library", [1, 2, 3, 4], "<key>Master</key><true/>") + pl("Two", [1, 2]) + pl("One", [3]),
+    );
+    const opened = openForeign(xml, "apple-xml");
+    expect(opened.lists).toEqual([
+      { name: "Two", count: 2 },
+      { name: "One", count: 1 },
     ]);
-    expect(describeRead("tunemymusic", lists.slice(0, 2), undefined)[1]).toBe(
-      'It holds 2 lists (A, B); everything in it was read. Use --list "<name>" for one.',
+    expect(opened.all).toBe(4);
+    expect(opened.songs()).toHaveLength(4);
+    expect(opened.library).toBe(true);
+    expect(hasListChoice(opened.lists, opened.all)).toBe(true);
+  });
+
+  it("a library with one user playlist: a choice between the library and the playlist", () => {
+    const xml = lib(4, pl("Library", [1, 2, 3, 4], "<key>Master</key><true/>") + pl("Faves", [3]));
+    const opened = openForeign(xml, "apple-xml");
+    expect(opened.lists).toEqual([{ name: "Faves", count: 1 }]);
+    expect(opened.all).toBe(4);
+    expect(hasListChoice(opened.lists, opened.all)).toBe(true);
+  });
+
+  it("a one-playlist export: all is that playlist, no choice, not a whole library", () => {
+    const opened = openForeign(ONE_PLAYLIST, "apple-xml");
+    expect(opened.all).toBe(3);
+    expect(opened.library).toBe(false);
+    expect(hasListChoice(opened.lists, opened.all)).toBe(false);
+  });
+
+  it("TuneMyMusic with a song in two lists: all counts it once", () => {
+    const opened = openForeign(TUNEMYMUSIC, "tunemymusic");
+    expect(opened.lists.map((list) => list.count)).toEqual([2, 2]);
+    expect(opened.all).toBe(3);
+    expect(opened.songs()).toHaveLength(3);
+    expect(opened.library).toBe(false);
+  });
+
+  it("a file of one list (Shazam, Soundiiz, Apple text): no choice", () => {
+    for (const [content, format] of [[SHAZAM, "shazam"], [SOUNDIIZ, "soundiiz"], [APPLE_TEXT, "apple-text"]] as const) {
+      const opened = openForeign(content, format);
+      expect(opened.all, format).toBe(opened.songs().length);
+      expect(hasListChoice(opened.lists, opened.all), format).toBe(false);
+    }
+  });
+});
+
+describe("lists with no name", () => {
+  const head = "Playlist name,Type,Track name,Artist name,ISRC\n";
+  const TMM =
+    head +
+    "Road trip,Playlist,Halo,Beyoncé,\n" +
+    ",Favorite,Jóga,Björk,\n" +
+    ",Favorite,Hyperballad,Björk,\n" +
+    "Chill,Playlist,Glósóli,Sigur Rós,\n";
+
+  it("a TuneMyMusic group with no playlist name takes its Type as a name, and each list reads alone", () => {
+    const opened = openForeign(TMM, "tunemymusic");
+    expect(opened.lists).toEqual([
+      { name: "Road trip", count: 1 },
+      { name: "Favorite", count: 2 },
+      { name: "Chill", count: 1 },
+    ]);
+    expect(opened.all).toBe(4);
+    expect(opened.songs("Road trip").map((t) => t.title)).toEqual(["Halo"]);
+    expect(opened.songs("Favorite").map((t) => t.title)).toEqual(["Jóga", "Hyperballad"]);
+    expect(opened.songs("favorite").map((t) => t.title)).toEqual(["Jóga", "Hyperballad"]);
+    expect(opened.songs("Chill").map((t) => t.title)).toEqual(["Glósóli"]);
+    expect(opened.songs()).toHaveLength(4);
+  });
+
+  it("an unnamed group with no Type is (unnamed); two unnamed groups, and a list already called so, get unique names", () => {
+    const csv =
+      head +
+      ",,Halo,Beyoncé,\n" +
+      ",Favorite,Jóga,Björk,\n" +
+      "Favorite,Playlist,Glósóli,Sigur Rós,\n" +
+      "(unnamed),Playlist,Hoppípolla,Sigur Rós,\n";
+    const opened = openForeign(csv, "tunemymusic");
+    expect(opened.lists).toEqual([
+      { name: "(unnamed)", count: 1 },
+      { name: "Favorite", count: 1 },
+      { name: "Favorite (2)", count: 1 },
+      { name: "(unnamed) (2)", count: 1 },
+    ]);
+    expect(opened.songs("(unnamed)").map((t) => t.title)).toEqual(["Halo"]);
+    expect(opened.songs("Favorite").map((t) => t.title)).toEqual(["Jóga"]);
+    expect(opened.songs("Favorite (2)").map((t) => t.title)).toEqual(["Glósóli"]);
+    expect(opened.songs("(unnamed) (2)").map((t) => t.title)).toEqual(["Hoppípolla"]);
+  });
+
+  it("a library playlist with no name is (unnamed), two of them made unique", () => {
+    const xml = lib(3, pl("", [1]) + pl("", [2, 3]));
+    const opened = openForeign(xml, "apple-xml");
+    expect(opened.lists).toEqual([
+      { name: "(unnamed)", count: 1 },
+      { name: "(unnamed) (2)", count: 2 },
+    ]);
+    expect(opened.songs("(unnamed) (2)").map((t) => t.title)).toEqual(["Song 2", "Song 3"]);
+  });
+
+  it("a file of one list names it (unnamed)", () => {
+    expect(listsIn(SOUNDIIZ, "soundiiz")).toEqual([{ name: "(unnamed)", count: 4 }]);
+  });
+});
+
+describe("describeRead with what all reads", () => {
+  it("names the lists and how many songs everything is, whenever there is a real choice", () => {
+    const lists = ["A", "B", "C", "D", "E"].map((name) => ({ name, count: 1 }));
+    expect(describeRead("apple-xml", { lists, all: 120 }, undefined)).toEqual([
+      "Read as: Apple Music / iTunes library (XML)",
+      'It holds 5 lists (A, B, C...); everything in it was read: 120 songs. Use --list "<name>" for one.',
+    ]);
+    expect(describeRead("apple-xml", { lists: [{ name: "Faves", count: 1 }], all: 4 }, undefined)[1]).toBe(
+      'It holds 1 list (Faves); everything in it was read: 4 songs. Use --list "<name>" for one.',
+    );
+    expect(describeRead("tunemymusic", { lists: [{ name: "Mix", count: 4 }], all: 1 }, undefined)[1]).toBe(
+      'It holds 1 list (Mix); everything in it was read: 1 song. Use --list "<name>" for one.',
     );
   });
 
-  it("adds nothing about lists when one was chosen or the file holds one", () => {
+  it("adds nothing when a list was chosen or the file is one list", () => {
     const lists = [{ name: "A", count: 1 }, { name: "B", count: 1 }];
-    expect(describeRead("apple-xml", lists, "A")).toHaveLength(1);
-    expect(describeRead("apple-xml", [lists[0]!], undefined)).toHaveLength(1);
+    expect(describeRead("apple-xml", { lists, all: 2 }, "A")).toHaveLength(1);
+    expect(describeRead("apple-xml", { lists: [{ name: "A", count: 3 }], all: 3 }, undefined)).toHaveLength(1);
+    expect(describeRead("json", undefined, undefined)).toEqual(["Read as: JSON"]);
+  });
+});
+
+describe("readForCommandLine", () => {
+  it("reads the songs and says what was read, from one opening of the file", () => {
+    const read = readForCommandLine(LIBRARY, "apple-xml", "tracks", undefined);
+    expect(read.songs.map((t) => t.title)).toEqual(["Dancing Queen & Co", "Café del Mar", "Halo", "Glósóli"]);
+    expect(read.lines).toEqual([
+      "Read as: Apple Music / iTunes library (XML)",
+      'It holds 2 lists (Morning, Evening); everything in it was read: 4 songs. Use --list "<name>" for one.',
+    ]);
+    const one = readForCommandLine(LIBRARY, "apple-xml", "tracks", "Evening");
+    expect(one.songs.map((t) => t.title)).toEqual(["Glósóli"]);
+    expect(one.lines).toEqual(["Read as: Apple Music / iTunes library (XML)"]);
+  });
+
+  it("takes --list for a library with one playlist, and refuses it for a file of one list", () => {
+    const xml = lib(4, pl("Library", [1, 2, 3, 4], "<key>Master</key><true/>") + pl("Faves", [3]));
+    expect(readForCommandLine(xml, "apple-xml", "tracks", "Faves").songs.map((t) => t.title)).toEqual(["Song 3"]);
+    for (const [content, format] of [[SHAZAM, "shazam"], [ONE_PLAYLIST, "apple-xml"]] as const) {
+      expect(() => readForCommandLine(content, format, "tracks", "x"), format).toThrow(
+        "This file holds one list; --list is for a file that holds several.",
+      );
+    }
+  });
+
+  it("refuses albums and artists", () => {
+    expect(() => readForCommandLine(SHAZAM, "shazam", "albums", undefined)).toThrow(
+      "A Shazam library (CSV) export holds tracks; import it into favourite tracks or a playlist",
+    );
   });
 });
