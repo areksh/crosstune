@@ -803,39 +803,60 @@ next due is kept in `upkeep-state.json`.
 
 #### Files from other tools
 
+*How to get it* is how each tool describes its own export; it was not checked
+here against a fresh export from each tool (only Soundiiz's sample file was
+read).
+
 | Format (`--format`) | What the file is | How to get it | Carries |
 | ------------------- | ---------------- | ------------- | ------- |
 | `spotify` | An Exportify CSV | [Exportify](https://exportify.net), below | ISRC; one list |
 | `apple-xml` | Apple Music / iTunes library or playlist, as XML | Music: File > Library > Export Library... (or File > Library > Export Playlist..., choosing XML) | No ISRC; every playlist of a library |
-| `apple-text` | An Apple Music playlist as text | Music: File > Library > Export Playlist..., choosing Text Files | No ISRC; one list |
+| `apple-text` | An Apple Music playlist as text (or that file re-saved as a CSV) | Music: File > Library > Export Playlist..., choosing Text Files | No ISRC; one list |
 | `shazam` | Your Shazam library as CSV | The CSV from the library page at shazam.com | No ISRC; one list |
 | `tunemymusic` | A TuneMyMusic export | TuneMyMusic's export to a file | ISRC; every playlist in the file |
 | `soundiiz` | A Soundiiz export | Soundiiz's export to a file | ISRC; one list |
 
 Without `--format` (and on the page, with the format on *Detect from file*)
-a file is recognised from its content, whatever it is called: a `.txt` or `.csv`
-that is a Soundiiz export is read as one. Only when the content tells nothing is
-the extension used (`.json`, `.csv`, `.txt`, `.m3u`, `.xml`); `--format` always
-wins. The printed plan starts with `Read as: ...`.
+a file is recognised from its content (its first 64 KB), whatever it is called:
+a `.txt` or `.csv` that is a Soundiiz export is read as one, and so is an Apple
+Music text export that a spreadsheet re-saved as a comma or semicolon CSV. Only
+when the content tells nothing is the extension used (`.json`, `.csv`, `.txt`,
+`.m3u`, `.xml`). `--format` wins, except that a file given as `csv` or `text`
+that is in a tool's own shape is read as that tool's (as Exportify files always
+were); the printed plan's `Read as: ...` line, and the line under the page's
+format choice, say so.
 
 A file that holds several lists (a library XML, a TuneMyMusic file) is read
 whole, every song once in the file's order, unless you name one:
 `import --favourites Library.xml --list "Road trip"`. A library XML is read as
 every song in the library (a file exported from one playlist, as that playlist,
-in its order); on the page a *Which list* choice appears. `--list` is refused for
-`json`, `csv`, `text`, `m3u` and `spotify`, which hold one list. Songs are matched
-by ISRC where the file has one, else by artist and title, as above. Shazam lists
-each time a song was recognised: one recognised twice is read once. These
-formats hold tracks, so they go to favourite tracks or a playlist.
+in its order). On the page a *Which list* choice appears whenever there is a
+choice -- two lists or more, or a library with one playlist -- starting with
+*The whole library (N songs)* for a library (*All of them (N songs)* for another
+file), N being what reading everything gives; the printed plan says the same:
+`It holds 2 lists (Morning, Evening); everything in it was read: 4 songs.`. A
+list with no name is called by its TuneMyMusic *Type* (`Favorite`), else
+`(unnamed)`, and lists of the same name become `Road trip (2)`, `Road trip (3)`;
+`--list` and the page take those names. `--list` is refused for `json`, `csv`,
+`text`, `m3u` and `spotify`, for a file of one list, and with `--account`.
+Songs are matched by ISRC where the file has one, else by artist and title, as
+above. Shazam lists each time a song was recognised: one recognised twice is
+read once. These formats hold tracks, so they go to favourite tracks or a
+playlist; the page refuses them for favourite albums or artists before sending
+anything.
 
-Left out of a library XML: podcasts, films, TV programmes, voice memos and books
-(they are not songs). A large library XML is reduced in the page to its songs
-before it is sent; any other file the server would refuse (about 31 MB) is not
-sent, and the page says so.
+Left out of a library XML: podcasts, films, TV programmes, music videos, voice
+memos and books (they are not songs). A large library XML is reduced in the page
+to its songs before it is sent; a request the server would refuse (about 31 MB,
+as sent) is not sent, and the page says so (for a whole library, asking you to
+choose one list).
 
-Text is read as UTF-8, UTF-16 (with or without a byte-order mark) and, when it is
-neither, as the Windows or the old Mac encoding, chosen by what the text looks
-like; for a short file with few accented letters that choice can be wrong. A
+Text is read as UTF-8 or UTF-16 (with or without a byte-order mark). A file that
+is mostly UTF-8 with a stray invalid byte stays UTF-8, the byte shown as `�`.
+Anything else is read as the Windows or the old Mac encoding, whichever reads
+more like names (fewer symbols where letters belong, rare letters, capitals
+straight after small letters); that is a guess, and it can be wrong for a file
+whose only letter beyond ASCII is a single capital (`Œuvre`, `Ólafur`). A
 TuneMyMusic file without its `Playlist name` and `Type` columns is taken for an
 Exportify one. The readers go by column *names*, not positions, so a tool adding
 or reordering columns does not break them; they were built from the tools'

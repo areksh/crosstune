@@ -11,12 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **More import formats.** `import` (and the Import page) now reads an Apple
   Music / iTunes library or playlist (XML, or a playlist exported as text), a
-  Shazam library CSV, and TuneMyMusic and Soundiiz exports. A file is recognised
-  by its content, whatever it is called (`--format` still wins), and the printed
-  plan says what it was read as. A file with several lists (a library XML, a
+  Shazam library CSV, and TuneMyMusic and Soundiiz exports (and an Apple text
+  export re-saved as a CSV). A file is recognised by its content, whatever it is
+  called (`--format` still wins, but a `csv` or `text` in a tool's own shape is
+  read as that tool's, as Exportify files were), and the printed plan and the
+  page say what it was read as. A file with several lists (a library XML, a
   TuneMyMusic file) is read whole unless `--list <name>` (on the page, *Which
-  list*) picks one. Files are read as UTF-8, UTF-16 or a Windows/Mac text; a
-  large library XML is reduced in the page to its songs before it is sent.
+  list*, offered whenever there is a choice, a library with one playlist
+  included) picks one; the whole is counted as what it reads, and a list with
+  no name is called by its TuneMyMusic Type or `(unnamed)` so it can be chosen.
+  These files are refused for favourite albums and artists, on the page before
+  anything is sent. Files are read as UTF-8 (a stray invalid byte stays one
+  `�`, as before), UTF-16, or a Windows/Mac text chosen by which reads more like
+  names; a large library XML is reduced in the page to its songs before it is
+  sent, the page says *Reading ...* while a large file is read, and editing a
+  chosen file's text keeps its name for choosing the format.
 - **`crosstune doctor`, and *Check everything* in Settings.** One look at what
   crosstune needs in order to keep working by itself: Node's version, the config
   folder (it exists, can be written, is yours alone), each file it keeps can be
