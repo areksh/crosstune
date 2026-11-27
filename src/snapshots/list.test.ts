@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import type { HistoryEntry } from "../features/history.js";
 import type { PlaylistId } from "../services/ids.js";
 import { versionLines, pickVersion, resolveList, rowLine, rowsOf } from "./list.js";
 import { addVersion, markDeleted, type ListHistory, type ListKey } from "./model.js";
@@ -21,14 +20,8 @@ const p1 = make(P1, "Road", [
   ["2026-03-02T05:00:00.000Z", ["a", "b"]],
   ["2026-03-03T05:00:00.000Z", ["b"]],
 ]);
-const written: HistoryEntry = {
-  id: "aaaa1111",
-  at: "2026-03-02T01:00:00.000Z",
-  tool: "x",
-  source: "cli",
-  label: "x",
-  ops: [{ kind: "add-tracks", playlistId: "spotify:p1" as PlaylistId, entries: [] }],
-};
+// The third version was judged outside crosstune when it was captured; the second was crosstune's own.
+const marked: ListHistory = { ...p1, versions: p1.versions.map((v, i) => (i === 2 ? { ...v, outside: true as const } : v)) };
 
 describe("pickVersion", () => {
   it("counts back from the newest: 0 is the newest, 1 the one before", () => {
@@ -52,33 +45,36 @@ describe("pickVersion", () => {
 });
 
 describe("the lists", () => {
-  it("marks a list whose newest version nothing in History accounts for", () => {
-    const rows = rowsOf([p1, make(FAV, "Favourite tracks", [["2026-03-01T05:00:00.000Z", ["t"]]])], [written]);
+  it("marks a list whose newest version was judged outside crosstune when it was captured, and never looks at History", () => {
+    const rows = rowsOf([marked, make(FAV, "Favourite tracks", [["2026-03-01T05:00:00.000Z", ["t"]]])]);
     expect(rows.map((r) => [r.key.id || r.key.kind, r.versions, r.outside])).toEqual([
       ["spotify:p1", 3, true],
       ["favourite-tracks", 1, false],
     ]);
-    expect(rowsOf([p1], [written, { ...written, id: "bbbb2222", at: "2026-03-03T01:00:00.000Z" }])[0]!.outside).toBe(false);
+    expect(rowsOf([p1])[0]!.outside).toBe(false);
+    // An older version's mark does not mark the list.
+    expect(rowsOf([{ ...p1, versions: p1.versions.map((v, i) => (i === 1 ? { ...v, outside: true as const } : v)) }])[0]!.outside).toBe(false);
   });
 
   it("says a list's name, versions, newest time and, when it applies, that it changed outside crosstune", () => {
-    const [row] = rowsOf([p1], []);
+    const [row] = rowsOf([marked]);
     expect(rowLine(row!)).toBe("Road (Spotify playlist spotify:p1): 3 versions, newest 2026-03-03 05:00 UTC (changed outside crosstune)");
-    const [fav] = rowsOf([make(FAV, "Favourite tracks", [["2026-03-01T05:00:00.000Z", ["t"]]])], []);
+    const [fav] = rowsOf([make(FAV, "Favourite tracks", [["2026-03-01T05:00:00.000Z", ["t"]]])]);
     expect(rowLine(fav!)).toBe("Favourite tracks (TIDAL): 1 version, newest 2026-03-01 05:00 UTC");
   });
 
   it("says a deleted playlist is deleted", () => {
-    const [row] = rowsOf([markDeleted(p1, "2026-03-04T05:00:00.000Z")], [written]);
+    const [row] = rowsOf([markDeleted(p1, "2026-03-04T05:00:00.000Z")]);
     expect(rowLine(row!)).toContain("deleted");
   });
 
-  it("lists a list's versions, newest first, marking those made outside crosstune", () => {
-    expect(versionLines(p1, [written])).toEqual([
+  it("lists a list's versions, newest first, marking those judged outside when captured", () => {
+    expect(versionLines(marked)).toEqual([
       "0  2026-03-03 05:00 UTC  1 song  (changed outside crosstune)",
       "1  2026-03-02 05:00 UTC  2 songs",
       "2  2026-03-01 05:00 UTC  1 song",
     ]);
+    expect(versionLines(p1)[0]).not.toContain("outside");
   });
 });
 

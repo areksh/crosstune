@@ -3315,7 +3315,8 @@ export function parseDoctorArgs(argv: readonly string[]): DoctorArgs {
 
 /** What the `snapshots` command was asked to do. */
 export type SnapshotsArgs =
-  | { action: "show" | "off" | "now" | "forget" }
+  | { action: "show" | "off" | "now" }
+  | { action: "forget"; yes: boolean }
   | { action: "on"; at?: string }
   | { action: "list"; list?: ListRef }
   | { action: "diff"; list: ListRef; from?: string; to?: string };
@@ -3332,7 +3333,7 @@ const FAVOURITE_WORDS: Record<string, "favourite-tracks" | "favourite-albums" | 
 
 /**
  * Parse the arguments for `snapshots`: nothing or `show`, `on [--at HH:MM]`,
- * `off`, `now`, `forget`, `list [<playlist>]` and `diff <playlist> [<version>
+ * `off`, `now`, `forget [--yes]`, `list [<playlist>]` and `diff <playlist> [<version>
  * [<version>]]`. A `<playlist>` is an id or link, or `favourites`,
  * `favourite-albums` or `favourite-artists` (with `--service <name>` when more
  * than one service has that list).
@@ -3342,11 +3343,15 @@ const FAVOURITE_WORDS: Record<string, "favourite-tracks" | "favourite-albums" | 
 export function parseSnapshotsArgs(argv: readonly string[]): SnapshotsArgs {
   const [action, ...rest] = argv;
   switch (action) {
+    case "forget":
+      if (rest.length > 1 || (rest[0] !== undefined && rest[0] !== "--yes")) {
+        throw new Error("snapshots forget takes only --yes");
+      }
+      return { action, yes: rest[0] === "--yes" };
     case undefined:
     case "show":
     case "off":
     case "now":
-    case "forget":
       if (rest.length > 0) {
         throw new Error(`snapshots ${action ?? "show"} takes no arguments`);
       }

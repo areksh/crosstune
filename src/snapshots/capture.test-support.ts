@@ -32,6 +32,8 @@ export interface FakeClient extends CaptureClient {
   /** Playlist ids whose tracks cannot be read. */
   failTracksOf: Set<string>;
   failPlaylists: boolean;
+  /** Who is signed in, as `account()` says; null for a service that names nobody. */
+  accountId: string | null;
   /** Every method name called, in order. */
   calls: string[];
 }
@@ -46,10 +48,11 @@ export function fakeClient(service: ServiceName, account: string | null = `${ser
     favArtists: [],
     failTracksOf: new Set(),
     failPlaylists: false,
+    accountId: account,
     calls: [],
     account: () => {
       client.calls.push("account");
-      return account === null ? undefined : { id: account as UserId };
+      return client.accountId === null ? undefined : { id: client.accountId as UserId };
     },
     getUserPlaylists: async () => {
       client.calls.push("getUserPlaylists");

@@ -23,7 +23,7 @@ export interface SnapshotStore {
 }
 
 const KINDS: readonly ListKind[] = ["playlist", "favourite-tracks", "favourite-albums", "favourite-artists"];
-const VERSION_PROPERTIES = ["at", "name", "ids", "deleted"];
+const VERSION_PROPERTIES = ["at", "name", "ids", "deleted", "outside"];
 
 /** FNV-1a, 32 bits, in hex: enough to keep two ids' files apart. */
 function hash(text: string): string {
@@ -78,12 +78,21 @@ function parseHistory(raw: unknown): ListHistory {
       typeof version["name"] !== "string" ||
       !Array.isArray(version["ids"]) ||
       !version["ids"].every((id) => typeof id === "string") ||
-      (version["deleted"] !== undefined && version["deleted"] !== true)
+      (version["deleted"] !== undefined && version["deleted"] !== true) ||
+      (version["outside"] !== undefined && version["outside"] !== true)
     ) {
       throw new Error("a version has the wrong shape");
     }
   }
-  return { key, versions: raw["versions"] as ListHistory["versions"], songs: raw["songs"] as ListHistory["songs"] };
+  if (raw["account"] !== undefined && typeof raw["account"] !== "string") {
+    throw new Error("the account has the wrong shape");
+  }
+  return {
+    key,
+    versions: raw["versions"] as ListHistory["versions"],
+    songs: raw["songs"] as ListHistory["songs"],
+    ...(raw["account"] !== undefined && { account: raw["account"] }),
+  };
 }
 
 /** Whether `value` is what a list's file holds, by the check `load` makes. */

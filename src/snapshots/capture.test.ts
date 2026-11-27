@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { album, artist, fakeClient, memoryStore, playlist, track } from "./capture.test-support.js";
 import { captureService, EMPTY_SEEN, readOnly, type ServiceSeen } from "./capture.js";
+import type { HistoryEntry } from "../features/history.js";
+import type { PlaylistId } from "../services/ids.js";
 import { markDeleted, type ListKey } from "./model.js";
 
 const D1 = new Date("2026-11-01T04:30:00.000Z");
@@ -125,7 +127,7 @@ describe("captureService", () => {
     const saves = store.saves;
     client.failPlaylists = true;
     client.playlists = [];
-    const seen: ServiceSeen = { seen: { "spotify:p1": 1 }, pendingEmpty: {} };
+    const seen: ServiceSeen = { seen: { "spotify:p1": D1.toISOString() }, pendingEmpty: {} };
     const result = await capture(client, store, seen, D2);
     expect(result.outcome).toMatchObject({ ok: false, error: "playlists are down", read: 0, changed: 0, deleted: 0 });
     expect(store.saves).toBe(saves);
@@ -182,13 +184,13 @@ describe("captureService", () => {
     expect(outcome.changed).toBe(1);
   });
 
-  it("does not call a playlist deleted on one pass, but on two", async () => {
+  it("does not call a playlist deleted when first missing, but when missing again 12 hours later", async () => {
     const { client, store } = setup();
     await capture(client, store, EMPTY_SEEN, D1);
     client.playlists = [playlist("spotify", 2)];
     const first = await capture(client, store, EMPTY_SEEN, D2);
     expect(first.outcome.deleted).toBe(0);
-    expect(first.seen.seen).toEqual({ "spotify:p1": 1 });
+    expect(first.seen.seen).toEqual({ "spotify:p1": D2.toISOString() });
     expect(store.load(PL1)!.versions.at(-1)!.deleted).toBeUndefined();
 
     const second = await capture(client, store, first.seen, D3);
@@ -219,7 +221,7 @@ describe("captureService", () => {
     const { client, store } = setup();
     await capture(client, store, EMPTY_SEEN, D1);
     client.playlists[0] = playlist("spotify", 1, { ownerId: "spotify:someone" as never });
-    const first = await capture(client, store, { seen: { "spotify:p1": 1 }, pendingEmpty: {} }, D2);
+    const first = await capture(client, store, { seen: { "spotify:p1": D1.toISOString() }, pendingEmpty: {} }, D2);
     expect(first.outcome.deleted).toBe(0);
     expect(first.seen.seen).toEqual({});
   });
@@ -290,5 +292,271 @@ describe("captureService", () => {
     expect(Object.keys(limited).sort()).toEqual(["account", "getFavoriteAlbums", "getFavoriteArtists", "getFavoriteTracks", "getPlaylistTracks", "getUserPlaylists", "service"]);
     const { outcome } = await captureService(limited, store, EMPTY_SEEN, D1);
     expect(outcome).toMatchObject({ ok: true, failed: [] });
+  });
+});
+
+const DAY = 86_400_000;
+const at = (base: Date, ms: number): Date => new Date(base.getTime() + ms);
+const deletedAnywhere = (store: ReturnType<typeof memoryStore>): number =>
+  [...store.histories.values()].filter((h) => h.versions.some((v) => v.deleted === true)).length;
+
+describe("snapshots belong to an account", () => {
+  function twoAccounts() {
+    const alice = fakeClient("spotify", "spotify:alice");
+    alice.playlists = [playlist("spotify", 1, { ownerId: "spotify:alice" as never }), playlist("spotify", 2, { ownerId: "spotify:alice" as never })];
+    alice.tracks["spotify:p1"] = [track("spotify", 1)];
+    alice.tracks["spotify:p2"] = [track("spotify", 2)];
+    alice.favTracks = [track("spotify", 1), track("spotify", 2), track("spotify", 3)];
+    const bob = fakeClient("spotify", "spotify:bob");
+    bob.playlists = [playlist("spotify", 9, { ownerId: "spotify:bob" as never })];
+    bob.tracks["spotify:p9"] = [track("spotify", 9)];
+    bob.favTracks = [track("spotify", 7), track("spotify", 8)];
+    return { alice, bob, store: memoryStore() };
+  }
+  const MESSAGE = "These snapshots belong to another Spotify account; sign in as it, or run crosstune forget spotify to start afresh.";
+
+  it("records the account with the lists and the service, and a second day as the same account changes nothing", async () => {
+    const { alice, store } = twoAccounts();
+    const first = await capture(alice, store, EMPTY_SEEN, D1);
+    expect(first.seen.account).toBe("spotify:alice");
+    expect(store.load(PL1)!.account).toBe("spotify:alice");
+    const saves = store.saves;
+    const second = await capture(alice, store, first.seen, D2);
+    expect(second.outcome).toMatchObject({ ok: true, changed: 0 });
+    expect(store.saves).toBe(saves);
+  });
+
+  it("refuses another account on the service: nothing read, stored or marked deleted", async () => {
+    const { alice, bob, store } = twoAccounts();
+    const first = await capture(alice, store, EMPTY_SEEN, D1);
+    const saves = store.saves;
+    for (const day of [D2, D3]) {
+      const result = await capture(bob, store, first.seen, day);
+      expect(result.outcome).toMatchObject({ ok: false, error: MESSAGE, read: 0, changed: 0, deleted: 0, touched: [], outside: [] });
+      expect(result.seen).toEqual(first.seen);
+    }
+    expect(bob.calls).toEqual(["account", "account"]);
+    expect(store.saves).toBe(saves);
+    expect(store.load(FAV)!.versions).toHaveLength(1);
+    expect(deletedAnywhere(store)).toBe(0);
+  });
+
+  it("refuses each list of another account on its own file when the state was lost", async () => {
+    const { alice, bob, store } = twoAccounts();
+    await capture(alice, store, EMPTY_SEEN, D1);
+    const day2 = await capture(bob, store, EMPTY_SEEN, D2);
+    const day3 = await capture(bob, store, day2.seen, D3);
+    expect(day2.outcome.ok).toBe(true);
+    const refused = day2.outcome.failed.filter((f) => f.error === MESSAGE).map((f) => `${f.key.kind}:${f.key.id}`).sort();
+    expect(refused).toEqual(["favourite-albums:", "favourite-artists:", "favourite-tracks:", "playlist:spotify:p1", "playlist:spotify:p2"]);
+    expect(store.load(FAV)!.versions).toHaveLength(1);
+    expect(store.load(FAV)!.account).toBe("spotify:alice");
+    expect(deletedAnywhere(store)).toBe(0);
+    expect(day3.outcome.deleted).toBe(0);
+    // Bob's own list is kept, as his.
+    expect(store.load({ ...PL1, id: "spotify:p9" })!.account).toBe("spotify:bob");
+    expect(day2.outcome.outside).toEqual([]);
+  });
+
+  it("makes no check for a service that names no account", async () => {
+    const { alice, store } = twoAccounts();
+    alice.accountId = null;
+    alice.playlists[0] = playlist("spotify", 1);
+    const first = await capture(alice, store, EMPTY_SEEN, D1);
+    expect(first.outcome.ok).toBe(true);
+    expect(store.load(PL1)).not.toHaveProperty("account");
+    expect(first.seen.account).toBeUndefined();
+    alice.accountId = "spotify:someone";
+    expect((await capture(alice, store, first.seen, D2)).outcome.ok).toBe(true);
+  });
+});
+
+describe("a deletion is believed only over time", () => {
+  function library(n: number) {
+    const client = fakeClient("spotify");
+    client.playlists = Array.from({ length: n }, (_, i) => playlist("spotify", i + 1));
+    client.playlists.forEach((p, i) => (client.tracks[p.id] = [track("spotify", i + 1)]));
+    return { client, store: memoryStore(), all: client.playlists };
+  }
+  const NOTE = "Most of your playlists were not listed; nothing was marked as deleted.";
+
+  it("does not believe a list that lost most of the playlists, day after day, and nothing churns when they are back", async () => {
+    const { client, store, all } = library(300);
+    let seen = (await capture(client, store, EMPTY_SEEN, D1)).seen;
+    client.playlists = all.slice(0, 30);
+    const day2 = await capture(client, store, seen, D2);
+    expect(day2.outcome).toMatchObject({ ok: true, deleted: 0, notes: [NOTE] });
+    expect(day2.seen.seen).toEqual({});
+    expect(day2.seen.largeAbsenceSince).toBe(D2.toISOString());
+    const day3 = await capture(client, store, day2.seen, D3);
+    expect(day3.outcome).toMatchObject({ deleted: 0, notes: [NOTE] });
+    expect(day3.seen.largeAbsenceSince).toBe(D2.toISOString());
+    expect(deletedAnywhere(store)).toBe(0);
+    client.playlists = all;
+    const saves = store.saves;
+    const back = await capture(client, store, day3.seen, D4);
+    expect(back.outcome).toMatchObject({ changed: 0, deleted: 0, notes: [] });
+    expect(back.seen.largeAbsenceSince).toBeUndefined();
+    expect(store.saves).toBe(saves);
+    seen = back.seen;
+  });
+
+  it("believes the same large absence once it has lasted seven days, playlist by playlist", async () => {
+    const { client, store, all } = library(12);
+    const first = await capture(client, store, EMPTY_SEEN, D1);
+    client.playlists = all.slice(0, 4);
+    const day2 = await capture(client, store, first.seen, D2);
+    expect(day2.outcome.notes).toEqual([NOTE]);
+    const week = at(D2, 7 * DAY);
+    const believed = await capture(client, store, day2.seen, week);
+    expect(believed.outcome).toMatchObject({ deleted: 0, notes: [] });
+    expect(Object.keys(believed.seen.seen)).toHaveLength(8);
+    expect(believed.seen.largeAbsenceSince).toBe(D2.toISOString());
+    const gone = await capture(client, store, believed.seen, at(week, DAY));
+    expect(gone.outcome.deleted).toBe(8);
+  });
+
+  it("does not take half or fewer, or five or fewer, for a large absence", async () => {
+    const { client, store, all } = library(10);
+    const first = await capture(client, store, EMPTY_SEEN, D1);
+    client.playlists = all.filter((p) => p.id !== "spotify:p1" && p.id !== "spotify:p2");
+    const day2 = await capture(client, store, first.seen, D2);
+    expect(day2.outcome.notes).toEqual([]);
+    expect(Object.keys(day2.seen.seen).sort()).toEqual(["spotify:p1", "spotify:p2"]);
+    const day3 = await capture(client, store, day2.seen, D3);
+    expect(day3.outcome.deleted).toBe(2);
+    const six = library(6);
+    const one = await capture(six.client, six.store, EMPTY_SEEN, D1);
+    six.client.playlists = six.all.slice(0, 2);
+    const two = await capture(six.client, six.store, one.seen, D2);
+    expect(two.outcome.notes).toEqual([]);
+    expect(Object.keys(two.seen.seen)).toHaveLength(4);
+  });
+
+  it("does not delete a playlist missing on two captures five minutes apart", async () => {
+    const { client, store, all } = library(10);
+    const first = await capture(client, store, EMPTY_SEEN, D1);
+    client.playlists = all.slice(1);
+    const day2 = await capture(client, store, first.seen, D2);
+    const soon = await capture(client, store, day2.seen, at(D2, 5 * 60_000));
+    expect(soon.outcome.deleted).toBe(0);
+    expect(soon.seen.seen).toEqual({ "spotify:p1": D2.toISOString() });
+    const later = await capture(client, store, soon.seen, at(D2, 12 * 3_600_000));
+    expect(later.outcome.deleted).toBe(1);
+  });
+});
+
+describe("what is kept of an empty read", () => {
+  it("drops a held-back mark whose list is not read this pass", async () => {
+    const { client, store } = setup();
+    await capture(client, store, EMPTY_SEEN, D1);
+    client.tracks["spotify:p1"] = [];
+    const held = await capture(client, store, EMPTY_SEEN, D2);
+    expect(Object.keys(held.seen.pendingEmpty)).toHaveLength(1);
+    client.failTracksOf.add("spotify:p1");
+    const failed = await capture(client, store, held.seen, D3);
+    expect(failed.seen.pendingEmpty).toEqual({});
+    client.failTracksOf.clear();
+    client.playlists = client.playlists.filter((p) => p.id !== "spotify:p1");
+    const gone = await capture(client, store, held.seen, D3);
+    expect(gone.seen.pendingEmpty).toEqual({});
+  });
+});
+
+describe("a playlist read incompletely", () => {
+  it("is not stored when the read has fewer than half of the songs the service counts", async () => {
+    const { client, store } = setup();
+    client.playlists = [
+      playlist("spotify", 1, { trackCount: 20 }),
+      playlist("spotify", 2, { trackCount: 20 }),
+      playlist("spotify", 3, { trackCount: 8 }),
+      playlist("spotify", 4),
+    ];
+    client.tracks["spotify:p1"] = [1, 2, 3, 4, 5].map((n) => track("spotify", n));
+    client.tracks["spotify:p2"] = Array.from({ length: 10 }, (_, n) => track("spotify", n + 10));
+    client.tracks["spotify:p3"] = [track("spotify", 1)];
+    client.tracks["spotify:p4"] = [track("spotify", 1)];
+    const { outcome } = await capture(client, store, EMPTY_SEEN, D1);
+    expect(outcome.failed).toEqual([{ key: PL1, error: "Playlist 1 was read incompletely (5 of 20)" }]);
+    expect(store.load(PL1)).toBeUndefined();
+    expect(["spotify:p2", "spotify:p3", "spotify:p4"].every((id) => store.load({ ...PL1, id }) !== undefined)).toBe(true);
+  });
+});
+
+describe("judging a change as outside crosstune", () => {
+  const entry = (atTime: Date, playlistId: string): HistoryEntry => ({
+    id: "aaaa1111",
+    at: atTime.toISOString(),
+    tool: "x",
+    source: "cli",
+    label: "x",
+    ops: [{ kind: "add-tracks", playlistId: playlistId as PlaylistId, entries: [] }],
+  });
+
+  it("marks a version no History entry accounts for, keeps the mark when History is later emptied, and leaves crosstune's own unmarked", async () => {
+    const { client, store } = setup();
+    let entries: HistoryEntry[] = [];
+    const options = { history: () => entries };
+    await captureService(client, store, EMPTY_SEEN, D1, options);
+    expect(store.load(PL1)!.versions[0]!.outside).toBeUndefined();
+
+    client.tracks["spotify:p1"] = [track("spotify", 1)];
+    const second = await captureService(client, store, EMPTY_SEEN, D2, options);
+    expect(second.outcome.outside).toEqual([{ key: PL1, name: "Playlist 1" }]);
+    expect(store.load(PL1)!.versions[1]!.outside).toBe(true);
+
+    client.tracks["spotify:p1"] = [track("spotify", 1), track("spotify", 4)];
+    entries = [entry(at(D2, 3_600_000), "spotify:p1")];
+    const third = await captureService(client, store, EMPTY_SEEN, D3, options);
+    expect(third.outcome.outside).toEqual([]);
+    expect(store.load(PL1)!.versions[2]!.outside).toBeUndefined();
+
+    entries = [];
+    client.tracks["spotify:p2"] = [];
+    await captureService(client, store, EMPTY_SEEN, D4, options);
+    expect(store.load(PL1)!.versions.map((v) => v.outside === true)).toEqual([false, true, false]);
+  });
+
+  it("judges by when the list was read: an entry written after the capture began but before the read is crosstune's", async () => {
+    const { client, store } = setup();
+    const entries: HistoryEntry[] = [];
+    const options = { history: () => entries, clock: () => at(D2, 1_000) };
+    await captureService(client, store, EMPTY_SEEN, D1, options);
+    client.tracks["spotify:p1"] = [track("spotify", 1)];
+    const read = client.getPlaylistTracks;
+    client.getPlaylistTracks = async (id) => {
+      const tracks = await read(id);
+      entries.push(entry(at(D2, 500), "spotify:p1"));
+      return tracks;
+    };
+    const { outcome } = await captureService(client, store, EMPTY_SEEN, D2, options);
+    expect(outcome.changed).toBe(1);
+    expect(outcome.outside).toEqual([]);
+  });
+
+  it("marks a deleted version no History entry accounts for", async () => {
+    const { client, store } = setup();
+    const options = { history: () => [] as HistoryEntry[] };
+    await captureService(client, store, EMPTY_SEEN, D1, options);
+    client.playlists = [client.playlists[1]!];
+    const first = await captureService(client, store, EMPTY_SEEN, D2, options);
+    const second = await captureService(client, store, first.seen, D3, options);
+    expect(second.outcome.outside).toEqual([{ key: PL1, name: "Playlist 1", deleted: true }]);
+    expect(store.load(PL1)!.versions.at(-1)).toMatchObject({ deleted: true, outside: true });
+  });
+
+  it("judges nothing when History cannot be read, and says so", async () => {
+    const { client, store } = setup();
+    await captureService(client, store, EMPTY_SEEN, D1, { history: () => [] });
+    client.tracks["spotify:p1"] = [track("spotify", 1)];
+    const { outcome } = await captureService(client, store, EMPTY_SEEN, D2, {
+      history: () => {
+        throw new Error("history unreadable");
+      },
+    });
+    expect(outcome.changed).toBe(1);
+    expect(outcome.outside).toEqual([]);
+    expect(store.load(PL1)!.versions[1]!.outside).toBeUndefined();
+    expect(outcome.notes.join("\n")).toContain("history unreadable");
   });
 });

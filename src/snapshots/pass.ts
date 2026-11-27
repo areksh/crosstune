@@ -11,7 +11,6 @@ import { labelOf } from "../services/errors.js";
 import type { ServiceName } from "../services/names.js";
 import { captureService, lineOf, type CaptureClient, type CaptureOutcome, type ServiceSeen } from "./capture.js";
 import type { ListKey } from "./model.js";
-import { changedOutside } from "./outside.js";
 import type { SnapshotsConfig } from "./settings.js";
 import { belongsTo, isDue, type ServiceRun, type SnapshotsState } from "./state.js";
 
@@ -79,14 +78,20 @@ function warnOnce(deps: Pick<SnapshotsDeps, "warn">, memo: SnapshotsMemo, kind: 
 
 function sliceOf(state: SnapshotsState, service: ServiceName): ServiceSeen {
   const pick = <T>(map: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(map).filter(([key]) => belongsTo(key, service)));
-  return { seen: pick(state.seen), pendingEmpty: pick(state.pendingEmpty) };
+  const run = state.services[service];
+  return {
+    seen: pick(state.seen),
+    pendingEmpty: pick(state.pendingEmpty),
+    ...(run?.account !== undefined && { account: run.account }),
+    ...(run?.largeAbsenceSince !== undefined && { largeAbsenceSince: run.largeAbsenceSince }),
+  };
 }
 
 function replaced<T>(map: Record<string, T>, service: ServiceName, part: Record<string, T>): Record<string, T> {
   return { ...Object.fromEntries(Object.entries(map).filter(([key]) => !belongsTo(key, service))), ...part };
 }
 
-function runOf(outcome: CaptureOutcome, at: string): ServiceRun {
+function runOf(outcome: CaptureOutcome, at: string, memory: ServiceSeen): ServiceRun {
   return {
     at,
     ok: outcome.ok,
@@ -95,30 +100,22 @@ function runOf(outcome: CaptureOutcome, at: string): ServiceRun {
     deleted: outcome.deleted,
     failed: outcome.failed.length,
     ...(outcome.error !== undefined && { error: outcome.error }),
+    ...(memory.account !== undefined && { account: memory.account }),
+    ...(memory.largeAbsenceSince !== undefined && { largeAbsenceSince: memory.largeAbsenceSince }),
   };
 }
 
-function outsideOf(deps: SnapshotsDeps, outcomes: readonly CaptureOutcome[], at: string, memo: SnapshotsMemo): OutsideList[] {
-  try {
-    let entries: readonly HistoryEntry[] | undefined;
-    const outside: OutsideList[] = [];
-    for (const key of outcomes.flatMap((outcome) => outcome.touched)) {
-      const history = deps.store.load(key);
-      const version = history?.versions.find((candidate) => candidate.at === at);
-      // A first version has nothing before it to differ from; History is read once, and only when there is something to judge.
-      if (history === undefined || version === undefined || history.versions.length < 2) {
-        continue;
-      }
-      entries ??= deps.history();
-      if (changedOutside(history, entries).some((change) => change.at === at)) {
-        outside.push({ key, name: version.name, ...(version.deleted === true && { deleted: true as const }) });
-      }
-    }
-    return outside;
-  } catch (error) {
-    warnOnce(deps, memo, "history", `Snapshots: what changed outside crosstune could not be worked out (${lineOf(error)})`);
-    return [];
-  }
+/** How long after a capture in which no service answered the next is tried, and after how many such captures in a row it is longer. */
+function retryAfter(failures: number): number {
+  return failures >= 4 ? 6 * 3_600_000 : RETRY_MS;
+}
+
+/** Keep that a capture found no service to read, and when to try again. */
+function keepFailure(deps: SnapshotsDeps, now: Date): void {
+  deps.state.update((fresh) => {
+    const failures = (fresh.failures ?? 0) + 1;
+    return { ...fresh, failures, retryAt: new Date(now.getTime() + retryAfter(failures)).toISOString() };
+  });
 }
 
 function tell(deps: SnapshotsDeps, memo: SnapshotsMemo, outcome: CaptureOutcome): void {
@@ -130,6 +127,9 @@ function tell(deps: SnapshotsDeps, memo: SnapshotsMemo, outcome: CaptureOutcome)
     warnOnce(deps, memo, unread, `Snapshots: ${label} could not be read (${outcome.error ?? "unknown error"}).`);
   } else {
     warned.delete(unread);
+  }
+  for (const note of outcome.notes) {
+    warnOnce(deps, memo, `note:${outcome.service}:${note}`, `Snapshots: ${label}: ${note}`);
   }
   const first = outcome.failed[0];
   if (first === undefined) {
@@ -144,6 +144,7 @@ async function capture(deps: SnapshotsDeps, memo: SnapshotsMemo): Promise<PassRe
   const at = now.toISOString();
   const clients = await deps.services();
   if (clients.length === 0) {
+    keepFailure(deps, now);
     return nothing();
   }
   const before = deps.state.load();
@@ -153,9 +154,9 @@ async function capture(deps: SnapshotsDeps, memo: SnapshotsMemo): Promise<PassRe
     const slice = sliceOf(before, client.service);
     let result: { outcome: CaptureOutcome; seen: ServiceSeen };
     try {
-      result = await captureService(client, deps.store, slice, now);
+      result = await captureService(client, deps.store, slice, now, { history: deps.history, clock: deps.now });
     } catch (error) {
-      result = { outcome: { service: client.service, ok: false, read: 0, changed: 0, deleted: 0, failed: [], error: lineOf(error), touched: [] }, seen: slice };
+      result = { outcome: { service: client.service, ok: false, read: 0, changed: 0, deleted: 0, failed: [], error: lineOf(error), touched: [], outside: [], notes: [] }, seen: slice };
     }
     outcomes.push(result.outcome);
     kept.set(client.service, result.seen);
@@ -165,27 +166,33 @@ async function capture(deps: SnapshotsDeps, memo: SnapshotsMemo): Promise<PassRe
     const next: SnapshotsState = { ...fresh, services: { ...fresh.services }, seen: fresh.seen, pendingEmpty: fresh.pendingEmpty };
     if (outcomes.some((outcome) => outcome.ok)) {
       next.lastRunAt = at;
+      delete next.retryAt;
+      delete next.failures;
+    } else {
+      next.failures = (fresh.failures ?? 0) + 1;
+      next.retryAt = new Date(now.getTime() + retryAfter(next.failures)).toISOString();
     }
     for (const outcome of outcomes) {
       const part = kept.get(outcome.service) as ServiceSeen;
-      next.services[outcome.service] = runOf(outcome, at);
+      next.services[outcome.service] = runOf(outcome, at, part);
       next.seen = replaced(next.seen, outcome.service, part.seen);
       next.pendingEmpty = replaced(next.pendingEmpty, outcome.service, part.pendingEmpty);
     }
     return next;
   });
-  return { ran: true, at, outside: outsideOf(deps, outcomes, at, memo), outcomes };
+  return { ran: true, at, outside: outcomes.flatMap((outcome) => outcome.outside), outcomes };
 }
 
 /**
  * Capture every connected service now, whatever the schedule, and keep what it
  * leaves in the state.
  *
+ * @param stillDue asked once the lock is held; when it says no, nothing is read.
  * @returns undefined, having read nothing, while another capture holds the lock
  * (in this process or another); `ran: false` when no service is connected.
  * @throws whatever reading the services or keeping the state throws.
  */
-export async function captureNow(deps: SnapshotsDeps, memo: SnapshotsMemo = {}): Promise<PassResult | undefined> {
+export async function captureNow(deps: SnapshotsDeps, memo: SnapshotsMemo = {}, stillDue: () => boolean = () => true): Promise<PassResult | undefined> {
   if (memo.running === true) {
     return undefined;
   }
@@ -196,7 +203,8 @@ export async function captureNow(deps: SnapshotsDeps, memo: SnapshotsMemo = {}):
       return undefined;
     }
     try {
-      return await capture(deps, memo);
+      // Another process may have captured since the caller looked: the lock is what settles it.
+      return stillDue() ? await capture(deps, memo) : nothing();
     } finally {
       lock.release();
     }
@@ -220,10 +228,18 @@ export async function runSnapshots(deps: SnapshotsDeps, jobsStatus?: string, mem
       return nothing();
     }
     const { config } = deps.config();
-    if (config === undefined || !isDue(deps.state.load().lastRunAt, config.schedule, deps.now())) {
+    if (config === undefined) {
       return nothing();
     }
-    const result = await captureNow(deps, memo);
+    const due = (): boolean => {
+      const state = deps.state.load();
+      const now = deps.now();
+      return !(state.retryAt !== undefined && now.getTime() < Date.parse(state.retryAt)) && isDue(state.lastRunAt, config.schedule, now);
+    };
+    if (!due()) {
+      return nothing();
+    }
+    const result = await captureNow(deps, memo, due);
     if (result === undefined) {
       return nothing();
     }

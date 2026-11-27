@@ -125,4 +125,17 @@ describe("snapshot store", () => {
       rmSync(outer, { recursive: true, force: true });
     }
   });
+
+  it("keeps the account of a list and the mark of a version judged outside, and refuses any other shape of either", () => {
+    const store = fileSnapshotStore(dir);
+    const marked: ListHistory = {
+      ...history(),
+      account: "qobuz:alice",
+      versions: [{ at: "2026-11-01T10:00:00.000Z", name: "Mix", ids: [] }, { at: "2026-11-02T10:00:00.000Z", name: "Mix", ids: ["qobuz:1"], outside: true }],
+    };
+    store.save(marked);
+    expect(store.load(key)).toEqual(marked);
+    expect(() => store.save({ ...marked, account: 5 as unknown as string })).toThrow(/wrong shape|not a list/);
+    expect(() => store.save({ ...marked, versions: [{ at: "2026-11-01T10:00:00.000Z", name: "Mix", ids: [], outside: false as unknown as true }] })).toThrow(/wrong shape/);
+  });
 });

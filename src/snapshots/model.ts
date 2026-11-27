@@ -30,6 +30,11 @@ export interface Version {
   ids: string[];
   /** Set on the version that records the list was gone. */
   deleted?: true;
+  /**
+   * Judged once, when it was captured: no History entry accounts for it, so
+   * something other than crosstune changed the list. Never recomputed.
+   */
+  outside?: true;
 }
 
 export interface ListHistory {
@@ -37,6 +42,8 @@ export interface ListHistory {
   versions: Version[];
   /** Every id any kept version names. */
   songs: Record<string, SongInfo>;
+  /** The service account (its user id) the list was read as; set when the history is made and never changed. */
+  account?: string;
 }
 
 export interface VersionRead {
@@ -44,6 +51,8 @@ export interface VersionRead {
   name: string;
   ids: string[];
   songs: Record<string, SongInfo>;
+  /** The account the list was read as; recorded on the first version of a history only. */
+  account?: string;
 }
 
 /** A deleted version is never the same as a read. */
@@ -69,7 +78,7 @@ export function addVersion(
   read: VersionRead,
 ): { history: ListHistory; added: boolean } {
   checkTime(read.at);
-  const current: ListHistory = history ?? { key, versions: [], songs: {} };
+  const current: ListHistory = history ?? { key, versions: [], songs: {}, ...(read.account !== undefined && { account: read.account }) };
   const newest = current.versions.at(-1);
   if (newest !== undefined) {
     if (Date.parse(read.at) < Date.parse(newest.at)) {
@@ -91,7 +100,7 @@ export function addVersion(
   }
   return {
     history: {
-      key: current.key,
+      ...current,
       versions: [...current.versions, { at: read.at, name: read.name, ids: [...read.ids] }],
       songs: { ...current.songs, ...read.songs },
     },

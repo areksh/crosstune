@@ -538,7 +538,7 @@ import { send, type SendDeps } from "./notify/send.js";
 import { passFacts, standingAttention } from "./cli/pass-facts.js";
 import { onceWarned as onceWarnedRead } from "./settings/once-warned.js";
 import { fileSnapshotStore } from "./cli/snapshot-store.js";
-import { fileSnapshotsLock, fileSnapshotsState, forgetSnapshots } from "./cli/snapshots-state-store.js";
+import { fileSnapshotsLock, fileSnapshotsState, forgetSnapshots, runForget } from "./cli/snapshots-state-store.js";
 import { readOnly, type CaptureClient } from "./snapshots/capture.js";
 import { diffVersions, formatDiff } from "./snapshots/diff.js";
 import { pickVersion, resolveList, rowLine, rowsOf, versionLines } from "./snapshots/list.js";
@@ -1980,7 +1980,6 @@ async function runSnapshotsCommand(args: SnapshotsArgs): Promise<void> {
   const section = fileSettings(dir).section("snapshots");
   const store = fileSnapshotStore(dir);
   const state = fileSnapshotsState(dir);
-  const entries = () => parseHistoryText(fileHistoryStore().read()).flatMap((record) => (record.type === "entry" ? [record] : []));
   const histories = () =>
     store.keys().flatMap((key) => {
       try {
@@ -2028,21 +2027,12 @@ async function runSnapshotsCommand(args: SnapshotsArgs): Promise<void> {
     return;
   }
   if (args.action === "forget") {
-    const lock = fileSnapshotsLock(dir)();
-    if (lock === undefined) {
-      throw new Error("A capture is already running.");
-    }
-    try {
-      forgetSnapshots(dir);
-    } finally {
-      lock.release();
-    }
-    logger.info("Every snapshot was removed.");
+    logger.info(runForget(dir, args.yes));
     return;
   }
   if (args.action === "list") {
     if (args.list === undefined) {
-      const rows = rowsOf(histories(), entries());
+      const rows = rowsOf(histories());
       output.set("lists", rows);
       for (const row of rows) {
         logger.info(rowLine(row));
@@ -2058,7 +2048,7 @@ async function runSnapshotsCommand(args: SnapshotsArgs): Promise<void> {
     }
     output.set("versions", history.versions);
     logger.info(`${history.versions.at(-1)?.name ?? ""}: newest first, numbered back from the newest`);
-    for (const line of versionLines(history, entries())) {
+    for (const line of versionLines(history)) {
       logger.info(line);
     }
     return;

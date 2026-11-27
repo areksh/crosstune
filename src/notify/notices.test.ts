@@ -368,12 +368,16 @@ describe("backup notice", () => {
       expect(outside(list("spotify:1", "A"), list("spotify:2", "B"))[0]!.text).toBe("A and B changed outside crosstune.");
       expect(outside(list("spotify:1", "A"), list("spotify:2", "B"), list("spotify:3", "C"))[0]!.text).toBe("A, B and C changed outside crosstune.");
       expect(outside(...["A", "B", "C", "D", "E"].map((n, i) => list(`spotify:${i}`, n)))).toHaveLength(1);
-      expect(outside(...["A", "B", "C", "D", "E"].map((n, i) => list(`spotify:${i}`, n)))[0]!.text).toBe("A, B, C, and 2 more changed outside crosstune.");
+      expect(outside(...["A", "B", "C", "D", "E"].map((n, i) => list(`spotify:${i}`, n)))[0]!.text).toBe("A, B, C and 2 more changed outside crosstune.");
     });
 
     it("says a playlist was deleted when it is the only one", () => {
       expect(outside(list("spotify:1", "Road Trip", true))[0]!.text).toBe("Road Trip was deleted outside crosstune.");
       expect(outside(list("spotify:1", "Road Trip", true), list("spotify:2", "B"))[0]!.text).toBe("Road Trip and B changed outside crosstune.");
+    });
+
+    it("cleans the names it was given: control characters become spaces, one line", () => {
+      expect(outside(list("spotify:1", "Road\nTrip\u0007  now"), list("spotify:2", "B\r\nInjected: line"))[0]!.text).toBe("Road Trip now and B Injected: line changed outside crosstune.");
     });
 
     it("names a favourites list with its service", () => {

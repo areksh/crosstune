@@ -20,14 +20,14 @@ describe("the snapshots state", () => {
         nowhere: { at: "x", ok: true, read: 0, changed: 0, deleted: 0, failed: 0 },
         qobuz: { at: "2026-03-01T05:00:00.000Z", ok: false, read: 0, changed: 0, deleted: 0, failed: 0, error: "down" },
       },
-      seen: { "spotify:p1": 1, "spotify:p2": "x", "spotify:p3": -1, __proto__: 1 },
+      seen: { "spotify:p1": "2026-03-01T05:00:00.000Z", "spotify:p2": 5, "spotify:p3": "not a time", __proto__: "2026-03-01T05:00:00.000Z" },
       pendingEmpty: { "spotify:playlist:spotify:p1": "2026-03-01T05:00:00.000Z", other: 3 },
     };
     const state = readSnapshotsState(JSON.parse(JSON.stringify(raw)));
     expect(state.lastRunAt).toBe("2026-03-01T05:00:00.000Z");
     expect(Object.keys(state.services).sort()).toEqual(["qobuz", "spotify"]);
     expect(state.services.qobuz?.error).toBe("down");
-    expect(state.seen).toEqual({ "spotify:p1": 1 });
+    expect(state.seen).toEqual({ "spotify:p1": "2026-03-01T05:00:00.000Z" });
     expect(state.pendingEmpty).toEqual({ "spotify:playlist:spotify:p1": "2026-03-01T05:00:00.000Z" });
   });
 
@@ -51,14 +51,26 @@ describe("the snapshots state", () => {
     const state = {
       lastRunAt: "2026-03-01T05:00:00.000Z",
       services: { spotify: run, tidal: run },
-      seen: { "spotify:p1": 1, "tidal:p1": 1 },
+      seen: { "spotify:p1": "2026-03-01T05:00:00.000Z", "tidal:p1": "2026-03-01T05:00:00.000Z" },
       pendingEmpty: { "spotify:playlist:spotify:p1": "x", "tidal:playlist:tidal:p1": "y" },
     };
     expect(withoutService(state, "spotify")).toEqual({
       lastRunAt: "2026-03-01T05:00:00.000Z",
       services: { tidal: run },
-      seen: { "tidal:p1": 1 },
+      seen: { "tidal:p1": "2026-03-01T05:00:00.000Z" },
       pendingEmpty: { "tidal:playlist:tidal:p1": "y" },
     });
+  });
+
+  it("keeps a service's account and large-absence time, and the retry time and failures", () => {
+    const state = readSnapshotsState({
+      retryAt: "2026-03-01T05:15:00.000Z",
+      failures: 2,
+      services: { spotify: { at: "2026-03-01T05:00:00.000Z", ok: true, read: 1, changed: 0, deleted: 0, failed: 0, account: "spotify:me", largeAbsenceSince: "2026-02-20T05:00:00.000Z" } },
+    });
+    expect(state.retryAt).toBe("2026-03-01T05:15:00.000Z");
+    expect(state.failures).toBe(2);
+    expect(state.services.spotify).toMatchObject({ account: "spotify:me", largeAbsenceSince: "2026-02-20T05:00:00.000Z" });
+    expect(readSnapshotsState({ retryAt: 5, failures: -1, services: {} })).toEqual(emptyState());
   });
 });

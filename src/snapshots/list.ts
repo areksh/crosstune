@@ -1,11 +1,9 @@
 /** The lists captured and their versions, as lines for the CLI. Pure. */
 
-import type { HistoryEntry } from "../features/history.js";
 import { labelOf } from "../services/errors.js";
 import { serviceOf, type PlaylistId } from "../services/ids.js";
 import { SERVICES, type ServiceName } from "../services/names.js";
 import type { ListHistory, ListKey, ListKind } from "./model.js";
-import { changedOutside } from "./outside.js";
 
 /** A list as a command names it. */
 export type ListRef =
@@ -44,7 +42,7 @@ export interface ListRow {
   versions: number;
   newest: string;
   deleted: boolean;
-  /** Whether the newest version is one nothing in History accounts for. */
+  /** Whether the newest version was judged, when captured, to be a change made outside crosstune. */
   outside: boolean;
 }
 
@@ -76,7 +74,7 @@ export function pickVersion(history: ListHistory, text: string): number {
 }
 
 /** Every list with how many versions it holds, sorted by service, kind and name. */
-export function rowsOf(histories: readonly ListHistory[], entries: readonly HistoryEntry[]): ListRow[] {
+export function rowsOf(histories: readonly ListHistory[]): ListRow[] {
   const order: ListKind[] = ["playlist", "favourite-tracks", "favourite-albums", "favourite-artists"];
   return histories
     .map((history): ListRow => {
@@ -87,7 +85,7 @@ export function rowsOf(histories: readonly ListHistory[], entries: readonly Hist
         versions: history.versions.length,
         newest: newest?.at ?? "",
         deleted: newest?.deleted === true,
-        outside: newest !== undefined && changedOutside(history, entries).some((change) => change.at === newest.at),
+        outside: newest?.outside === true,
       };
     })
     .sort(
@@ -110,13 +108,12 @@ export function rowLine(row: ListRow): string {
 }
 
 /** A list's versions, newest first, numbered back from the newest as `diff` takes them. */
-export function versionLines(history: ListHistory, entries: readonly HistoryEntry[]): string[] {
-  const outside = new Set(changedOutside(history, entries).map((change) => change.at));
+export function versionLines(history: ListHistory): string[] {
   return history.versions
     .map((version, i) => ({ version, back: history.versions.length - 1 - i }))
     .reverse()
     .map(({ version, back }) => {
       const what = version.deleted === true ? "deleted" : plural(version.ids.length, "song");
-      return `${back}  ${when(version.at)}  ${what}${outside.has(version.at) ? `  ${OUTSIDE}` : ""}`;
+      return `${back}  ${when(version.at)}  ${what}${version.outside === true ? `  ${OUTSIDE}` : ""}`;
     });
 }

@@ -94,4 +94,13 @@ describe("versions", () => {
     const h = addVersion(undefined, KEY, read("2026-11-01T10:00:00.000Z", "Mix", ["qobuz:1"])).history;
     expect(() => markDeleted(h, "soon")).toThrow('A version needs a time: got "soon"');
   });
+
+  it("records the account when a history is made and never changes it", () => {
+    const first = addVersion(undefined, KEY, { ...read("2026-11-01T10:00:00.000Z", "Mix", ["qobuz:1"]), account: "qobuz:alice" });
+    expect(first.history.account).toBe("qobuz:alice");
+    const second = addVersion(first.history, KEY, { ...read("2026-11-02T10:00:00.000Z", "Mix", ["qobuz:2"]), account: "qobuz:bob" });
+    expect(second.history.account).toBe("qobuz:alice");
+    expect(markDeleted(second.history, "2026-11-03T10:00:00.000Z").account).toBe("qobuz:alice");
+    expect(addVersion(undefined, KEY, read("2026-11-01T10:00:00.000Z", "Mix", [])).history).not.toHaveProperty("account");
+  });
 });

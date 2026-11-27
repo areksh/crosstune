@@ -17,15 +17,22 @@ export interface ServiceRun {
   deleted: number;
   failed: number;
   error?: string;
+  /** The service account the lists were captured as, from the first successful capture. */
+  account?: string;
+  /** When most of the playlists were first found missing from its list, while that lasts. */
+  largeAbsenceSince?: string;
 }
 
 export interface SnapshotsState {
   lastRunAt?: string;
   services: Partial<Record<ServiceName, ServiceRun>>;
-  /** Per playlist id: passes in a row a full list of playlists did not have it. */
-  seen: Record<string, number>;
+  /** Per playlist id: when a full list of playlists was first found without it. */
+  seen: Record<string, string>;
   /** Per list: when a read of it as empty was first held back. */
   pendingEmpty: Record<string, string>;
+  /** When a capture in which no service answered may be tried again, and how many such captures ran in a row. */
+  retryAt?: string;
+  failures?: number;
 }
 
 export const emptyState = (): SnapshotsState => ({ services: {}, seen: {}, pendingEmpty: {} });
@@ -35,6 +42,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 const count = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0;
+
+const isTime = (value: unknown): value is string => typeof value === "string" && !Number.isNaN(Date.parse(value));
 
 function readRun(raw: unknown): ServiceRun | undefined {
   if (
@@ -56,6 +65,8 @@ function readRun(raw: unknown): ServiceRun | undefined {
     deleted: raw["deleted"],
     failed: raw["failed"],
     ...(typeof raw["error"] === "string" && { error: raw["error"] }),
+    ...(typeof raw["account"] === "string" && { account: raw["account"] }),
+    ...(isTime(raw["largeAbsenceSince"]) && { largeAbsenceSince: raw["largeAbsenceSince"] }),
   };
 }
 
@@ -68,6 +79,12 @@ export function readSnapshotsState(raw: unknown): SnapshotsState {
   if (typeof raw["lastRunAt"] === "string") {
     state.lastRunAt = raw["lastRunAt"];
   }
+  if (isTime(raw["retryAt"])) {
+    state.retryAt = raw["retryAt"];
+  }
+  if (count(raw["failures"]) && raw["failures"] > 0) {
+    state.failures = raw["failures"];
+  }
   if (isRecord(raw["services"])) {
     for (const [name, entry] of Object.entries(raw["services"])) {
       const run = isServiceName(name) ? readRun(entry) : undefined;
@@ -77,9 +94,9 @@ export function readSnapshotsState(raw: unknown): SnapshotsState {
     }
   }
   if (isRecord(raw["seen"])) {
-    for (const [id, passes] of Object.entries(raw["seen"])) {
-      if (id !== "__proto__" && typeof passes === "number" && Number.isInteger(passes) && passes > 0) {
-        state.seen[id] = passes;
+    for (const [id, since] of Object.entries(raw["seen"])) {
+      if (id !== "__proto__" && isTime(since)) {
+        state.seen[id] = since;
       }
     }
   }

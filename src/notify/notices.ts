@@ -118,7 +118,9 @@ const NAMED_LISTS = 3;
 
 /** A list as a person says it: a playlist by its name, a favourites list with its service. */
 function listName(list: { key: ListKey; name: string }): string {
-  return list.key.kind === "playlist" ? list.name : `${list.name} on ${labelOf(list.key.service)}`;
+  // A name comes from a service: control characters become spaces and it stays on one line.
+  const name = list.name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").replace(/\s+/g, " ").trim();
+  return list.key.kind === "playlist" ? name : `${name} on ${labelOf(list.key.service)}`;
 }
 
 /** One notice for the lists this pass's capture found changed outside crosstune; none when there are none. */
@@ -132,7 +134,7 @@ function outsideNotice(snapshots: NonNullable<PassFacts["snapshots"]>): Notice |
   const more = outside.length - names.length;
   const who =
     more > 0
-      ? `${names.join(", ")}, and ${more} more`
+      ? `${names.join(", ")} and ${more} more`
       : names.length === 1
         ? (names[0] as string)
         : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;

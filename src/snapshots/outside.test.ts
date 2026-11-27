@@ -105,4 +105,15 @@ describe("changedOutside", () => {
   it("is empty for a history of one version", () => {
     expect(changedOutside(historyOf(PLAYLIST, [["2026-11-01T04:30:00.000Z", []]]), [])).toEqual([]);
   });
+
+  it("ends the window of the newest version when its list was read, not when the capture began", () => {
+    const h = historyOf(PLAYLIST, [
+      ["2026-11-01T04:30:00.000Z", ["a"]],
+      ["2026-11-02T04:30:00.000Z", ["a", "b"]],
+    ]);
+    const during = entry("2026-11-02T04:30:00.500Z", [added("spotify:p1")]);
+    expect(changedOutside(h, [during])).toHaveLength(1);
+    expect(changedOutside(h, [during], new Date("2026-11-02T04:30:01.000Z"))).toEqual([]);
+    expect(changedOutside(h, [entry("2026-11-02T04:30:02.000Z", [added("spotify:p1")])], new Date("2026-11-02T04:30:01.000Z"))).toHaveLength(1);
+  });
 });

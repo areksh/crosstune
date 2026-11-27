@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { HistoryEntry } from "../features/history.js";
 import type { PlaylistId } from "../services/ids.js";
@@ -147,7 +147,7 @@ describe("runSnapshots over many days", () => {
     // Day 9: a playlist missing from the list: counted, not deleted.
     r.client.playlists = r.client.playlists.filter((p) => p.id !== "spotify:p2");
     await pass(day(9));
-    expect(r.state.current.seen).toEqual({ "spotify:p2": 1 });
+    expect(r.state.current.seen).toEqual({ "spotify:p2": day(9).toISOString() });
     expect(versions(r, P2)).toBe(3);
 
     // Day 10: still missing: deleted.
@@ -292,9 +292,92 @@ describe("runSnapshots over many days", () => {
 
   it("keeps the state of services it did not capture", async () => {
     const r = rig();
-    r.state.current = { ...emptyState(), services: { tidal: { at: day(1).toISOString(), ok: true, read: 1, changed: 0, deleted: 0, failed: 0 } }, seen: { "tidal:p1": 1 } };
+    r.state.current = { ...emptyState(), services: { tidal: { at: day(1).toISOString(), ok: true, read: 1, changed: 0, deleted: 0, failed: 0 } }, seen: { "tidal:p1": day(1).toISOString() } };
     await runSnapshots(r.deps, undefined, r.memo);
     expect(r.state.current.services.tidal?.read).toBe(1);
-    expect(r.state.current.seen).toEqual({ "tidal:p1": 1 });
+    expect(r.state.current.seen).toEqual({ "tidal:p1": day(1).toISOString() });
+  });
+
+  it("refuses to mix two accounts' histories when the service is signed in as someone else", async () => {
+    const r = rig();
+    r.client.accountId = "spotify:me";
+    r.client.favTracks = [track("spotify", 1), track("spotify", 2), track("spotify", 3)];
+    await runSnapshots(r.deps, undefined, r.memo);
+    expect(r.state.current.services.spotify?.account).toBe("spotify:me");
+    r.client.accountId = "spotify:bob";
+    r.client.playlists = [playlist("spotify", 7, { ownerId: "spotify:bob" as never })];
+    r.client.favTracks = [track("spotify", 7), track("spotify", 8)];
+    const saves = r.store.saves;
+    for (const n of [2, 3]) {
+      r.clock.now = day(n);
+      const result = await runSnapshots(r.deps, undefined, r.memo);
+      expect(result.outside).toEqual([]);
+      expect(result.outcomes[0]).toMatchObject({ ok: false });
+      expect(result.outcomes[0]!.error).toContain("another Spotify account");
+    }
+    expect(r.store.saves).toBe(saves);
+    expect([...r.store.histories.values()].some((h) => h.versions.some((v) => v.deleted === true))).toBe(false);
+    expect(r.state.current.services.spotify?.account).toBe("spotify:me");
+    expect(r.warnings.filter((w) => w.includes("another Spotify account"))).toHaveLength(1);
+  });
+
+  it("warns once of a note a capture made", async () => {
+    const r = rig();
+    r.client.playlists = Array.from({ length: 12 }, (_, i) => playlist("spotify", i + 1));
+    await runSnapshots(r.deps, undefined, r.memo);
+    r.client.playlists = r.client.playlists.slice(0, 3);
+    for (const n of [2, 3]) {
+      r.clock.now = day(n);
+      await runSnapshots(r.deps, undefined, r.memo);
+    }
+    expect(r.warnings.filter((w) => w.includes("Most of your playlists were not listed"))).toHaveLength(1);
+  });
+
+  it("checks again, once it holds the lock, that a capture is still due", async () => {
+    const r = rig();
+    const services = vi.fn(async () => [r.client]);
+    r.deps.services = services;
+    // Another process captured between the first look and the lock.
+    r.deps.lock = () => {
+      r.state.current.lastRunAt = day(1).toISOString();
+      return { release: () => undefined };
+    };
+    const result = await runSnapshots(r.deps, undefined, r.memo);
+    expect(result.ran).toBe(false);
+    expect(services).not.toHaveBeenCalled();
+    expect(r.client.calls).toEqual([]);
+  });
+
+  it("keeps the wait after a capture nobody answered in the state, longer after four in a row", async () => {
+    const r = rig();
+    r.client.failPlaylists = true;
+    const t0 = day(1).getTime();
+    const process = async (minutes: number) => {
+      r.clock.now = new Date(t0 + minutes * 60_000);
+      return await runSnapshots(r.deps, undefined, {});
+    };
+    expect((await process(0)).ran).toBe(true);
+    expect(r.state.current).toMatchObject({ retryAt: new Date(t0 + 15 * 60_000).toISOString(), failures: 1 });
+    const calls = r.client.calls.length;
+    expect((await process(5)).ran).toBe(false);
+    expect(r.client.calls.length).toBe(calls);
+    expect((await process(16)).ran).toBe(true);
+    expect((await process(32)).ran).toBe(true);
+    expect((await process(48)).ran).toBe(true);
+    expect(r.state.current.failures).toBe(4);
+    expect(r.state.current.retryAt).toBe(new Date(t0 + (48 + 360) * 60_000).toISOString());
+    expect((await process(48 + 120)).ran).toBe(false);
+    expect((await process(48 + 361)).ran).toBe(true);
+    r.client.failPlaylists = false;
+    expect((await process(48 + 361 + 361)).ran).toBe(true);
+    expect(r.state.current.retryAt).toBeUndefined();
+    expect(r.state.current.failures).toBeUndefined();
+  });
+
+  it("keeps the wait in the state when no service is connected", async () => {
+    const r = rig();
+    r.deps.services = async () => [];
+    await runSnapshots(r.deps, undefined, {});
+    expect(r.state.current.retryAt).toBe(new Date(day(1).getTime() + 15 * 60_000).toISOString());
   });
 });
