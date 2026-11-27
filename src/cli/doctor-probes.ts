@@ -1,13 +1,19 @@
 /**
  * The real probes of `crosstune doctor`: each a few lines over what crosstune
- * already reads, answering what `doctor.ts`'s checks ask. They read and never
- * write: no file is created, rewritten or migrated, no lock is taken or
- * removed, no sign-in is made or dropped, and the one listener (the port
- * probe) is closed at once. Every text that can reach a result passes through
- * `oneLine`, and no problem carries a piece of a file's content.
+ * already reads, answering what `doctor.ts`'s checks ask. They read, and write
+ * nothing: no file is created, rewritten or migrated, no lock is taken or
+ * removed, no sign-in is made or dropped (the accounts' own refresh aside, see
+ * `doctor-accounts.ts`), and the one listener (the port probe) is closed at
+ * once. Every text that can reach a result passes through `oneLine`, and no
+ * problem carries a piece of a file's content.
+ *
+ * The config folder is local by definition, so its probes read it with
+ * synchronous calls; the backup folder may be on a mount that hangs, so its
+ * probe is asynchronous and the time limit can cut it off.
  */
 
-import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync, type Stats } from "node:fs";
+import { access, stat } from "node:fs/promises";
 import * as net from "node:net";
 import { hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -17,45 +23,55 @@ import type { Accounts } from "../accounts/accounts.js";
 import { readBackupConfig } from "../backup/model.js";
 import { fetchBundleTokens } from "../services/qobuz/bundle.js";
 import { hasSavedSignIn } from "./account-store.js";
-import { oneLine, type DoctorProbes } from "./doctor.js";
+import { oneLine, type AccountAnswer, type DoctorProbes, type FileAnswer, type Owner } from "./doctor.js";
 import { processIsAlive, readLock } from "./file-lock.js";
 import { fileJobStore } from "./job-store.js";
 import { fileLastPass } from "./last-pass-store.js";
 import { fileLinkStore } from "./link-store.js";
+import { linksOnDisk, standingAttention } from "./pass-facts.js";
 import { fileSettings } from "./settings-store.js";
 import { DEFAULT_SIGN_IN_PORT } from "./sign-in-listener.js";
+import { count } from "./text.js";
 
 export interface KeptFile {
   name: string;
   /** What its content must be: a JSON object, or JSON lines. */
   kind: "json-object" | "jsonl";
-  /** Holds a sign-in, an account or a notification token. */
+  /** Holds a sign-in or a notification token. */
   secret: boolean;
+  /** What moving it aside costs, as a short phrase. */
+  cost: string;
 }
+
+const SIGN_IN_AGAIN = "you will sign in again";
+const WRITTEN_AGAIN = "nothing is lost; crosstune writes it again";
 
 /** The files crosstune keeps in its config folder. */
 export const KEPT_FILES: readonly KeptFile[] = [
-  { name: "session.json", kind: "json-object", secret: true },
-  { name: "accounts.json", kind: "json-object", secret: true },
-  { name: "settings.json", kind: "json-object", secret: true },
-  { name: "jobs.json", kind: "json-object", secret: false },
-  { name: "jobs-global.json", kind: "json-object", secret: false },
-  { name: "jobs-runs.jsonl", kind: "jsonl", secret: false },
-  { name: "links.json", kind: "json-object", secret: false },
-  { name: "matches.json", kind: "json-object", secret: false },
-  { name: "notify-state.json", kind: "json-object", secret: false },
-  { name: "upkeep-state.json", kind: "json-object", secret: false },
-  { name: "history.jsonl", kind: "jsonl", secret: false },
-  { name: "bundle.json", kind: "json-object", secret: false },
-  { name: "last-pass.json", kind: "json-object", secret: false },
+  { name: "session.json", kind: "json-object", secret: true, cost: SIGN_IN_AGAIN },
+  { name: "accounts.json", kind: "json-object", secret: false, cost: "crosstune forgets which accounts it knew" },
+  { name: "settings.json", kind: "json-object", secret: true, cost: "your never-list, notifications, backup and defaults are reset" },
+  { name: "jobs.json", kind: "json-object", secret: false, cost: "every managed playlist's definition is lost" },
+  { name: "jobs-global.json", kind: "json-object", secret: false, cost: WRITTEN_AGAIN },
+  { name: "jobs-runs.jsonl", kind: "jsonl", secret: false, cost: WRITTEN_AGAIN },
+  { name: "links.json", kind: "json-object", secret: false, cost: "the link is lost" },
+  { name: "matches.json", kind: "json-object", secret: false, cost: "remembered matches are asked again" },
+  { name: "notify-state.json", kind: "json-object", secret: false, cost: WRITTEN_AGAIN },
+  { name: "upkeep-state.json", kind: "json-object", secret: false, cost: WRITTEN_AGAIN },
+  { name: "history.jsonl", kind: "jsonl", secret: false, cost: "History and undo are emptied" },
+  { name: "bundle.json", kind: "json-object", secret: false, cost: WRITTEN_AGAIN },
+  { name: "last-pass.json", kind: "json-object", secret: false, cost: WRITTEN_AGAIN },
 ];
 
 /** Folders of one JSON object per file: the other sign-ins, and the per-job and per-link state. */
-const KEPT_FOLDERS: readonly { folder: string; secret: boolean }[] = [
-  { folder: "sessions", secret: true },
-  { folder: "jobs-state", secret: false },
-  { folder: "links-state", secret: false },
+export const KEPT_FOLDERS: readonly { folder: string; secret: boolean; cost: string }[] = [
+  { folder: "sessions", secret: true, cost: SIGN_IN_AGAIN },
+  { folder: "jobs-state", secret: false, cost: "that playlist forgets what it added and what you removed" },
+  { folder: "links-state", secret: false, cost: "the link forgets what both sides held, and may put back songs you removed" },
 ];
+
+/** How long one service's resume may take inside the accounts probe (the probe's own limit is the backstop). */
+export const SERVICE_LIMIT_MS = 8_000;
 
 export type FileJudgement = { state: "ok" } | { state: "unreadable"; problem: string };
 
@@ -97,7 +113,7 @@ export interface ProbeDeps {
   /** Skip everything that reaches the network (and a resume of the sign-ins). */
   offline: boolean;
   /** The accounts as a normal start builds them (the doctor's own, which write nothing but a refreshed sign-in). */
-  accounts: Pick<Accounts, "resume" | "view" | "signInEnds">;
+  accounts: Pick<Accounts, "resumeOne" | "view" | "signInEnds">;
   fetch: typeof fetch;
   /** The server running the doctor holds the sign-in port. */
   ownsSignInPort?: boolean;
@@ -106,6 +122,10 @@ export interface ProbeDeps {
   /** The sign-in port (default: the sign-in listener's). */
   port?: number;
   now?: () => Date;
+  /** The user to compare owners with (default: the process's own, where the platform has one). */
+  uid?: number;
+  /** How long each service's resume may take (default {@link SERVICE_LIMIT_MS}). */
+  serviceLimitMs?: number;
 }
 
 const SIGN_IN_HOST = "127.0.0.1";
@@ -132,52 +152,83 @@ function canAccess(path: string, mode: number): boolean {
   }
 }
 
+/** An error's message, without the stores' own advice to remove the file (the doctor's fix says what to do). */
+function withoutAdvice(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).replace(/;\s*fix or remove it\.?$/, "");
+}
+
+/** What a strict reader says of a file its judgement found sound: entries it skips, or that it cannot read it at all. */
+type StrictReading = { skipped: number; reason: string } | { unreadable: string } | undefined;
+
+function strictReading(dir: string, name: string): StrictReading {
+  const skipped = (reasons: readonly string[]): StrictReading => (reasons.length === 0 ? undefined : { skipped: reasons.length, reason: reasons[0] ?? "" });
+  try {
+    if (name === "settings.json") {
+      return skipped(fileSettings(dir).read().problems);
+    }
+    if (name === "jobs.json") {
+      return skipped(fileJobStore(dir).load().invalid.map((job) => job.error));
+    }
+    if (name === "links.json") {
+      return skipped(fileLinkStore(dir).load().invalid.map((link) => link.error));
+    }
+    return undefined;
+  } catch (error) {
+    return { unreadable: withoutAdvice(error) };
+  }
+}
+
+/** A guarded wait: true when `work` settles within `ms`, false when it does not. The timer never outlives the call. */
+async function within(work: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work.then(
+        () => true,
+        () => true,
+      ),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function realProbes(deps: ProbeDeps): DoctorProbes {
   const { dir } = deps;
+  const uid = deps.uid ?? process.getuid?.();
+  const ownerOf = (st: Stats): { owner?: Owner } => (uid === undefined ? {} : { owner: st.uid === uid ? "you" : "other" });
 
-  /** The strict reader's complaint about a file its judgement found sound, if any. */
-  const strictProblem = (name: string): string | undefined => {
-    try {
-      if (name === "settings.json") {
-        const { problems } = fileSettings(dir).read();
-        return problems[0];
-      }
-      if (name === "jobs.json") {
-        const { invalid } = fileJobStore(dir).load();
-        return invalid.length === 0 ? undefined : `${invalid.length} job${invalid.length === 1 ? " is" : "s are"} not valid: ${invalid[0]?.error ?? ""}`;
-      }
-      if (name === "links.json") {
-        const { invalid } = fileLinkStore(dir).load();
-        return invalid.length === 0 ? undefined : `${invalid.length} link${invalid.length === 1 ? " is" : "s are"} not valid: ${invalid[0]?.error ?? ""}`;
-      }
-      return undefined;
-    } catch (error) {
-      return error instanceof Error ? error.message : String(error);
-    }
-  };
-
-  const fileAnswer = (name: string, secret: boolean): Awaited<ReturnType<DoctorProbes["files"]>>[number] => {
+  const fileAnswer = (name: string, secret: boolean, cost: string): FileAnswer => {
     const path = join(dir, name);
-    let mode: number;
+    let st: Stats;
     try {
-      mode = statSync(path).mode & 0o777;
+      st = statSync(path);
     } catch (error) {
       return isMissing(error)
-        ? { name, state: "missing", secret }
-        : { name, state: "unreadable", problem: oneLine(`cannot be examined (${(error as NodeJS.ErrnoException).code ?? "error"})`), secret };
+        ? { name, state: "missing", secret, cost }
+        : { name, state: "unreadable", problem: oneLine(`cannot be examined (${(error as NodeJS.ErrnoException).code ?? "error"})`), secret, cost };
     }
+    const known = { mode: st.mode & 0o777, secret, cost, ...ownerOf(st) };
     let text: string;
     try {
       text = readFileSync(path, "utf8");
     } catch (error) {
-      return { name, state: "unreadable", problem: oneLine(`cannot be read (${(error as NodeJS.ErrnoException).code ?? "error"})`), mode, secret };
+      return { name, state: "unreadable", problem: oneLine(`cannot be read (${(error as NodeJS.ErrnoException).code ?? "error"})`), ...known };
     }
     const judged = judgeFile(name, text);
     if (judged.state === "unreadable") {
-      return { name, state: "unreadable", problem: oneLine(judged.problem), mode, secret };
+      return { name, state: "unreadable", problem: oneLine(judged.problem), ...known };
     }
-    const problem = strictProblem(name);
-    return problem === undefined ? { name, state: "ok", mode, secret } : { name, state: "unreadable", problem: oneLine(problem), mode, secret };
+    const strict = strictReading(dir, name);
+    if (strict === undefined) {
+      return { name, state: "ok", ...known };
+    }
+    return "unreadable" in strict
+      ? { name, state: "unreadable", problem: oneLine(strict.unreadable), ...known }
+      : { name, state: "partly", problem: oneLine(strict.reason), skipped: strict.skipped, ...known };
   };
 
   const backupConfig = () => readBackupConfig(fileSettings(dir).section("backup").read(), isAbsolute).config;
@@ -190,17 +241,17 @@ export function realProbes(deps: ProbeDeps): DoctorProbes {
     configDir: async () => {
       try {
         const st = statSync(dir);
-        return { path: dir, exists: true, mode: st.mode & 0o777, writable: canAccess(dir, constants.W_OK | constants.X_OK) };
+        return { path: dir, exists: true, mode: st.mode & 0o777, writable: canAccess(dir, constants.W_OK | constants.X_OK), ...ownerOf(st) };
       } catch {
         return { path: dir, exists: false, writable: false };
       }
     },
 
     files: async () => {
-      const answers = KEPT_FILES.map((file) => fileAnswer(file.name, file.secret));
-      for (const { folder, secret } of KEPT_FOLDERS) {
+      const answers = KEPT_FILES.map((file) => fileAnswer(file.name, file.secret, file.cost));
+      for (const { folder, secret, cost } of KEPT_FOLDERS) {
         const names = guarded<string[]>([], () => readdirSync(join(dir, folder)).filter((name) => name.endsWith(".json")).sort());
-        answers.push(...names.map((name) => fileAnswer(`${folder}/${name}`, secret)));
+        answers.push(...names.map((name) => fileAnswer(`${folder}/${name}`, secret, cost)));
       }
       return answers;
     },
@@ -229,7 +280,8 @@ export function realProbes(deps: ProbeDeps): DoctorProbes {
         cachedAt = undefined;
       }
       const base = cachedAt === undefined ? {} : { cachedAt };
-      if (deps.offline) {
+      // Offline, or with no Qobuz sign-in saved (nothing would use it), the network is not touched.
+      if (deps.offline || !hasSavedSignIn("qobuz", dir)) {
         return { ...base, fresh: "skipped" as const };
       }
       try {
@@ -241,23 +293,40 @@ export function realProbes(deps: ProbeDeps): DoctorProbes {
     },
 
     accounts: async () => {
+      // Each service resumed on its own, with its own limit: one slow service is that service's "could not check".
+      const late = new Set<string>();
+      const limitMs = deps.serviceLimitMs ?? SERVICE_LIMIT_MS;
       if (!deps.offline) {
-        await deps.accounts.resume();
+        await Promise.all(
+          deps.accounts.view().map(async ({ service }) => {
+            if (!(await within(deps.accounts.resumeOne(service), limitMs))) {
+              late.add(service);
+            }
+          }),
+        );
       }
       const ends = new Map(deps.accounts.signInEnds().map((e) => [e.service as string, e.endsAt]));
-      return deps.accounts.view().map((account) => {
+      return deps.accounts.view().map((account): AccountAnswer => {
+        const saved = hasSavedSignIn(account.service, dir);
+        const base = { service: account.service, label: account.label, saved };
+        if (late.has(account.service)) {
+          return { ...base, status: "unchecked", problem: `no answer within ${count(Math.max(1, Math.ceil(limitMs / 1000)), "second")}` };
+        }
         const endsAt = account.endsAt ?? ends.get(account.service);
-        const saved = deps.offline && account.status === "signed-out" && hasSavedSignIn(account.service, dir);
+        const savedOnly = deps.offline && account.status === "signed-out" && saved;
         return {
-          service: account.service,
-          label: account.label,
-          status: saved ? ("connected" as const) : account.status,
-          ...(saved && { verified: false }),
-          ...(endsAt !== undefined && (account.status === "connected" || saved) && { endsAt }),
+          ...base,
+          status: savedOnly ? "connected" : account.status,
+          ...(savedOnly && { verified: false }),
+          ...(endsAt !== undefined && (account.status === "connected" || savedOnly) && { endsAt }),
           ...(account.problem !== undefined && { problem: oneLine(account.problem) }),
+          ...(account.problemKind !== undefined && { problemKind: oneLine(account.problemKind, 40) }),
         };
       });
     },
+
+    // As `jobs digest` gathers them, from the files alone: no pass, no lock, no write, nothing sent.
+    attention: async () => standingAttention(dir, deps.accounts, linksOnDisk(dir)).map((line) => oneLine(line)),
 
     schedule: async () => {
       const managed = guarded(0, () => fileJobStore(dir).load().file.jobs.filter((job) => job.enabled).length);
@@ -272,8 +341,16 @@ export function realProbes(deps: ProbeDeps): DoctorProbes {
       if (config === undefined) {
         return { set: false };
       }
-      const exists = existsSync(config.directory);
-      return { set: true, exists, writable: exists && canAccess(config.directory, constants.W_OK) };
+      // Asynchronous: the folder may be on a mount that hangs, and the time limit must be able to cut it off.
+      const exists = await stat(config.directory).then(
+        () => true,
+        () => false,
+      );
+      const writable = exists && (await access(config.directory, constants.W_OK).then(
+        () => true,
+        () => false,
+      ));
+      return { set: true, exists, writable };
     },
 
     signInPort: async () => {

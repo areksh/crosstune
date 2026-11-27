@@ -6,24 +6,48 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AccountView } from "../accounts/accounts.js";
+import { emptyJobState } from "../jobs/model.js";
 import { runDoctor } from "./doctor.js";
-import { judgeFile, KEPT_FILES, realProbes, type ProbeDeps } from "./doctor-probes.js";
+import { judgeFile, KEPT_FILES, KEPT_FOLDERS, realProbes, type ProbeDeps } from "./doctor-probes.js";
+
+// The notify outbox must never be reached by the doctor: any call fails the test that made it.
+const outbox = vi.hoisted(() => ({ calls: 0 }));
+vi.mock("../notify/outbox.js", async (original) => {
+  const real = await original<typeof import("../notify/outbox.js")>();
+  return {
+    ...real,
+    toSend: (...args: Parameters<typeof real.toSend>) => {
+      outbox.calls += 1;
+      return real.toSend(...args);
+    },
+  };
+});
 
 let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "crosstune-doctor-"));
+  outbox.calls = 0;
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+  expect(outbox.calls).toBe(0);
+});
+
+/** The user running the tests, and one who is not. */
+const me = process.getuid?.() ?? 0;
+const someoneElse = me + 1;
+const posix = process.platform !== "win32";
+const root = me === 0;
 
 const view = (service: string, status: AccountView["status"] = "signed-out", extra: Partial<AccountView> = {}): AccountView =>
   ({ service, label: service, status, needsClientId: false, endsSoon: false, ...extra }) as AccountView;
 
-function accountsOf(views: AccountView[], ends: { service: string; endsAt: number }[] = []) {
+function accountsOf(views: AccountView[], ends: { service: string; endsAt: number }[] = [], resumeOne: (service: string) => Promise<void> = async () => {}) {
   return {
-    resume: vi.fn(async () => {}),
+    resumeOne: vi.fn(resumeOne),
     view: vi.fn(() => views),
     signInEnds: vi.fn(() => ends),
-  } as unknown as ProbeDeps["accounts"] & { resume: ReturnType<typeof vi.fn>; view: ReturnType<typeof vi.fn> };
+  } as unknown as ProbeDeps["accounts"] & { resumeOne: ReturnType<typeof vi.fn>; view: ReturnType<typeof vi.fn> };
 }
 
 function deps(overrides: Partial<ProbeDeps> = {}): ProbeDeps {
@@ -43,6 +67,24 @@ const put = (name: string, text: string, mode = 0o600): void => {
   mkdirSync(join(dir, name, ".."), { recursive: true });
   writeFileSync(join(dir, name), text, { mode });
 };
+
+const VALID_JOB = {
+  id: "a1b2c3d4",
+  name: "Fresh",
+  createdAt: "2026-11-02T10:00:00.000Z",
+  kind: "managed-playlist",
+  schedule: { every: "day" },
+  recipe: { type: "new-releases", artists: { type: "favourites" }, window: { type: "last-days", days: 30 } },
+};
+const VALID_LINK = { id: "0000abcd", name: "Both ways", createdAt: "2026-11-02T10:00:00.000Z", copies: { qobuz: "qobuz:1", tidal: "tidal:2" }, schedule: { every: "hour" } };
+
+/** A managed playlist failing three times in a row, and a link in conflict. */
+function seedPlaylists(): void {
+  put("jobs.json", JSON.stringify({ version: 3, jobs: [VALID_JOB] }));
+  put(`jobs-state/${VALID_JOB.id}.json`, JSON.stringify({ ...emptyJobState(), consecutiveFailures: 3 }));
+  put("links.json", JSON.stringify({ version: 1, links: [VALID_LINK] }));
+  put(`links-state/${VALID_LINK.id}.json`, JSON.stringify({ conflicts: [{ key: "x" }] }));
+}
 
 /** Every kept file, sound. */
 function seedEverything(): void {
@@ -105,8 +147,31 @@ describe("judgeFile", () => {
 
   it("lists the kept files, the secret ones marked", () => {
     const secret = KEPT_FILES.filter((f) => f.secret).map((f) => f.name).sort();
-    expect(secret).toEqual(["accounts.json", "session.json", "settings.json"]);
+    expect(secret).toEqual(["session.json", "settings.json"]);
+    expect(KEPT_FOLDERS.filter((f) => f.secret).map((f) => f.folder)).toEqual(["sessions"]);
     expect(KEPT_FILES.map((f) => f.name)).toEqual(expect.arrayContaining(["jobs.json", "history.jsonl", "last-pass.json", "bundle.json"]));
+  });
+
+  it("says what moving each kept file aside costs", () => {
+    const again = "nothing is lost; crosstune writes it again";
+    expect(Object.fromEntries([...KEPT_FILES.map((f) => [f.name, f.cost]), ...KEPT_FOLDERS.map((f) => [`${f.folder}/`, f.cost])])).toEqual({
+      "session.json": "you will sign in again",
+      "sessions/": "you will sign in again",
+      "accounts.json": "crosstune forgets which accounts it knew",
+      "settings.json": "your never-list, notifications, backup and defaults are reset",
+      "jobs.json": "every managed playlist's definition is lost",
+      "jobs-state/": "that playlist forgets what it added and what you removed",
+      "links.json": "the link is lost",
+      "links-state/": "the link forgets what both sides held, and may put back songs you removed",
+      "matches.json": "remembered matches are asked again",
+      "history.jsonl": "History and undo are emptied",
+      "jobs-runs.jsonl": again,
+      "notify-state.json": again,
+      "upkeep-state.json": again,
+      "last-pass.json": again,
+      "bundle.json": again,
+      "jobs-global.json": again,
+    });
   });
 });
 
@@ -139,21 +204,61 @@ describe("the files probe", () => {
     expect(files.find((f) => f.name === "jobs-state/0000abcd.json")).toMatchObject({ state: "ok" });
   });
 
-  it("uses the strict readers: a settings problem and an invalid job are reported", async () => {
+  it("uses the strict readers: a file whose reader skips entries is read in part, with how many and the first reason", async () => {
     put("settings.json", '{"version":1,"never":"not a list"}');
-    put("jobs.json", '{"version":3,"jobs":[{"id":"zzzzzzzz"}]}');
+    put("jobs.json", JSON.stringify({ version: 3, jobs: [VALID_JOB, { id: "zzzzzzzz" }, { id: "yyyyyyyy" }] }));
+    put("links.json", JSON.stringify({ version: 1, links: [VALID_LINK, { id: "nope" }] }));
     const files = await realProbes(deps()).files();
-    expect(files.find((f) => f.name === "settings.json")?.state).toBe("unreadable");
-    const jobs = files.find((f) => f.name === "jobs.json");
-    expect(jobs?.state).toBe("unreadable");
-    expect(jobs?.problem).not.toContain(dir);
+    const byName = Object.fromEntries(files.map((f) => [f.name, f]));
+    expect(byName["settings.json"]).toMatchObject({ state: "partly", skipped: 1, problem: "never must be an object" });
+    expect(byName["jobs.json"]).toMatchObject({ state: "partly", skipped: 2, cost: "every managed playlist's definition is lost" });
+    expect(byName["jobs.json"]?.problem).toBeTruthy();
+    expect(byName["jobs.json"]?.problem).not.toContain(dir);
+    expect(byName["links.json"]).toMatchObject({ state: "partly", skipped: 1, problem: "a link needs an id of 8 hex characters" });
   });
 
-  it("does not carry a path or the content into a problem", async () => {
+  it("a jobs.json with one invalid job among valid ones is a warning, and exits 0 if nothing else fails", async () => {
+    seedEverything();
+    put("jobs.json", JSON.stringify({ version: 3, jobs: [VALID_JOB, { id: "zzzzzzzz" }] }));
+    put("index.html", "<html></html>"); // the web files, so that nothing else fails
+    const report = await runDoctor(realProbes(deps()));
+    const line = report.results.find((r) => r.id === "file-jobs.json");
+    expect(line?.status).toBe("warn");
+    expect(line?.detail).toMatch(/^jobs\.json has 1 entry crosstune cannot use and skips: /);
+    expect(report.results.filter((r) => r.status === "fail")).toEqual([]);
+    expect(report.failed).toBe(0);
+  });
+
+  it("does not carry a path, the content or the advice to remove it into a problem", async () => {
     put("links.json", '{"links": 5}');
     const links = (await realProbes(deps()).files()).find((f) => f.name === "links.json");
-    expect(links?.state).toBe("unreadable");
+    expect(links).toMatchObject({ state: "unreadable", cost: "the link is lost" });
     expect(links?.problem ?? "").not.toContain(dir);
+    expect(links?.problem ?? "").not.toMatch(/remove/);
+  });
+
+  it("an unreadable file carries what moving it aside costs; one in a sub-folder its folder's", async () => {
+    put("matches.json", "{ broken");
+    put("links-state/0000abcd.json", "[]");
+    const files = await realProbes(deps()).files();
+    expect(files.find((f) => f.name === "matches.json")).toMatchObject({ state: "unreadable", cost: "remembered matches are asked again" });
+    expect(files.find((f) => f.name === "links-state/0000abcd.json")).toMatchObject({
+      state: "unreadable",
+      cost: "the link forgets what both sides held, and may put back songs you removed",
+    });
+  });
+
+  it.skipIf(!posix)("says whose each file is", async () => {
+    put("matches.json", "{}");
+    expect((await realProbes(deps()).files()).find((f) => f.name === "matches.json")?.owner).toBe("you");
+    expect((await realProbes(deps({ uid: someoneElse })).files()).find((f) => f.name === "matches.json")?.owner).toBe("other");
+  });
+
+  it.skipIf(!posix || root)("a file that cannot be opened is unreadable, with its owner", async () => {
+    put("matches.json", "{}", 0o000);
+    const answer = (await realProbes(deps({ uid: someoneElse })).files()).find((f) => f.name === "matches.json");
+    expect(answer).toMatchObject({ state: "unreadable", owner: "other", problem: "cannot be read (EACCES)" });
+    chmodSync(join(dir, "matches.json"), 0o600);
   });
 
   it("calls a file that is a folder unreadable", async () => {
@@ -165,7 +270,10 @@ describe("the files probe", () => {
 describe("the config folder probe", () => {
   it("gives its path, mode and whether it can be written", async () => {
     chmodSync(dir, 0o700);
-    expect(await realProbes(deps()).configDir()).toEqual({ path: dir, exists: true, mode: 0o700, writable: true });
+    expect(await realProbes(deps()).configDir()).toEqual({ path: dir, exists: true, mode: 0o700, writable: true, ...(posix && { owner: "you" }) });
+  });
+  it.skipIf(!posix)("says when it belongs to another user", async () => {
+    expect(await realProbes(deps({ uid: someoneElse })).configDir()).toMatchObject({ owner: "other" });
   });
   it("says when it does not exist", async () => {
     const gone = join(dir, "nowhere");
@@ -211,6 +319,12 @@ describe("the bundle probe", () => {
   it("has no cachedAt without a cache", async () => {
     expect(await realProbes(deps()).bundle()).toEqual({ fresh: "skipped" });
   });
+  it("online, with no Qobuz sign-in saved: skipped, and nothing is fetched", async () => {
+    put("bundle.json", '{"version":1,"cachedAt":1700000000000}');
+    const d = deps({ offline: false });
+    expect(await realProbes(d).bundle()).toEqual({ cachedAt: new Date(1700000000000).toISOString(), fresh: "skipped" });
+    expect(d.fetch).not.toHaveBeenCalled();
+  });
   it("online: a failed read is reported and the cache is left alone", async () => {
     seedEverything();
     const before = snapshot();
@@ -226,26 +340,80 @@ describe("the bundle probe", () => {
 });
 
 describe("the accounts probe", () => {
-  it("online: resumes once, then reports what the accounts say", async () => {
+  it("online: resumes each service once, then reports what the accounts say, with the kind of problem and what is saved", async () => {
+    put("session.json", '{"userAuthToken":"abc"}');
+    put("sessions/tidal.json", '{"accessToken":"x"}');
     const accounts = accountsOf(
-      [view("qobuz", "connected"), view("tidal", "unreachable", { problem: "fetch failed at https://auth.tidal.com/v1/oauth2/token?code=zzz" }), view("spotify", "needs-client-id")],
+      [
+        view("qobuz", "connected"),
+        view("tidal", "unreachable", { problem: "fetch failed at https://auth.tidal.com/v1/oauth2/token?code=zzz", problemKind: "network" }),
+        view("spotify", "needs-client-id"),
+      ],
       [{ service: "qobuz", endsAt: 5 }],
     );
     const answer = await realProbes(deps({ offline: false, accounts })).accounts();
-    expect(accounts.resume).toHaveBeenCalledTimes(1);
+    expect(accounts.resumeOne.mock.calls.map(([service]) => service)).toEqual(["qobuz", "tidal", "spotify"]);
     expect(answer).toEqual([
-      { service: "qobuz", label: "qobuz", status: "connected", endsAt: 5 },
-      expect.objectContaining({ service: "tidal", status: "unreachable", problem: expect.not.stringContaining("zzz") }),
-      { service: "spotify", label: "spotify", status: "needs-client-id" },
+      { service: "qobuz", label: "qobuz", status: "connected", saved: true, endsAt: 5 },
+      expect.objectContaining({ service: "tidal", status: "unreachable", saved: true, problemKind: "network", problem: expect.not.stringContaining("zzz") }),
+      { service: "spotify", label: "spotify", status: "needs-client-id", saved: false },
     ]);
+  });
+  it("online: a Qobuz that could not read its web player says so in its kind", async () => {
+    put("session.json", '{"userAuthToken":"abc"}');
+    const accounts = accountsOf([view("qobuz", "unreachable", { problem: "App id not found in bundle", problemKind: "bundle-extraction" }), view("tidal"), view("spotify")]);
+    const [qobuz] = await realProbes(deps({ offline: false, accounts })).accounts();
+    expect(qobuz).toEqual({ service: "qobuz", label: "qobuz", status: "unreachable", saved: true, problem: "App id not found in bundle", problemKind: "bundle-extraction" });
+  });
+  it("online: a service that does not answer in its own time is that service's alone; the others are reported", async () => {
+    const accounts = accountsOf([view("qobuz", "connected"), view("tidal", "signed-out"), view("spotify", "connected")], [], (service) =>
+      service === "tidal" ? new Promise(() => {}) : Promise.resolve(),
+    );
+    const answer = await realProbes(deps({ offline: false, accounts, serviceLimitMs: 30 })).accounts();
+    expect(answer.map((a) => [a.service, a.status])).toEqual([["qobuz", "connected"], ["tidal", "unchecked"], ["spotify", "connected"]]);
+    expect(answer[1]?.problem).toBe("no answer within 1 second");
+  });
+  it("online: no timer is left when every service answers", async () => {
+    vi.useFakeTimers();
+    try {
+      await realProbes(deps({ offline: false })).accounts();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it("offline: never resumes; a saved sign-in is reported as saved, not verified", async () => {
     put("session.json", '{"userAuthToken":"abc"}');
     const accounts = accountsOf([view("qobuz"), view("tidal"), view("spotify")], [{ service: "qobuz", endsAt: 9 }]);
     const answer = await realProbes(deps({ accounts })).accounts();
-    expect(accounts.resume).not.toHaveBeenCalled();
-    expect(answer.find((a) => a.service === "qobuz")).toEqual({ service: "qobuz", label: "qobuz", status: "connected", verified: false, endsAt: 9 });
-    expect(answer.find((a) => a.service === "tidal")).toEqual({ service: "tidal", label: "tidal", status: "signed-out" });
+    expect(accounts.resumeOne).not.toHaveBeenCalled();
+    expect(answer.find((a) => a.service === "qobuz")).toEqual({ service: "qobuz", label: "qobuz", status: "connected", verified: false, saved: true, endsAt: 9 });
+    expect(answer.find((a) => a.service === "tidal")).toEqual({ service: "tidal", label: "tidal", status: "signed-out", saved: false });
+  });
+});
+
+describe("the attention probe", () => {
+  it("is empty when nothing needs attention", async () => {
+    expect(await realProbes(deps()).attention()).toEqual([]);
+  });
+  it("lists what a pass would raise, as jobs digest lists it, each line through oneLine", async () => {
+    seedPlaylists();
+    const lines = await realProbes(deps()).attention();
+    expect(lines).toEqual([
+      "Fresh has failed 3 times in a row; see crosstune for why.",
+      "Both ways: its copies disagree. Nothing is written until you settle it in crosstune.",
+    ]);
+  });
+  it("hides a secret in a playlist's name", async () => {
+    put("jobs.json", JSON.stringify({ version: 3, jobs: [{ ...VALID_JOB, name: "Mix token=hunter2" }] }));
+    put(`jobs-state/${VALID_JOB.id}.json`, JSON.stringify({ ...emptyJobState(), consecutiveFailures: 3 }));
+    const [line] = await realProbes(deps()).attention();
+    expect(line).toContain("token=...");
+    expect(line).not.toContain("hunter2");
+  });
+  it("throws when the links cannot be read (its check says it could not check)", async () => {
+    put("links.json", "{ broken");
+    await expect(realProbes(deps()).attention()).rejects.toThrow();
   });
 });
 
@@ -260,6 +428,12 @@ describe("the schedule probe", () => {
 });
 
 describe("the backup folder probe", () => {
+  it("does not take a folder that is a file for a folder", async () => {
+    const file = join(dir, "backups");
+    put("backups", "x");
+    put("settings.json", JSON.stringify({ version: 1, backup: { directory: file, keep: 3, schedule: { every: "day", at: "04:00" } } }));
+    expect(await realProbes(deps()).backupDir()).toMatchObject({ set: true, exists: true });
+  });
   it("is not set without a scheduled backup", async () => {
     expect(await realProbes(deps()).backupDir()).toEqual({ set: false });
   });
@@ -337,4 +511,32 @@ describe("nothing is changed", () => {
     await runDoctor(realProbes(deps({ offline: false, accounts, fetch: fetchFails })));
     expect(snapshot()).toEqual(before);
   });
+
+  it.each([true, false])(
+    "with managed and linked playlists, their state, notifications and a backup set (offline=%s), the Playlists check runs and the folder is as it was",
+    async (offline) => {
+      seedEverything();
+      seedPlaylists();
+      put(
+        "settings.json",
+        JSON.stringify({
+          version: 1,
+          notify: { channels: [{ id: "c1", type: "ntfy", url: "https://ntfy.sh/secret-topic" }], events: {} },
+          backup: { directory: join(dir, "backups"), keep: 3, schedule: { every: "day", at: "04:00" } },
+        }),
+      );
+      put("notify-state.json", JSON.stringify({ sent: {} }));
+      put("upkeep-state.json", JSON.stringify({ backup: { failures: 4, lastRunAt: "2026-01-01T00:00:00.000Z" } }));
+      put("jobs.lock", JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), host: hostname() }));
+      const before = snapshot();
+      const accounts = accountsOf([view("qobuz", "connected"), view("tidal"), view("spotify")], [{ service: "qobuz", endsAt: Date.now() + 86_400_000 }]);
+      const report = await runDoctor(realProbes(deps({ offline, accounts })));
+      const playlists = report.results.find((r) => r.id === "playlists");
+      expect(playlists?.status).toBe("warn");
+      expect(playlists?.detail).toMatch(/\(and \d+ more\)/);
+      expect(snapshot()).toEqual(before);
+      expect(readdirSync(dir).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+      expect(accounts.resumeOne).toHaveBeenCalledTimes(offline ? 0 : 3);
+    },
+  );
 });

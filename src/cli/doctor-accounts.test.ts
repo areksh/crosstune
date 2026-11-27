@@ -13,6 +13,7 @@ import type { AccountStore } from "../accounts/accounts.js";
 import { fileAccountStore, fileTokenVault } from "./account-store.js";
 import { saveCredentials } from "./bundle-store.js";
 import { buildConnectors } from "./connectors.js";
+import { runDoctor } from "./doctor.js";
 import { doctorAccounts, readOnlyAccountStore } from "./doctor-accounts.js";
 import { realProbes } from "./doctor-probes.js";
 import { fileCredentialStore } from "./init.js";
@@ -49,8 +50,8 @@ const json = (body: unknown, status = 200): Response => new Response(JSON.string
 const qobuzLogin = { user_auth_token: "T2", user: { id: 8, display_name: "Arek", credential: { parameters: { a: 1 } } } };
 const tidalMe = { data: { id: "42", type: "users", attributes: { firstName: "Arek", lastName: "S", country: "PL" } } };
 
-/** Real stores over `dir`; the doctor's accounts over them; the probe's answers. */
-async function answers(fetchImpl: typeof fetch) {
+/** Real stores over `dir`; the doctor's accounts over them; the real probes. */
+function probesOver(fetchImpl: typeof fetch, serviceLimitMs?: number) {
   const store = fileAccountStore(dir);
   const accounts = doctorAccounts({
     store,
@@ -59,8 +60,12 @@ async function answers(fetchImpl: typeof fetch) {
     vault: (service) => fileTokenVault(service, dir),
     connectors: (parts) => buildConnectors(parts, { logger: { debug: () => {} }, fetchImpl, now: () => NOW }),
   });
-  const probes = realProbes({ dir, offline: false, accounts, fetch: fetchImpl, now: () => new Date(NOW) });
-  return Object.fromEntries((await probes.accounts()).map((a) => [a.service, a]));
+  return realProbes({ dir, offline: false, accounts, fetch: fetchImpl, now: () => new Date(NOW), webDir: dir, ...(serviceLimitMs !== undefined && { serviceLimitMs }) });
+}
+
+/** The accounts probe's answers, by service. */
+async function answers(fetchImpl: typeof fetch, serviceLimitMs?: number) {
+  return Object.fromEntries((await probesOver(fetchImpl, serviceLimitMs).accounts()).map((a) => [a.service, a]));
 }
 
 /** Make every seeded file old, so a rewrite is seen in its time. */
@@ -217,6 +222,47 @@ describe("the doctor's accounts, over real stores", () => {
     expect(changed).toEqual([join("sessions", "tidal.json")]);
     expect(JSON.parse(bytes(after, join("sessions", "tidal.json"))!)).toMatchObject({ accessToken: "new", refreshToken: "r2", authorisedAt: 1 });
     expect(after["accounts.json"]).toBe(before["accounts.json"]);
+  });
+
+  it("a service that hangs is that service's alone: the others are reported, nothing changed", async () => {
+    seedQobuz();
+    seedTidal(NOW - 1000);
+    age();
+    const before = contents();
+    let fail!: (error: Error) => void;
+    const hung = new Promise<Response>((_, reject) => {
+      fail = reject;
+    });
+    const found = await answers(route({ "user/login": () => json(qobuzLogin), "oauth2/token": () => hung }), 50);
+    expect(found["qobuz"]).toMatchObject({ status: "connected", saved: true });
+    expect(found["tidal"]).toMatchObject({ status: "unchecked", saved: true, problem: "no answer within 1 second" });
+    // The refresh still under way holds its own lock (the one thing the doctor may take); once it ends, nothing is left.
+    expect(Object.keys(contents())).toContain(join("sessions", "tidal.json.lock"));
+    fail(new TypeError("fetch failed"));
+    await vi.waitFor(() => expect(contents()).toEqual(before));
+  });
+
+  it("a whole run with managed and linked playlists, their state and a backup set changes nothing", async () => {
+    seedQobuz();
+    seedTidal(NOW + 3_600_000);
+    const job = { id: "a1b2c3d4", name: "Fresh", createdAt: "2026-11-02T10:00:00.000Z", kind: "managed-playlist", schedule: { every: "day" }, recipe: { type: "new-releases", artists: { type: "favourites" }, window: { type: "last-days", days: 30 } } };
+    writeFileSync(join(dir, "jobs.json"), JSON.stringify({ version: 3, jobs: [job, { id: "zzzzzzzz" }] }));
+    mkdirSync(join(dir, "jobs-state"));
+    writeFileSync(join(dir, "jobs-state", "a1b2c3d4.json"), JSON.stringify({ version: 3, consecutiveFailures: 4, suggestions: [] }));
+    writeFileSync(join(dir, "links.json"), JSON.stringify({ version: 1, links: [{ id: "0000abcd", name: "Both", copies: { qobuz: "qobuz:1", tidal: "tidal:2" } }] }));
+    mkdirSync(join(dir, "links-state"));
+    writeFileSync(join(dir, "links-state", "0000abcd.json"), JSON.stringify({ conflicts: [{}] }));
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ version: 1, backup: { directory: join(dir, "backups"), keep: 3, schedule: { every: "day", at: "04:00" } } }));
+    writeFileSync(join(dir, "upkeep-state.json"), JSON.stringify({ backup: { failures: 3 } }));
+    age();
+    const before = contents();
+    const report = await runDoctor(
+      probesOver(route({ "user/login": () => json(qobuzLogin), "/users/me": () => json(tidalMe), "play.qobuz.com": () => new Response("down", { status: 500 }) })),
+    );
+    expect(report.results.find((r) => r.id === "playlists")?.status).toBe("warn");
+    expect(report.results.find((r) => r.id === "file-jobs.json")?.status).toBe("warn");
+    expect(contents()).toEqual(before);
+    expect(Object.keys(contents()).filter((n) => /\.(lock|tmp)$/.test(n))).toEqual([]);
   });
 
   it("OAuth refresh answered invalid_grant: expired, the session file kept as it was", async () => {

@@ -9,6 +9,7 @@ import {
   checkFiles,
   checkLocks,
   checkNode,
+  checkPlaylists,
   checkPort,
   checkSchedule,
   checkWebFiles,
@@ -52,8 +53,21 @@ describe("checkConfigDir", () => {
     ["no mode known, on Windows", { ...base, mode: undefined }, "win32", "ok"],
     ["no mode known, elsewhere", { ...base, mode: undefined }, "linux", "warn"],
     ["a negative mode", { ...base, mode: -1 }, "linux", "warn"],
+    ["not writable, another user's", { ...base, writable: false, owner: "other" }, "linux", "fail"],
+    ["not writable, yours", { ...base, writable: false, owner: "you" }, "linux", "fail"],
+    ["readable by others, yours", { ...base, mode: 0o755, owner: "you" }, "linux", "warn"],
+    ["yours alone", { ...base, owner: "you" }, "linux", "ok"],
   ] as const)("%s is %s", (_name, answer, platform, status) => {
     expect(checkConfigDir(answer, platform).status).toBe(status);
+  });
+  it("a folder that belongs to another user is given back with chown; one of yours with chmod", () => {
+    expect(checkConfigDir({ ...base, writable: false, owner: "other" }, "linux").fix).toBe(
+      'It belongs to another user (was crosstune run with sudo?): sudo chown -R "$(id -un)" /home/x/.config/crosstune',
+    );
+    expect(checkConfigDir({ ...base, writable: false, owner: "you" }, "linux").fix).toBe(
+      "Make it writable by you, for example chmod 700 /home/x/.config/crosstune.",
+    );
+    expect(checkConfigDir({ ...base, mode: 0o755, owner: "you" }, "linux").fix).toBe("chmod 700 /home/x/.config/crosstune");
   });
   it("tells what to run when too open, and what to do when missing", () => {
     expect(checkConfigDir({ ...base, mode: 0o755 }, "linux").fix).toBe("chmod 700 /home/x/.config/crosstune");
@@ -75,17 +89,33 @@ describe("checkConfigDir", () => {
 });
 
 describe("checkFiles", () => {
-  const f = (name: string, state: "ok" | "missing" | "unreadable", extra: object = {}) => ({ name, state, secret: false, ...extra });
+  const f = (name: string, state: "ok" | "missing" | "partly" | "unreadable", extra: object = {}) => ({ name, state, secret: false, ...extra });
   it("is one ok line when every file is ok or missing", () => {
     const results = checkFiles([f("jobs.json", "ok"), f("links.json", "missing"), f("tokens.json", "ok", { secret: true, mode: 0o600 })], "linux");
     expect(results).toHaveLength(1);
     expect(results[0]).toMatchObject({ status: "ok", label: "Kept files" });
     expect(results[0]?.detail).toContain("2");
   });
+  it("with no file at all says none is kept yet", () => {
+    expect(checkFiles([], "linux")).toEqual([{ id: "files", label: "Kept files", status: "ok", detail: "No file is kept yet." }]);
+    expect(checkFiles([f("jobs.json", "missing")], "linux")[0]?.detail).toBe("No file is kept yet.");
+  });
+  it.each([
+    ["ok", {}, "ok"],
+    ["missing", {}, "ok"],
+    ["partly", { problem: "job abc: no name", skipped: 2 }, "warn"],
+    ["unreadable", { problem: "not valid JSON" }, "fail"],
+    ["unreadable", { problem: "cannot be read (EACCES)", owner: "other" }, "fail"],
+    ["unreadable", { problem: "cannot be read (EACCES)", owner: "you" }, "fail"],
+  ] as const)("a file %s (%j)", (state, extra, status) => {
+    const results = checkFiles([f("jobs.json", state, extra)], "linux", "/c");
+    expect(statusOf(results)).toEqual([status]);
+    expect(results[0]?.fix !== undefined).toBe(status !== "ok");
+  });
   it("has one line a bad file and no summary ok", () => {
     const results = checkFiles(
       [
-        f("jobs.json", "unreadable", { problem: "Unexpected token\nin JSON" }),
+        f("jobs.json", "unreadable", { problem: "Unexpected token\nin JSON", cost: "every managed playlist's definition is lost" }),
         f("tokens.json", "ok", { secret: true, mode: 0o644 }),
         f("links.json", "ok"),
       ],
@@ -94,9 +124,39 @@ describe("checkFiles", () => {
     expect(statusOf(results)).toEqual(["fail", "warn"]);
     expect(results[0]?.detail).toContain("jobs.json");
     expect(results[0]?.detail).not.toContain("\n");
-    expect(results[0]?.fix).toMatch(/fix or remove/i);
+    expect(results[0]?.fix).toBe("Fix jobs.json by hand, or move it aside: every managed playlist's definition is lost.");
     expect(results[1]?.fix).toContain("chmod 600");
     expect(results[1]?.detail).toContain("tokens.json");
+  });
+  it("never advises removing a file", () => {
+    const results = checkFiles(
+      [f("jobs.json", "unreadable", { problem: "x" }), f("links.json", "partly", { problem: "y", skipped: 1 }), f("a.json", "unreadable", { problem: "z", owner: "other" })],
+      "linux",
+      "/c",
+    );
+    for (const result of results) {
+      expect(result.fix).not.toMatch(/remove|delete/i);
+    }
+  });
+  it("a file read only in part is a warning saying how many entries are skipped and the first reason", () => {
+    const [result] = checkFiles([f("jobs.json", "partly", { problem: "job 0000abcd: the name is missing.", skipped: 2 })], "linux");
+    expect(result).toEqual({
+      id: "file-jobs.json",
+      label: "Kept files",
+      status: "warn",
+      detail: "jobs.json has 2 entries crosstune cannot use and skips: job 0000abcd: the name is missing.",
+      fix: "Correct them by hand in jobs.json; everything else in it is in use.",
+    });
+    expect(checkFiles([f("links.json", "partly", { problem: "bad\nlink", skipped: 1 })], "linux")[0]?.detail).toBe(
+      "links.json has 1 entry crosstune cannot use and skips: bad link.",
+    );
+  });
+  it("a file of another user's, that cannot be opened, is given back with chown", () => {
+    const [result] = checkFiles([f("jobs.json", "unreadable", { problem: "cannot be read (EACCES)", owner: "other" })], "linux", "/home/x/.config/crosstune");
+    expect(result?.fix).toBe('It belongs to another user (was crosstune run with sudo?): sudo chown -R "$(id -un)" /home/x/.config/crosstune');
+  });
+  it("without a cost, still says to fix it by hand or move it aside", () => {
+    expect(checkFiles([f("x.json", "unreadable", { problem: "p" })], "linux")[0]?.fix).toBe("Fix x.json by hand, or move it aside.");
   });
   it("does not warn of the mode on Windows, on an unknown mode or on a file that is not secret", () => {
     expect(statusOf(checkFiles([f("t", "ok", { secret: true, mode: 0o666 })], "win32"))).toEqual(["ok"]);
@@ -111,30 +171,47 @@ describe("checkFiles", () => {
 });
 
 describe("checkLocks", () => {
-  const holder = { pid: 4242, startedAt: "2026-11-27T11:00:00.000Z", host: "box" };
+  const holder = { pid: 4242, startedAt: "2026-11-27T11:30:00.000Z", host: "box" };
+  const since = (ms: number) => ({ ...holder, startedAt: new Date(NOW.getTime() - ms).toISOString() });
   it("is one ok line with no locks", () => {
-    expect(statusOf(checkLocks([]))).toEqual(["ok"]);
+    expect(statusOf(checkLocks([], NOW))).toEqual(["ok"]);
   });
   it.each([
-    [true, "ok", "4242"],
-    [false, "warn", "4242"],
-    ["unknown", "ok", "another machine"],
-  ] as const)("a holder alive=%s is %s", (alive, status, text) => {
-    const [result] = checkLocks([{ name: "jobs.lock", holder, alive }]);
+    ["alive, for half an hour", holder, true, "ok", "4242"],
+    ["alive, for 59 minutes", since(59 * 60_000), true, "ok", "4242"],
+    ["alive, for 61 minutes", since(61 * 60_000), true, "warn", "4242"],
+    ["alive, for 3 hours", since(3 * 3_600_000), true, "warn", "for 3 hours"],
+    ["alive, started at an unreadable time", { ...holder, startedAt: "junk" }, true, "ok", "4242"],
+    ["alive, started in the future", since(-3_600_000), true, "ok", "4242"],
+    ["stopped", holder, false, "warn", "4242"],
+    ["stopped, for 3 hours", since(3 * 3_600_000), false, "warn", "has stopped"],
+    ["on another computer", holder, "unknown", "ok", "held on another computer"],
+    ["on another computer, for 3 hours", since(3 * 3_600_000), "unknown", "ok", "held on another computer"],
+  ] as const)("a holder %s", (_name, who, alive, status, text) => {
+    const [result] = checkLocks([{ name: "jobs.lock", holder: who, alive }], NOW);
     expect(result?.status).toBe(status);
     expect(result?.detail).toContain(text);
     expect(result?.fix !== undefined).toBe(status === "warn");
   });
   it.each([true, false, "unknown"] as const)("a lock with no readable holder (alive=%s) is a warn", (alive) => {
-    const [result] = checkLocks([{ name: "jobs.lock", alive }]);
+    const [result] = checkLocks([{ name: "jobs.lock", alive }], NOW);
     expect(result?.status).toBe("warn");
     expect(result?.detail).toBe("jobs.lock could not be read; crosstune replaces it by itself when it is stale.");
-    expect(result?.fix).toBeDefined();
+    expect(result?.fix).toBe("If it stays, move it aside; nothing is lost.");
   });
-  it("names the holder's host when it is on another machine", () => {
-    const [result] = checkLocks([{ name: "jobs.lock", holder, alive: "unknown" }]);
-    expect(result?.status).toBe("ok");
-    expect(result?.detail).toContain("box");
+  it("does not name the other computer", () => {
+    const [result] = checkLocks([{ name: "jobs.lock", holder, alive: "unknown" }], NOW);
+    expect(result).toEqual({ id: "lock-jobs.lock", label: "Locks", status: "ok", detail: "jobs.lock is held on another computer." });
+  });
+  it("a lock held by a live process for over an hour says how long, and what to do", () => {
+    const [result] = checkLocks([{ name: "jobs.lock", holder: since(2 * 3_600_000 + 60_000), alive: true }], NOW);
+    expect(result).toEqual({
+      id: "lock-jobs.lock",
+      label: "Locks",
+      status: "warn",
+      detail: "jobs.lock has been held by process 4242 for 2 hours.",
+      fix: "If crosstune serve or run-due is stuck, stop it; the lock is released by itself.",
+    });
   });
 });
 
@@ -165,10 +242,45 @@ describe("checkBundle", () => {
 });
 
 describe("checkAccounts", () => {
-  const a = (service: string, status: string, extra: object = {}) => ({ service, label: service.toUpperCase(), status, ...extra }) as never;
+  const a = (service: string, status: string, extra: object = {}) =>
+    ({ service, label: service.toUpperCase(), status, saved: status !== "signed-out" && status !== "needs-client-id", ...extra }) as never;
+  const BUNDLE_FIX = "Qobuz may have changed its web player; managed playlists on Qobuz stop until crosstune is updated.";
+  const AGAIN = "Try again later; if it stays, see Troubleshooting in the README.";
   it("gives one result a service, in order", () => {
     const results = checkAccounts([a("qobuz", "connected"), a("tidal", "signed-out"), a("spotify", "needs-client-id")], NOW);
     expect(results.map((r) => [r.label, r.status])).toEqual([["QOBUZ", "ok"], ["TIDAL", "skip"], ["SPOTIFY", "skip"]]);
+  });
+  it.each([
+    ["connected", {}, "ok", "Connected.", undefined],
+    ["connected, ends in 60 days", { endsAt: NOW.getTime() + 60 * DAY }, "ok", /^Connected; the sign-in ends on /, undefined],
+    ["connected, ends in 13 days", { endsAt: NOW.getTime() + 13 * DAY }, "warn", /^Connected, but the sign-in ends on /, "Run crosstune login tidal."],
+    ["connected, ended", { endsAt: NOW.getTime() - DAY }, "warn", /sign-in was due to end on/, "Run crosstune login tidal."],
+    ["saved, offline", { status: "connected", verified: false }, "skip", "A sign-in is saved; not checked offline.", undefined],
+    ["saved, offline, ends in 60 days", { status: "connected", verified: false, endsAt: NOW.getTime() + 60 * DAY }, "skip", "A sign-in is saved; not checked offline.", undefined],
+    ["saved, offline, ends in 13 days", { status: "connected", verified: false, endsAt: NOW.getTime() + 13 * DAY }, "warn", /^Connected, but the sign-in ends on /, "Run crosstune login tidal."],
+    ["saved, offline, ended", { status: "connected", verified: false, endsAt: NOW.getTime() - DAY }, "warn", /sign-in was due to end on/, "Run crosstune login tidal."],
+    ["expired", { status: "expired" }, "fail", "The sign-in has run out.", "Run crosstune login tidal."],
+    ["unreachable, bundle-extraction", { status: "unreachable", problemKind: "bundle-extraction", problem: "App id not found" }, "fail", "Qobuz's web player could not be read, so the sign-in could not be checked.", BUNDLE_FIX],
+    ["unreachable, network", { status: "unreachable", problemKind: "network", problem: "TIDAL could not be reached" }, "fail", "It could not be reached.", "Check your connection, then run crosstune doctor again."],
+    ["unreachable, timeout", { status: "unreachable", problemKind: "timeout", problem: "timed out" }, "fail", "It could not be reached.", "Check your connection, then run crosstune doctor again."],
+    ["unreachable, rate-limited", { status: "unreachable", problemKind: "rate-limited", problem: "HTTP 429" }, "fail", "It answered with a problem: HTTP 429.", AGAIN],
+    ["unreachable, api-response", { status: "unreachable", problemKind: "api-response", problem: "HTTP 403 Forbidden." }, "fail", "It answered with a problem: HTTP 403 Forbidden.", AGAIN],
+    ["unreachable, a kind it does not know", { status: "unreachable", problemKind: "banana", problem: "odd" }, "fail", "It answered with a problem: odd.", AGAIN],
+    ["unreachable, no kind", { status: "unreachable", problem: "ECONNRESET" }, "fail", "It answered with a problem: ECONNRESET.", AGAIN],
+    ["unreachable, no kind and no problem", { status: "unreachable" }, "fail", "It answered with a problem.", AGAIN],
+    ["unchecked (no answer in time)", { status: "unchecked", problem: "no answer within 8 seconds" }, "warn", "Could not check: no answer within 8 seconds", "Run crosstune doctor again; if it stays, see Troubleshooting."],
+    ["signed out", { status: "signed-out", saved: false }, "skip", "Not set up.", undefined],
+    ["needs a client id", { status: "needs-client-id", saved: false }, "skip", "Not set up.", undefined],
+    ["a status it does not know", { status: "banana" }, "warn", /^Could not check: /, "Run crosstune doctor again; if it stays, see Troubleshooting."],
+  ] as const)("%s", (_name, extra, status, detail, fix) => {
+    const result = checkAccounts([a("tidal", "connected", extra)], NOW).find((r) => r.id === "account-tidal");
+    expect(result?.status).toBe(status);
+    if (typeof detail === "string") {
+      expect(result?.detail).toBe(detail);
+    } else {
+      expect(result?.detail).toMatch(detail);
+    }
+    expect(result?.fix).toBe(fix);
   });
   it("says when a sign-in ends, with a local date", () => {
     const endsAt = new Date(2027, 0, 5, 12).getTime();
@@ -183,25 +295,11 @@ describe("checkAccounts", () => {
     const [later] = checkAccounts([a("tidal", "connected", { endsAt: NOW.getTime() + 15 * DAY })], NOW);
     expect(later?.status).toBe("ok");
   });
-  it("fails on expired and unreachable", () => {
-    const results = checkAccounts(
-      [a("qobuz", "connected"), a("tidal", "expired"), a("spotify", "unreachable", { problem: "ECONNRESET\nsecret=abc" })],
-      NOW,
-    );
-    expect(results.map((r) => r.status)).toEqual(["ok", "fail", "fail"]);
-    expect(results[1]?.fix).toContain("crosstune login tidal");
-    expect(results[2]?.detail).toContain("ECONNRESET");
-    expect(results[2]?.detail).not.toContain("abc");
-    expect(results[2]?.detail).not.toContain("\n");
-  });
-  it("says a saved sign-in was not checked when it was not verified (offline)", () => {
-    const [plain, ends] = checkAccounts(
-      [a("qobuz", "connected", { verified: false }), a("tidal", "connected", { verified: false, endsAt: NOW.getTime() + 60 * DAY })],
-      NOW,
-    );
-    expect(plain).toMatchObject({ status: "ok", detail: "Connected (not checked: offline)." });
-    expect(ends?.status).toBe("ok");
-    expect(ends?.detail).toMatch(/ends on \d{4}-\d{2}-\d{2} \(not checked: offline\)\.$/);
+  it("shortens a service's problem to one line, with its secrets hidden", () => {
+    const [result] = checkAccounts([a("spotify", "unreachable", { problem: "ECONNRESET\nsecret=abc" })], NOW);
+    expect(result?.detail).toContain("ECONNRESET");
+    expect(result?.detail).not.toContain("abc");
+    expect(result?.detail).not.toContain("\n");
   });
   it("an empty list is one warn line, with its fix", () => {
     const results = checkAccounts([], NOW);
@@ -216,16 +314,40 @@ describe("checkAccounts", () => {
     expect(result?.detail).not.toContain("ends on");
     expect(result?.fix).toBe("Run crosstune login qobuz.");
   });
-  it("adds one warn line first when nothing is connected", () => {
-    const results = checkAccounts([a("qobuz", "signed-out"), a("tidal", "expired")], NOW);
-    expect(results.map((r) => r.status)).toEqual(["warn", "skip", "fail"]);
-    expect(results[0]?.detail).toBe("No music service is connected.");
-    expect(results[0]?.fix).toBeDefined();
+  it.each([
+    ["every service signed out", [a("qobuz", "signed-out"), a("tidal", "signed-out"), a("spotify", "needs-client-id")], true],
+    ["one expired, its sign-in still saved", [a("qobuz", "signed-out"), a("tidal", "expired")], false],
+    ["Qobuz unreachable, its sign-in saved", [a("qobuz", "unreachable", { problemKind: "bundle-extraction" }), a("tidal", "signed-out")], false],
+    ["one saved, offline", [a("qobuz", "connected", { verified: false }), a("tidal", "signed-out")], false],
+    ["one connected", [a("qobuz", "connected"), a("tidal", "signed-out")], false],
+    ["an expired one with nothing saved", [a("qobuz", "signed-out"), a("tidal", "expired", { saved: false })], true],
+  ] as const)("%s", (_name, answers, shown) => {
+    const results = checkAccounts([...answers], NOW);
+    expect(results[0]?.id === "accounts").toBe(shown);
+    if (shown) {
+      expect(results[0]).toMatchObject({ status: "warn", detail: "No music service is connected.", fix: "Run crosstune login." });
+      expect(results.filter((r) => r.id === "accounts")).toHaveLength(1);
+    }
   });
-  it("does not know a status it was not told of", () => {
-    const [, result] = checkAccounts([a("qobuz", "banana")], NOW);
-    expect(result?.status).toBe("warn");
-    expect(result?.detail).toMatch(/^Could not check: /);
+});
+
+describe("checkPlaylists", () => {
+  it.each([
+    [[], "ok", "Nothing needs attention.", undefined],
+    [["Daily has failed 3 times in a row; see crosstune for why."], "warn", "Daily has failed 3 times in a row; see crosstune for why.", "Run crosstune jobs digest, or open the Jobs page."],
+    [
+      ["Daily has failed 3 times in a row; see crosstune for why.", "Mix is paused.", "Link: its copies disagree."],
+      "warn",
+      "Daily has failed 3 times in a row; see crosstune for why (and 2 more).",
+      "Run crosstune jobs digest, or open the Jobs page.",
+    ],
+    [["No full stop", "Second"], "warn", "No full stop (and 1 more)", "Run crosstune jobs digest, or open the Jobs page."],
+  ] as const)("%j is %s", (lines, status, detail, fix) => {
+    const result = checkPlaylists([...lines]);
+    expect(result).toEqual({ id: "playlists", label: "Playlists", status, detail, ...(fix !== undefined && { fix }) });
+  });
+  it("shortens each line it shows to one line", () => {
+    expect(checkPlaylists(["a\nb token=abc"]).detail).toBe("a b token=...");
   });
 });
 
@@ -278,6 +400,20 @@ describe("checkBackupDir, checkPort, checkWebFiles", () => {
     expect(result.status).toBe(status);
     expect(result.fix !== undefined).toBe(status === "fail");
   });
+  it("a missing backup folder may be on a disk that is not connected", () => {
+    expect(checkBackupDir({ set: true, exists: false }).fix).toBe(
+      "If it is on a disk that is not connected, connect it; otherwise create it, or choose another folder in Settings.",
+    );
+  });
+  it("a port in use may be crosstune's own sign-in", () => {
+    expect(checkPort({ port: 53683, state: "in-use" })).toEqual({
+      id: "port",
+      label: "Sign-in port",
+      status: "warn",
+      detail: "Port 53683 is in use: by crosstune itself if a sign-in is under way, or by another program.",
+      fix: "A sign-in will ask you to paste the address it ends on; or stop the other program.",
+    });
+  });
   it.each([
     ["free", "ok"],
     ["ours", "ok"],
@@ -306,8 +442,9 @@ function goodProbes(over: Partial<DoctorProbes> = {}): DoctorProbes {
     files: async () => [{ name: "jobs.json", state: "ok", secret: false }],
     locks: async () => [],
     bundle: async () => ({ fresh: "ok" }),
-    accounts: async () => [{ service: "qobuz", label: "Qobuz", status: "connected" }],
+    accounts: async () => [{ service: "qobuz", label: "Qobuz", status: "connected", saved: true }],
     schedule: async () => ({ scheduled: 0 }),
+    attention: async () => [],
     backupDir: async () => ({ set: false }),
     signInPort: async () => ({ port: 53683, state: "free" }),
     webFiles: async () => ({ present: true }),
@@ -320,7 +457,7 @@ describe("runDoctor", () => {
     const report = await runDoctor(goodProbes());
     expect(report.at).toBe(NOW.toISOString());
     expect(report.results.map((r) => r.id)).toEqual([
-      "node", "config-dir", "files", "locks", "bundle", "account-qobuz", "schedule", "backup-dir", "port", "web-files",
+      "node", "config-dir", "files", "locks", "bundle", "account-qobuz", "schedule", "playlists", "backup-dir", "port", "web-files",
     ]);
     expect(report.failed).toBe(0);
     expect(report.warnings).toBe(0);
@@ -354,7 +491,77 @@ describe("runDoctor", () => {
     expect(byId["files"]?.status).toBe("warn");
     expect(byId["files"]?.detail).toContain("sync boom");
     expect(byId["web-files"]?.status).toBe("ok");
-    expect(byId["locks"]?.fix).toBeDefined();
+    expect(byId["locks"]?.fix).toBe("Run crosstune doctor again; if it stays, see Troubleshooting.");
+  });
+
+  it("a throwing attention probe is the Playlists check's Could not check; a hung one too", async () => {
+    const report = await runDoctor(goodProbes({ attention: () => Promise.reject(new Error("links.json cannot be read")) }));
+    const playlists = report.results.find((r) => r.id === "playlists");
+    expect(playlists).toMatchObject({ label: "Playlists", status: "warn", detail: "Could not check: links.json cannot be read" });
+    vi.useFakeTimers();
+    const pending = runDoctor(goodProbes({ attention: () => new Promise(() => {}) }), { limitMs: 1000 });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await pending).results.find((r) => r.id === "playlists")?.detail).toMatch(/^Could not check: /);
+  });
+
+  it("the Playlists check warns of what needs attention, and only warns", async () => {
+    const report = await runDoctor(goodProbes({ attention: async () => ["Daily has failed 3 times in a row; see crosstune for why."] }));
+    expect(report.results.find((r) => r.id === "playlists")?.status).toBe("warn");
+    expect(report.failed).toBe(0);
+    expect(report.warnings).toBe(1);
+  });
+
+  it("the locks check is told the time", async () => {
+    const report = await runDoctor(
+      goodProbes({ locks: async () => [{ name: "jobs.lock", holder: { pid: 7, startedAt: new Date(NOW.getTime() - 2 * 3_600_000).toISOString(), host: "h" }, alive: true }] }),
+    );
+    expect(report.results.find((r) => r.id === "lock-jobs.lock")?.status).toBe("warn");
+  });
+
+  it("the kept files' chown fix names the config folder", async () => {
+    const report = await runDoctor(
+      goodProbes({ files: async () => [{ name: "jobs.json", state: "unreadable", problem: "cannot be read (EACCES)", owner: "other", secret: false }] }),
+    );
+    expect(report.results.find((r) => r.id === "file-jobs.json")?.fix).toBe(
+      'It belongs to another user (was crosstune run with sudo?): sudo chown -R "$(id -un)" /c',
+    );
+  });
+
+  it("Qobuz unreachable because its web player could not be read, and the bundle read failed", async () => {
+    const report = await runDoctor(
+      goodProbes({
+        bundle: async () => ({ fresh: "failed", problem: "App id not found in bundle" }),
+        accounts: async () => [
+          { service: "qobuz", label: "Qobuz", status: "unreachable", saved: true, problemKind: "bundle-extraction", problem: "App id not found in bundle" },
+          { service: "tidal", label: "TIDAL", status: "signed-out", saved: false },
+          { service: "spotify", label: "Spotify", status: "needs-client-id", saved: false },
+        ],
+      }),
+    );
+    const byId = Object.fromEntries(report.results.map((r) => [r.id, r]));
+    expect(byId["bundle"]?.status).toBe("fail");
+    expect(byId["accounts"]).toBeUndefined();
+    expect(report.results.some((r) => r.detail === "No music service is connected.")).toBe(false);
+    expect(byId["account-qobuz"]).toEqual({
+      id: "account-qobuz",
+      label: "Qobuz",
+      status: "fail",
+      detail: "Qobuz's web player could not be read, so the sign-in could not be checked.",
+      fix: byId["bundle"]?.fix,
+    });
+  });
+
+  it("every service signed out still gives the one warning", async () => {
+    const report = await runDoctor(
+      goodProbes({
+        accounts: async () => [
+          { service: "qobuz", label: "Qobuz", status: "signed-out", saved: false },
+          { service: "tidal", label: "TIDAL", status: "signed-out", saved: false },
+          { service: "spotify", label: "Spotify", status: "needs-client-id", saved: false },
+        ],
+      }),
+    );
+    expect(report.results.filter((r) => r.detail === "No music service is connected.")).toHaveLength(1);
   });
 
   it("a probe that never answers gives a warn after the limit, and no timer is left", async () => {
@@ -374,15 +581,21 @@ describe("runDoctor", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("the bundle is skipped when no Qobuz account is connected or expired, and fails when one is", async () => {
-    const failing = { bundle: async () => ({ fresh: "failed" as const, problem: "x" }) };
-    const statusOfBundle = async (status: "connected" | "expired" | "signed-out") =>
-      (await runDoctor(goodProbes({ ...failing, accounts: async () => [{ service: "qobuz", label: "Qobuz", status }] }))).results.find(
-        (r) => r.id === "bundle",
-      )?.status;
-    expect(await statusOfBundle("connected")).toBe("fail");
-    expect(await statusOfBundle("expired")).toBe("fail");
-    expect(await statusOfBundle("signed-out")).toBe("skip");
+  it.each([
+    ["connected", "fail"],
+    ["expired", "fail"],
+    ["unreachable", "fail"],
+    ["unchecked", "fail"],
+    ["signed-out", "skip"],
+    ["needs-client-id", "skip"],
+  ] as const)("a failed bundle read with Qobuz %s is %s", async (status, bundleStatus) => {
+    const report = await runDoctor(
+      goodProbes({
+        bundle: async () => ({ fresh: "failed", problem: "x" }),
+        accounts: async () => [{ service: "qobuz", label: "Qobuz", status, saved: status !== "signed-out" && status !== "needs-client-id" }],
+      }),
+    );
+    expect(report.results.find((r) => r.id === "bundle")?.status).toBe(bundleStatus);
   });
 
   it("treats Qobuz as used when the accounts probe failed", async () => {

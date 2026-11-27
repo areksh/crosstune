@@ -97,6 +97,20 @@ describe("signInListener", () => {
     expect(await visit(port, "/callback/tidal?code=c")).toBe("refused");
   });
 
+  it("does not say it holds the port after a bind that failed", async () => {
+    const { listener, port } = await setup();
+    const other = net.createServer();
+    await new Promise<void>((resolve) => other.listen(port, "127.0.0.1", resolve));
+    try {
+      const binding = listener.listen();
+      expect(listener.listening()).toBe(true); // a bind in progress counts
+      expect(await binding).toMatchObject({ ok: false });
+      expect(listener.listening()).toBe(false);
+    } finally {
+      other.close();
+    }
+  });
+
   it("says the port is in use when another program holds it", async () => {
     const { listener, port } = await setup();
     const other = net.createServer();

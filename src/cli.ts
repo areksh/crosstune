@@ -496,7 +496,7 @@ import {
 import { changedBackup } from "./backup/change.js";
 import { BackupBusy, type BackupDeps } from "./server/backup-routes.js";
 import { backupConfig, BackupError, readBackupConfig, type BackupConfig, type BackupOutcome, type UpkeepState } from "./backup/model.js";
-import { afterScheduleChange, describeOutcome, failedServices, sameSchedule } from "./backup/plan.js";
+import { afterScheduleChange, describeOutcome, sameSchedule } from "./backup/plan.js";
 import type { ExportClient } from "./features/import-export.js";
 import { runBackup, type ServiceToBackUp } from "./backup/run.js";
 import { withUnconnected } from "./backup/unconnected.js";
@@ -506,10 +506,10 @@ import { fileLastPass } from "./cli/last-pass-store.js";
 import { leaveHeartbeat } from "./jobs/heartbeat.js";
 import { fileUpkeepState } from "./cli/upkeep-store.js";
 import { describeSchedule } from "./jobs/format.js";
-import { attentionOf, digestOf, formatDigest } from "./jobs/digest.js";
+import { digestOf, formatDigest } from "./jobs/digest.js";
 import { notifyAfterPass, onceWarned, type NotifyDeps } from "./notify/pass.js";
 import { send, type SendDeps } from "./notify/send.js";
-import { noticesOf, signInFacts, type JobInfo, type PassFacts } from "./notify/notices.js";
+import { passFacts, standingAttention } from "./cli/pass-facts.js";
 import type { LinkConnect, LinksSummary } from "./sync/runner.js";
 import { linksService, type LinksService } from "./sync/service.js";
 import { signInListener, type SignInListener } from "./cli/sign-in-listener.js";
@@ -1353,7 +1353,7 @@ function runJobsOffline(args: JobsArgs): boolean {
         linked: new Set(links.list().links.map(({ link }) => link.id)),
       });
       output.assign({ ...digest });
-      logger.info(formatDigest(digest, standingAttention(openConnections(journal).accounts, links)));
+      logger.info(formatDigest(digest, standingAttention(configDir(), openConnections(journal).accounts, links)));
       return true;
     }
     case "show": {
@@ -1690,7 +1690,7 @@ async function runScheduledPass(
     summary.status,
     upkeepMemo,
   );
-  await notifyAfterPass(() => passFacts(summary, linksRun, links, accounts), notifyDeps(links, accounts), summary.status);
+  await notifyAfterPass(() => passFacts(configDir(), summary, linksRun, links, accounts), notifyDeps(links, accounts), summary.status);
   leaveHeartbeat(
     fileLastPass(configDir()),
     new Date(),
@@ -1816,68 +1816,6 @@ async function backUpEverything(connect: RunDueDeps["connect"], config: BackupCo
   return withUnconnected(outcome, unconnected);
 }
 
-/** What the pass did and what stands, read after it, for `noticesOf`. */
-function passFacts(jobs: RunSummary, linksRun: LinksRun, links: LinksService, accounts: Accounts): PassFacts {
-  const dir = configDir();
-  const jobInfo = new Map<string, JobInfo>();
-  try {
-    const states = fileJobStateStore(dir);
-    for (const job of fileJobStore(dir).load().file.jobs) {
-      const info: JobInfo = { name: job.name, ...(job.notify !== undefined && { notify: job.notify }), failures: 0, suggestions: 0, paused: false };
-      try {
-        const state = states.load(job.id);
-        info.failures = state.consecutiveFailures;
-        info.suggestions = state.suggestions.length;
-        info.paused = state.paused?.reason === "playlist-deleted";
-      } catch {
-        // An unreadable state counts as nothing to tell.
-      }
-      jobInfo.set(job.id, info);
-    }
-  } catch {
-    // An unreadable jobs file: nothing to say about jobs that ran.
-  }
-  return {
-    jobs,
-    jobInfo,
-    links: {
-      reports: linksRun.reports,
-      all: links.list().links.map(({ link, state }) => ({
-        id: link.id,
-        name: link.name,
-        failures: state.consecutiveFailures ?? 0,
-        inConflict: state.conflicts.length > 0,
-      })),
-      blocked: linksRun.blocked,
-    },
-    flags: fileGlobalStore(dir).load(),
-    accounts: signInFacts(accounts.signInEnds(), Date.now()),
-    ...backupFact(dir),
-  };
-}
-
-/**
- * What stands in the way, as lines: the standing notices a pass with nothing
- * to report would raise, from what is saved (no sign-in, no network).
- */
-function standingAttention(accounts: Accounts, links: LinksService): string[] {
-  const idle: RunSummary = { status: "nothing-due", reports: [], invalid: [] };
-  return attentionOf(noticesOf(passFacts(idle, { enabled: 0, reports: [], blocked: [] }, links, accounts)));
-}
-
-/** The scheduled backup's failures in a row, whole and per service; nothing when none is set up or the state cannot be read. */
-function backupFact(dir: string): Pick<PassFacts, "backup"> {
-  try {
-    if (readBackupConfig(fileSettings(dir).section("backup").read(), isAbsolute).config === undefined) {
-      return {};
-    }
-    const backup = fileUpkeepState(dir).load().backup;
-    return typeof backup?.failures === "number" ? { backup: { failures: backup.failures, failedServices: failedServices(backup) } } : {};
-  } catch {
-    return {};
-  }
-}
-
 /** The real fetch and command runner: no shell, and a notifier that hangs is killed after 10 seconds. */
 function realSendDeps(): SendDeps {
   return {
@@ -1909,7 +1847,7 @@ function notifyDeps(links: LinksService, accounts: Accounts): NotifyDeps {
     digest: () => ({
       records: fileRunLog(configDir()).read(),
       linked: new Set(links.list().links.map(({ link }) => link.id)),
-      attention: standingAttention(accounts, links),
+      attention: standingAttention(configDir(), accounts, links),
     }),
   };
 }
