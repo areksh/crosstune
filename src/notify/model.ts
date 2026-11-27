@@ -72,6 +72,9 @@ function checkUrl(type: Channel["type"], value: unknown): string {
   if (text === undefined || url === undefined || (url.protocol !== "http:" && url.protocol !== "https:")) {
     throw new NotifyError("the address must start with http:// or https://");
   }
+  if (url.username !== "" || url.password !== "") {
+    throw new NotifyError("an address must not contain a user name or password; use a token or a header instead");
+  }
   if (type === "discord" && url.protocol !== "https:") {
     throw new NotifyError("a Discord address must start with https://");
   }

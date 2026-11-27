@@ -64,6 +64,19 @@ describe("addChannel", () => {
     }
     expect(refused).toBe(4);
   });
+  it.each([
+    [{ type: "webhook", url: "https://user:pass@example.org/x" }],
+    [{ type: "ntfy", url: "https://user@ntfy.sh/topic" }],
+  ])("refuses an address with a user name or password: %j", (input) => {
+    const message = "an address must not contain a user name or password; use a token or a header instead";
+    expect(() => addChannel(DEFAULT_NOTIFY, input, id)).toThrow(NotifyError);
+    expect(() => addChannel(DEFAULT_NOTIFY, input, id)).toThrow(message);
+    try {
+      addChannel(DEFAULT_NOTIFY, input, id);
+    } catch (error) {
+      expect((error as Error).message).not.toMatch(/pass@|user:|example\.org/);
+    }
+  });
   it("allows one desktop channel and ten channels in all", () => {
     const withDesktop = addChannel(DEFAULT_NOTIFY, { type: "desktop" }, () => "00000001");
     expect(() => addChannel(withDesktop, { type: "desktop" }, id)).toThrow(/already have desktop notifications/);
@@ -117,6 +130,12 @@ describe("readNotify", () => {
     });
     expect(config.channels).toEqual([{ id: "00000001", type: "desktop" }]);
     expect(problems).toHaveLength(2);
+  });
+  it("drops a stored channel whose address has a user name or password, without the address", () => {
+    const { config, problems } = readNotify({ channels: [{ id: "00000001", type: "webhook", url: "https://user:pass@example.org/x" }] });
+    expect(config.channels).toEqual([]);
+    expect(problems).toEqual(["notify.channels[0] (webhook): an address must not contain a user name or password; use a token or a header instead"]);
+    expect(problems.join()).not.toMatch(/pass@|user:|example\.org/);
   });
   it("reads a notify that is not an object as the default, with a problem", () => {
     expect(readNotify("text")).toEqual({ config: DEFAULT_NOTIFY, problems: ["notify must be an object"] });
