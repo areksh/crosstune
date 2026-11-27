@@ -4050,3 +4050,40 @@ ul.result .is-failed {
   flex: 1 1 16rem;
   max-width: 28rem;
 }
+
+/* Library health: lists of findings, and the one-click fixes under them. */
+
+.health-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.health-list a {
+  margin-right: 8px;
+}
+
+.health-save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.health-save .hint,
+.health-save .error,
+.health-save .result {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+#health-unread ul {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+
+#health-headline {
+  margin-bottom: 20px;
+}

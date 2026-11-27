@@ -7,7 +7,7 @@
 
 import { serviceOf, shortId, type PlaylistId } from "../services/ids.js";
 
-export const SOURCE_TOOLS = ["repeats", "upgrade", "stats", "export", "similar", "combine", "split"] as const;
+export const SOURCE_TOOLS = ["repeats", "upgrade", "stats", "export", "similar", "combine", "split", "health"] as const;
 export type SourceTool = (typeof SOURCE_TOOLS)[number];
 
 export const NEW_TOOLS = ["artists", "albums", "similar", "word-play", "combine", "import"] as const;
@@ -30,6 +30,7 @@ const VIEWS: Record<SourceTool, string> = {
   similar: "similar",
   combine: "combine",
   split: "split",
+  health: "health",
 };
 
 const NEW_VIEWS: Record<NewTool, string> = {
@@ -49,6 +50,7 @@ const LABELS: Record<SourceTool | NewTool, string> = {
   similar: "Similar artists",
   combine: "Combine",
   split: "Split",
+  health: "Library health",
   artists: "Playlist from artists",
   albums: "Playlist from albums",
   "word-play": "Word play",
@@ -73,10 +75,10 @@ export function isNewTool(value: unknown): value is NewTool {
 
 export function toolsFor(source: Source["kind"]): SourceTool[] {
   return source === "playlist"
-    ? [...SOURCE_TOOLS]
+    ? SOURCE_TOOLS.filter((tool) => tool !== "health")
     : source === "favourites"
       ? ["repeats", "upgrade", "stats", "export", "split"]
-      : ["repeats", "upgrade", "stats", "export"];
+      : ["repeats", "upgrade", "stats", "export", "health"];
 }
 
 export function toolLabel(tool: SourceTool | NewTool, source?: Source["kind"]): string {
@@ -96,7 +98,7 @@ export function playlistLink(id: PlaylistId): string {
   return serviceOf(id) === "qobuz" ? `https://play.qobuz.com/playlist/${shortId(id)}` : String(id);
 }
 
-function playlistFill(tool: SourceTool, id: PlaylistId): Omit<Fill, "view"> {
+function playlistFill(tool: SourceTool, id: PlaylistId): Omit<Fill, "view"> | undefined {
   const text = String(id);
   switch (tool) {
     case "repeats":
@@ -114,6 +116,9 @@ function playlistFill(tool: SourceTool, id: PlaylistId): Omit<Fill, "view"> {
     case "split":
       // The view reads its source from the route.
       return {};
+    case "health":
+      // Only a service's All playlists.
+      return undefined;
   }
 }
 
@@ -130,6 +135,8 @@ const COLLECTION_FILLS: Record<"favourites" | "all", Partial<Record<SourceTool, 
     upgrade: { fields: { "upgrade-source": "all-playlists" } },
     stats: { fields: { "stats-source": "everything" } },
     export: { radios: { "ie-source": "all-playlists" } },
+    // Reads the service's own library; nothing to fill.
+    health: {},
   },
 };
 

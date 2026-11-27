@@ -266,11 +266,16 @@ function groupButton(text: string, act: () => void, className = "secondary small
  * Combine applies the hand-over only on the page that stays.
  */
 function combineTicked(chosen: readonly ManagerPlaylist[]): void {
-  const services = new Set(chosen.map((playlist) => serviceOf(playlist.id)));
+  combineOn(chosen.map((playlist) => playlist.id));
+}
+
+/** Open Combine with these playlists as its first inputs (on their service, or "all" across several). */
+export function combineOn(ids: readonly PlaylistId[]): void {
+  const services = new Set(ids.map((id) => serviceOf(id)));
   const [only] = services;
   const on = services.size === 1 && only !== undefined ? only : "all";
   void reloadHere(() => {
-    useSources(chosen.map((playlist) => playlist.id));
+    useSources(ids);
     rememberTab(on);
     rememberService(on);
     history.pushState(null, "", routeHash({ kind: "new", tool: "combine" }));

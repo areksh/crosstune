@@ -1526,6 +1526,23 @@
           </section>
         </section>
 
+        <!-- Library health -->
+        <section id="view-health" class="view" hidden>
+          <header class="view-header">
+            <div class="view-title">
+              <h1>Library health</h1>
+              <p class="lede">What your library has that wants tidying. Nothing is deleted from here.</p>
+            </div>
+            <button id="health-run" type="button">Check my library</button>
+          </header>
+
+          <p id="health-headline" class="lede stats-headline" aria-live="polite"></p>
+          <p id="health-error" class="error" hidden></p>
+          <p id="health-unread" class="warning" hidden></p>
+          <p id="health-result" class="result" hidden></p>
+          <div id="health-body" class="stats-body"></div>
+        </section>
+
         <!-- Split -->
         <section id="view-split" class="view" hidden>
           <header class="view-header">

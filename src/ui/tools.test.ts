@@ -6,7 +6,17 @@ describe("toolsFor", () => {
   it("offers each source its tools", () => {
     expect(toolsFor("playlist")).toEqual(["repeats", "upgrade", "stats", "export", "similar", "combine", "split"]);
     expect(toolsFor("favourites")).toEqual(["repeats", "upgrade", "stats", "export", "split"]);
-    expect(toolsFor("all")).toEqual(["repeats", "upgrade", "stats", "export"]);
+    expect(toolsFor("all")).toEqual(["repeats", "upgrade", "stats", "export", "health"]);
+  });
+
+  it("offers Library health on All playlists only", () => {
+    expect(toolsFor("playlist")).not.toContain("health");
+    expect(toolsFor("favourites")).not.toContain("health");
+    expect(sourceToolFill("health", { kind: "all" })).toEqual({ view: "health" });
+    expect(sourceToolFill("health", { kind: "favourites" })).toBeUndefined();
+    expect(sourceToolFill("health", { kind: "playlist", id: "tidal:x" as PlaylistId })).toBeUndefined();
+    expect(toolLabel("health")).toBe("Library health");
+    expect(toolLabel("health", "all")).toBe("Library health");
   });
 });
 

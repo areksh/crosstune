@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Library health**: one read of your favourites and your own playlists
+  reports what wants tidying: favourite songs in no playlist, albums with 3 or
+  more favourite songs that are not favourited, favourite artists with nothing
+  saved, artists with 5 or more songs you do not follow, albums favourited in
+  two editions, empty playlists and playlists that are nearly the same (at
+  least 5 songs each, 90% of the smaller in the other). Run it with
+  `crosstune health`, or from *Library health* on a service's *All playlists*.
+  Three findings have a fix, each one History entry that can be undone: a
+  playlist of the loose songs, the albums added to your favourites, the artists
+  followed (the CLI needs `--apply`; the page asks first). The fix for loose
+  songs is refused while a playlist could not be read, as that playlist may hold
+  them. Nothing is deleted.
 - **Richer smart rules**: a smart managed playlist can also choose songs by
   whether they are explicit (`--explicit only|none`; a song the service says
   nothing about matches neither), how recently they were released

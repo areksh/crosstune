@@ -47,6 +47,12 @@ describe("askSuggestions", () => {
     expect(askSuggestions("repeats", context)[0]?.hash).toBe("#/favourites/qobuz/repeats");
   });
 
+  it("opens Library health on the service's All playlists, and only with a service", () => {
+    expect(askSuggestions("health", context)).toEqual([{ label: "Library health", hash: "#/all/qobuz/health" }]);
+    expect(askSuggestions("health", { ...context, open: techno })[0]?.hash).toBe("#/all/qobuz/health");
+    expect(askSuggestions("health", { playlists: [] }).some((one) => one.label === "Library health")).toBe(false);
+  });
+
   it("offers Split on the open playlist, else on the service's Favourites", () => {
     expect(askSuggestions("split", { ...context, open: techno })[0]).toEqual({ label: "Split", hash: "#/p/71489352/split" });
     expect(askSuggestions("split", context)[0]).toEqual({ label: "Split", hash: "#/favourites/qobuz/split" });

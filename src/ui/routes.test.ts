@@ -42,6 +42,14 @@ describe("tool routes", () => {
     expect(parseRoute("#/favourites/qobuz/combine")).toEqual({ kind: "favourites", service: "qobuz" });
   });
 
+  it("reads Library health on All playlists, not on a playlist or Favourites", () => {
+    expect(parseRoute("#/all/tidal/health")).toEqual({ kind: "all", service: "tidal", tool: "health" });
+    expect(parseRoute("#/favourites/tidal/health")).toEqual({ kind: "favourites", service: "tidal" });
+    expect(parseRoute("#/p/12345/health")).toEqual({ kind: "playlist", id: "qobuz:12345" });
+    expect(viewOf({ kind: "all", service: "tidal", tool: "health" })).toBe("health");
+    expect(routeHash({ kind: "all", service: "tidal", tool: "health" })).toBe("#/all/tidal/health");
+  });
+
   it("reads Split on a playlist and on Favourites, not on All playlists", () => {
     expect(parseRoute("#/p/12345/split")).toEqual({ kind: "playlist", id: "qobuz:12345", tool: "split" });
     expect(parseRoute("#/favourites/spotify/split")).toEqual({ kind: "favourites", service: "spotify", tool: "split" });

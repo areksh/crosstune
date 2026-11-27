@@ -35,6 +35,7 @@ import { loadSettings } from "./never.js";
 import { initAlbumsView } from "./views/albums.js";
 import { initCombineView } from "./views/combine.js";
 import { initDeduplicateView } from "./views/deduplicate.js";
+import { initHealthView } from "./views/health.js";
 import { initHistoryView, initLastChange } from "./views/history.js";
 import { initHomeView } from "./views/home.js";
 import { initImportExportView } from "./views/import-export.js";
@@ -61,6 +62,7 @@ const VIEWS = [
   "combine",
   "upgrade",
   "stats",
+  "health",
   "split",
   "new-releases",
   "managed",
@@ -215,6 +217,7 @@ initPlaylistsView();
 initDeduplicateView();
 initCombineView();
 initStatsView();
+initHealthView();
 initSplitView();
 initUpgradeView();
 initImportExportView();

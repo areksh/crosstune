@@ -49,10 +49,16 @@ function onSource(tool: SourceTool, fallback?: NewTool): Destination["route"] {
           : undefined;
 }
 
+/** A tool that works on a service's All playlists only, whatever playlist is open. */
+function onAllPlaylists(tool: SourceTool): Destination["route"] {
+  return (context) => (context.service === undefined ? undefined : { kind: "all", service: context.service, tool });
+}
+
 const DESTINATIONS: Destination[] = [
   { words: ["find repeats", "repeats", "duplicates", "dedupe"], label: toolLabel("repeats"), route: onSource("repeats") },
   { words: ["upgrade", "repair"], label: "Upgrade", route: onSource("upgrade") },
   { words: ["stats", "statistics"], label: toolLabel("stats"), route: onSource("stats") },
+  { words: ["health", "tidy", "library health"], label: toolLabel("health"), route: onAllPlaylists("health") },
   { words: ["export"], label: toolLabel("export"), route: onSource("export") },
   { words: ["similar artists", "similar"], label: toolLabel("similar"), route: onSource("similar", "similar") },
   { words: ["combine", "merge"], label: toolLabel("combine"), route: onSource("combine", "combine") },
