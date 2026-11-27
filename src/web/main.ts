@@ -40,6 +40,7 @@ import { initDefaults } from "./defaults.js";
 import { workingNotice } from "../ui/working-service.js";
 import { initAccountsView } from "./views/accounts.js";
 import { initBackupView } from "./views/backup.js";
+import { initDoctorView } from "./views/doctor.js";
 import { initNotificationsView } from "./views/notifications.js";
 import { initSettingsView } from "./views/settings.js";
 import { initDefaultsSettings } from "./views/defaults-settings.js";
@@ -256,6 +257,7 @@ initSettingsView();
 initDefaultsSettings();
 initNotificationsView();
 initBackupView();
+initDoctorView();
 // The fields the defaults fill are filled when the settings are read.
 initDefaults();
 // The accounts wait for the read (the saved default service decides where the page falls back to);

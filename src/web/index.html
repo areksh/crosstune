@@ -2626,6 +2626,21 @@
           </div>
           <p id="backup-result" class="result" role="status" hidden></p>
           <ul id="backup-state" class="hint"></ul>
+          <h2 class="settings-head">Check everything</h2>
+          <p class="hint">
+            Looks at what crosstune needs in order to keep working by itself:
+            your sign-ins, its files, the schedule. It changes nothing.
+          </p>
+          <div class="actions">
+            <button id="doctor-run" type="button">Check everything</button>
+          </div>
+          <p id="doctor-status" class="doctor-status" role="status" hidden></p>
+          <ul id="doctor-list" class="doctor-list" hidden></ul>
+          <details id="doctor-skipped" class="doctor-skipped" hidden>
+            <summary id="doctor-skipped-title"></summary>
+            <ul id="doctor-skipped-list" class="doctor-list"></ul>
+          </details>
+          <p id="doctor-error" class="error" role="alert" hidden></p>
         </section>
 
         <section id="view-history" class="view" hidden>

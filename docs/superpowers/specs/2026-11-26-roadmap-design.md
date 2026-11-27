@@ -417,6 +417,7 @@ It gains from C2 and C3 (the album and artist matchers, linked favourites).
 | A3 library health | built on branch `library-health`; plan `docs/superpowers/plans/2026-11-27-library-health.md` |
 | A4 richer smart rules | built on branch `smart-rules`; plan `docs/superpowers/plans/2026-11-27-smart-rules.md` |
 | B4 run digest | built on branch `run-digest`; plan `docs/superpowers/plans/2026-11-27-run-digest.md` |
+| B5 doctor | built on branch `doctor`; plan `docs/superpowers/plans/2026-11-27-doctor.md` |
 | everything else | not started |
 
 A guard that holds back a managed-playlist pass which would remove a large share of a playlist (as linked playlists have for many removals) is a follow-up.

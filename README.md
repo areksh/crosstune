@@ -1047,6 +1047,10 @@ stop until you run `crosstune login` again (on a machine without a browser,
 you end up on). On a headless server, reach the web UI through an SSH tunnel:
 `ssh -L 8080:127.0.0.1:8080 server`, then open `http://127.0.0.1:8080`.
 
+When something is scheduled, a scheduled pass notes the time it ran in
+`last-pass.json` (at most every five minutes, and not when nothing is scheduled),
+so that [`doctor`](#checking-your-setup) can tell whether passes are running.
+
 **Safety.** If anything cannot be read during a refresh (an artist, an album),
 the refresh adds what it can and removes nothing. If you delete a managed
 playlist in Qobuz, its job pauses; `jobs resume <id>` makes a new playlist.
@@ -1562,6 +1566,93 @@ destination's favourites. Likely matches are left out unless `--accept-likely`
 writes their best option too, unseen; the web UI lets you choose among them.
 Your choices there are remembered in `matches.json`.
 
+#### Checking your setup
+
+```sh
+npm run dev -- doctor            # or: crosstune doctor
+npm run dev -- doctor --offline  # the same without the network
+```
+
+`doctor` looks at what crosstune needs in order to keep working by itself, and
+says what to do about what it finds. It needs no sign-in and works when
+something is broken. It prints one line a check, in this order:
+
+- **Node**: the version, which must be 18 or newer;
+- **Config folder**: it exists, can be written, and is yours alone (on Windows
+  the last is not checked);
+- **Kept files**: each file crosstune keeps (see
+  [What crosstune keeps](#what-crosstune-keeps)) can be read and holds what it
+  should, and the ones with secrets in them cannot be read by other people on
+  this computer; a bad file is a line of its own;
+- **Locks**: a `.lock` file left by a process that has stopped is a warning
+  (crosstune takes it over by itself); one held by a running process, or on
+  another computer, is fine;
+- **Qobuz web player**: whether Qobuz's page and bundle can be read afresh, and
+  how old the saved copy is. When it cannot, it is a problem only if a Qobuz
+  account is in use;
+- **Music services**: a line for each of Qobuz, TIDAL and Spotify: connected,
+  not set up, the sign-in has run out, or the service could not be reached; a
+  sign-in that ends within 14 days is a warning. With none connected, one
+  more line says so;
+- **Scheduled passes**: when something is scheduled (an enabled managed or
+  linked playlist, or a scheduled backup), whether a scheduled pass has run in
+  the last day; with nothing scheduled the line is skipped;
+- **Backup folder**: when a scheduled backup is set, that its folder exists and
+  can be written;
+- **Sign-in port**: that port 53683, where a sign-in comes back to, is free;
+- **Web page files**: that the built web page is there.
+
+Each line starts with how it came out: `ok`; `warn`, which crosstune can live
+with for now but you should look at; `fail`, which stops something from
+working; or `skip`, which does not apply (a service you have not set up,
+nothing scheduled, or a check `--offline` leaves out). A `warn` or `fail` has a
+second line saying what to do. The last line counts the problems and warnings
+(`All good.` when there are none).
+
+`--offline` skips what reaches the network: Qobuz's web player is not read
+afresh (only the age of the saved copy is shown), and the sign-ins are not
+resumed, so a service with a saved sign-in is shown as connected "(not checked:
+offline)" rather than as working. Everything else is read from the computer as
+usual.
+
+`--json` prints the report as one JSON document (see [Output](#output)). The
+exit status is 1 when any check failed and 0 otherwise; warnings do not fail it.
+
+It changes nothing, with one exception it shares with every command: when a
+TIDAL or Spotify sign-in has run out of its short-lived token, `doctor` (without
+`--offline`) refreshes it and saves the new one. It never opens a browser or
+asks you to sign in, never takes or removes a lock, and never writes a
+playlist, a job or a setting. A line carries no token, secret or address; an
+error from a service is shortened to one line, with the addresses, paths and
+tokens in it hidden.
+
+```
+$ npm run dev -- doctor --offline
+ok    Node: Node v22.23.1.
+ok    Config folder: ~/.config/crosstune exists and is yours alone.
+fail  Kept files: matches.json cannot be read: not valid JSON (at position 2)
+      Fix or remove matches.json in the config folder.
+warn  Locks: jobs.lock was left by a process that has stopped (process 999999).
+      Nothing to do: crosstune takes it over by itself.
+skip  Qobuz web player: Not read afresh.
+warn  Music services: No music service is connected.
+      Run crosstune login.
+skip  Qobuz: Not set up.
+skip  TIDAL: Not set up.
+skip  Spotify: Not set up.
+warn  Scheduled passes: No scheduled pass has been seen yet.
+      Keep crosstune serve running, or set up cron with crosstune schedule print.
+skip  Backup folder: No scheduled backup is set up.
+ok    Sign-in port: Port 53683 is free for a sign-in to come back to.
+ok    Web page files: The web page's files are there.
+
+1 problem, 3 warnings.
+```
+
+(The same checks run from *Settings > Check everything* in the web page. In the
+page the sign-in port is crosstune's own while it is listening, which is
+fine.)
+
 #### What crosstune keeps
 
 Everything is under `$XDG_CONFIG_HOME/crosstune/` (usually
@@ -1582,6 +1673,7 @@ concerns one service.
 | `notify-state.json` | which notices have been told and when, so a problem that lasts is told once and then weekly |
 | `upkeep-state.json` | what the scheduled backup last did and when it is next due (the backup's own settings are in `settings.json`) |
 | `history.jsonl` | History, for undo |
+| `last-pass.json` | when a scheduled pass last ran, so `doctor` can tell passes are running (see [Checking your setup](#checking-your-setup)) |
 
 #### Logging
 
@@ -1638,6 +1730,7 @@ the write's `"result"`.
 | `history` | `entries` (each `id`, `at`, `tool`, `toolName`, `source`, `label`, `added`, `removed`, and `undoes`, `undoneAt`, `error` when set) |
 | `undo` | `entry`, `plan` (`steps`, `notes`, `warnings`, `blocked`), `applied`, `result` (`done`, `failed`, `notes`, `undone`, `entryId`) |
 | `check`, `logout` | `favouriteTracks`; `cleared` |
+| `doctor` | `at`, `results` (each `id`, `label`, `status`, `detail`, and `fix` for a warning or a problem), `failed`, `warnings` |
 
 `stats --json` keeps printing the same fields as before (now with `"command"`
 first). `export --json` without `--out`/`--out-dir` is refused, since the
@@ -1728,6 +1821,11 @@ image servers (no sign-in details are involved) -- playlists' own covers too --
 and a playlist's header takes its colour from its cover, read in the page
 (ADR-0015). While covers are off, no image is requested at all. The setting is
 remembered in this browser.
+
+At the end, *Check everything* runs the same checks as [`doctor`](#checking-your-setup)
+(a few seconds; it changes nothing) and lists what it found, problems first, each
+with what to do about it and the time of the check; what does not apply is under
+*Not applicable*. The last result stays until you reload the page.
 
 **Playlist from artists:**
 
@@ -2008,6 +2106,13 @@ covers*, asked once and kept in *Settings*: once you turn it on, the browser
 loads cover images straight from the Qobuz, TIDAL and Spotify image servers;
 see [ADR-0004](docs/adr/0004-optional-artwork.md) and
 [ADR-0015](docs/adr/0015-cover-tint-in-the-page.md).
+
+## Troubleshooting
+
+First run [`crosstune doctor`](#checking-your-setup), or press *Check everything*
+at the end of *Settings* in the web page: it looks at your sign-ins, the files
+crosstune keeps, the schedule and the rest, and says what to do about what it
+finds.
 
 ## Development
 

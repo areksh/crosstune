@@ -4117,3 +4117,40 @@ ul.result .is-failed {
   margin: 0;
   padding-left: 1.2rem;
 }
+
+/* Settings: Check everything */
+.doctor-list {
+  list-style: none;
+  margin: 0.5rem 0;
+  padding: 0;
+}
+.doctor-list li {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr;
+  padding: 0.35rem 0;
+  border-top: 1px solid var(--line);
+}
+.doctor-status {
+  color: var(--text-2);
+}
+.doctor-word {
+  font-weight: 600;
+}
+.doctor-fail .doctor-word {
+  color: var(--error);
+}
+.doctor-warn .doctor-word {
+  color: var(--hires);
+}
+.doctor-ok .doctor-word {
+  color: var(--ok);
+}
+.doctor-fix {
+  grid-column: 2;
+  color: var(--muted);
+  font-size: 0.9em;
+}
+.doctor-skipped summary {
+  cursor: pointer;
+  color: var(--muted);
+}
