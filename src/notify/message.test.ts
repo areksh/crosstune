@@ -8,6 +8,7 @@ function notice(kind: NoticeKind, text: string, urgent: boolean): Notice {
 const urgent = (text: string) => notice("failing", text, true);
 const change = (text: string) => notice("changes", text, false);
 const recovered = (text: string) => notice("recovered", text, false);
+const waiting = (text: string) => ({ ...notice("suggestions", text, false), standing: true });
 
 describe("messageOf", () => {
   it("is nothing for no notices", () => expect(messageOf([])).toBeUndefined());
@@ -17,6 +18,8 @@ describe("messageOf", () => {
     [[change("a")], "crosstune: 1 playlist updated"],
     [[change("a"), change("b")], "crosstune: 2 playlists updated"],
     [[recovered("a")], "crosstune"],
+    [[waiting("a"), waiting("b")], "crosstune"],
+    [[waiting("a"), change("b")], "crosstune: 1 playlist updated"],
   ])("titles %#", (notices, title) => expect(messageOf(notices)!.title).toBe(title));
   it("is urgent when any notice is", () => {
     expect(messageOf([change("a"), urgent("b")])!.urgent).toBe(true);
@@ -53,6 +56,23 @@ describe("requestFor", () => {
     const request = requestFor({ id: "1", type: "ntfy", url: "https://ntfy.sh/my%20topic" }, { ...message, urgent: true });
     expect(request.headers).toEqual({ "Content-Type": "application/json" });
     expect(JSON.parse(request.body)).toMatchObject({ topic: "my topic", priority: 4 });
+  });
+  it("cuts an ntfy message to 4000 bytes without splitting a character", () => {
+    const channel = { id: "1", type: "ntfy", url: "https://ntfy.sh/t" } as const;
+    for (const body of ["é".repeat(5000), "🎧".repeat(2000), `a${"🎧".repeat(2000)}`]) {
+      const sent = JSON.parse(requestFor(channel, { ...message, body }).body).message as string;
+      const bytes = new TextEncoder().encode(sent).length;
+      expect(bytes).toBeLessThanOrEqual(4000);
+      expect(bytes).toBeGreaterThan(3990);
+      expect(sent.endsWith("…")).toBe(true);
+      expect(sent.includes("\uFFFD")).toBe(false);
+      expect(body.startsWith(sent.slice(0, -1))).toBe(true);
+    }
+  });
+  it("leaves an ntfy message of 4000 bytes whole", () => {
+    const body = "é".repeat(2000);
+    const sent = JSON.parse(requestFor({ id: "1", type: "ntfy", url: "https://ntfy.sh/t" }, { ...message, body }).body).message;
+    expect(sent).toBe(body);
   });
   it("posts to Gotify with its key", () => {
     const channel = { id: "1", type: "gotify", url: "http://nas.local:8080/", token: "gk" } as const;

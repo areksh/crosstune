@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Notice } from "./notices.js";
-import { REMIND_MS, toSend } from "./outbox.js";
+import { afterFailure, REMIND_MS, RETRY_MS, toSend } from "./outbox.js";
 
 const on = { changes: true, failures: true, signIn: true, conflicts: true };
 const DAY = 24 * 60 * 60 * 1000;
@@ -94,5 +94,64 @@ describe("toSend", () => {
     const quiet = toSend([], { ...on, failures: false }, state, at(1), new Set(["j1"]), known);
     expect(quiet.send).toEqual([]);
     expect(quiet.state.sent).toEqual({});
+  });
+
+  it("counts a time that cannot be read as due, and replaces it", () => {
+    const conflict = notice({ key: "conflict:l1", event: "conflicts", standing: true });
+    const out = toSend([conflict], on, { sent: { "conflict:l1": { at: "not a time" } } }, at(1), none, known);
+    expect(out.send).toEqual([conflict]);
+    expect(out.state.sent["conflict:l1"]).toEqual({ at: at(1).toISOString() });
+  });
+
+  it("counts a time in the future as due, and replaces it", () => {
+    const conflict = notice({ key: "conflict:l1", event: "conflicts", standing: true });
+    const out = toSend([conflict], on, { sent: { "conflict:l1": { at: at(30).toISOString() } } }, at(1), none, known);
+    expect(out.send).toEqual([conflict]);
+    expect(out.state.sent["conflict:l1"]).toEqual({ at: at(1).toISOString() });
+  });
+
+  it("forgets a paused job once it is no longer paused, without a word", () => {
+    const state = { sent: { "paused:j1": { at: at(0).toISOString(), name: "Fresh" } } };
+    const out = toSend([], on, state, at(1), new Set(["j1"]), known);
+    expect(out.send).toEqual([]);
+    expect(out.state.sent).toEqual({});
+  });
+});
+
+describe("afterFailure", () => {
+  const conflict = notice({ key: "conflict:l1", kind: "conflict", event: "conflicts", standing: true, urgent: true, subject: { id: "l1", name: "Mix" } });
+
+  it("retries after an hour", () => expect(RETRY_MS).toBe(60 * 60 * 1000));
+
+  it("makes each standing notice that was tried due again in an hour", () => {
+    const before = { sent: {} };
+    const outbox = toSend([conflict, notice()], on, before, at(0), none, known);
+    const state = afterFailure(before, outbox, at(0));
+    expect(state).toEqual({ sent: { "conflict:l1": { at: new Date(at(0).getTime() - REMIND_MS + RETRY_MS).toISOString(), name: "Mix" } } });
+    expect(toSend([conflict], on, state, new Date(at(0).getTime() + RETRY_MS - 1), none, known).send).toEqual([]);
+    expect(toSend([conflict], on, state, new Date(at(0).getTime() + RETRY_MS), none, known).send).toEqual([conflict]);
+  });
+
+  it("keeps what was not tried as toSend left it", () => {
+    const before = { sent: { "conflict:l1": { at: at(0).toISOString(), name: "Mix" }, "failing:j1": { at: at(0).toISOString(), name: "Fresh" } } };
+    const outbox = toSend([conflict], on, before, at(1), none, known);
+    expect(outbox.send).toEqual([]);
+    expect(afterFailure(before, outbox, at(1))).toEqual(outbox.state);
+  });
+
+  it("keeps the failing job of a recovery that was not told, so it is told later", () => {
+    const before = { sent: { "failing:j1": { at: at(0).toISOString(), name: "Fresh" } } };
+    const outbox = toSend([], on, before, at(1), new Set(["j1"]), known);
+    expect(outbox.send.map((n) => n.kind)).toEqual(["recovered"]);
+    expect(outbox.state.sent).toEqual({});
+    expect(afterFailure(before, outbox, at(1))).toEqual(before);
+  });
+
+  it("does not change what it is given", () => {
+    const before = { sent: { "failing:j1": { at: at(0).toISOString(), name: "Fresh" } } };
+    const outbox = toSend([conflict], on, before, at(1), new Set(["j1"]), known);
+    const copies = structuredClone({ before, outbox });
+    afterFailure(before, outbox, at(1));
+    expect({ before, outbox }).toEqual(copies);
   });
 });

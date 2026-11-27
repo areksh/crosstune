@@ -50,8 +50,8 @@ export interface LinksSummary {
   reports: JobRunReport[];
   /** Links whose copies disagree, waiting for the user. */
   conflicts: number;
-  /** A service that needs a sign-in (or a fix) before its links can run. */
-  blocked?: { service: ServiceName; message: string };
+  /** A service that needs a sign-in (or a fix) before its links can run, and which of the two. */
+  blocked?: { service: ServiceName; reason: "needs-sign-in" | "bundle-broken"; message: string };
 }
 
 /** How many of its sync entries a link remembers, to be paused by undoing one. */
@@ -227,7 +227,7 @@ export async function runLinks(
       if (!connected.ok) {
         const service = connected.service ?? services[0]!;
         blocked.add(service);
-        summary.blocked ??= { service, message: connected.message };
+        summary.blocked ??= { service, reason: connected.reason, message: connected.message };
         continue;
       }
       const outcome = await deps.journalRun(`Synced ${link.name}`, async (entry) => {

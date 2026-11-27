@@ -1542,6 +1542,9 @@ describe("parseNotifyArgs", () => {
     [["add", "ntfy"], /an address/],
     [["add", "webhook", "https://e.org", "--header", "nocolon"], /--header takes "Name: value"/],
     [["events", "noise", "on"], /changes, failures, sign-in or conflicts/],
+    [["events", "constructor", "on"], /changes, failures, sign-in or conflicts/],
+    [["events", "__proto__", "on"], /changes, failures, sign-in or conflicts/],
+    [["events", "toString", "off"], /changes, failures, sign-in or conflicts/],
     [["events", "changes", "maybe"], /on or off/],
     [["frob"], /Unknown notify action: frob/],
   ])("parseNotifyArgs(%j) throws", (argv, message) => expect(() => parseNotifyArgs(argv)).toThrow(message));

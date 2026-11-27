@@ -272,7 +272,7 @@ import {
   formatRunSummary,
   formatSuggestions,
 } from "./jobs/format.js";
-import { emptyJobState, validateJob, type Job, type JobNotify } from "./jobs/model.js";
+import { emptyJobState, validateJob, type Job } from "./jobs/model.js";
 import { runPass } from "./jobs/refresh.js";
 import type { ManagedNever } from "./jobs/recipes/common.js";
 import { acceptNow, runDue, type JobRunReport, type RunDueDeps, type RunSummary } from "./jobs/run-due.js";
@@ -449,10 +449,10 @@ import {
   type EventName,
   type PublicChannel,
 } from "./notify/model.js";
-import { notifyAfterPass, type NotifyDeps } from "./notify/pass.js";
+import { notifyAfterPass, onceWarned, type NotifyDeps } from "./notify/pass.js";
 import { send, type SendDeps } from "./notify/send.js";
-import type { PassFacts } from "./notify/notices.js";
-import type { LinkConnect } from "./sync/runner.js";
+import { signInFacts, type JobInfo, type PassFacts } from "./notify/notices.js";
+import type { LinkConnect, LinksSummary } from "./sync/runner.js";
 import { linksService, type LinksService } from "./sync/service.js";
 import { qobuzConnector } from "./cli/qobuz-connector.js";
 import { DEFAULT_SIGN_IN_PORT, signInListener, type SignInListener } from "./cli/sign-in-listener.js";
@@ -1486,7 +1486,7 @@ function linkConnect(connections: Connections): LinkConnect {
 /** What a run of the due links did, for whoever wants to tell of it. */
 interface LinksRun {
   reports: JobRunReport[];
-  blocked: { service: ServiceName; message: string }[];
+  blocked: NonNullable<LinksSummary["blocked"]>[];
 }
 
 /** Sync the links that are due; conflicts are reported and leave a non-zero exit. */
@@ -1538,24 +1538,27 @@ async function runScheduledPass(
   const summary = await runDue(deps, new Date());
   options.afterJobs?.(summary);
   const linksRun = await runLinksNow(links, options.exitCode === false ? { exitCode: false } : {});
-  await notifyAfterPass(() => passFacts(summary, linksRun, links, accounts), notifyDeps());
+  await notifyAfterPass(() => passFacts(summary, linksRun, links, accounts), notifyDeps(), summary.status);
   return summary;
 }
 
 /** What the pass did and what stands, read after it, for `noticesOf`. */
 function passFacts(jobs: RunSummary, linksRun: LinksRun, links: LinksService, accounts: Accounts): PassFacts {
   const dir = configDir();
-  const jobInfo = new Map<string, { name: string; notify?: JobNotify; failures: number }>();
+  const jobInfo = new Map<string, JobInfo>();
   try {
     const states = fileJobStateStore(dir);
     for (const job of fileJobStore(dir).load().file.jobs) {
-      let failures = 0;
+      const info: JobInfo = { name: job.name, ...(job.notify !== undefined && { notify: job.notify }), failures: 0, suggestions: 0, paused: false };
       try {
-        failures = states.load(job.id).consecutiveFailures;
+        const state = states.load(job.id);
+        info.failures = state.consecutiveFailures;
+        info.suggestions = state.suggestions.length;
+        info.paused = state.paused?.reason === "playlist-deleted";
       } catch {
-        // An unreadable state counts as no failures.
+        // An unreadable state counts as nothing to tell.
       }
-      jobInfo.set(job.id, { name: job.name, ...(job.notify !== undefined && { notify: job.notify }), failures });
+      jobInfo.set(job.id, info);
     }
   } catch {
     // An unreadable jobs file: nothing to say about jobs that ran.
@@ -1574,7 +1577,7 @@ function passFacts(jobs: RunSummary, linksRun: LinksRun, links: LinksService, ac
       blocked: linksRun.blocked,
     },
     flags: fileGlobalStore(dir).load(),
-    accounts: accounts.view().map(({ service, endsSoon, endsAt }) => ({ service, endsSoon, ...(endsAt !== undefined && { endsAt }) })),
+    accounts: signInFacts(accounts.signInEnds(), Date.now()),
   };
 }
 
@@ -1590,10 +1593,13 @@ function realSendDeps(): SendDeps {
   };
 }
 
+/** The notification settings, read at each pass; an unreadable file is warned of once a process. */
+const readNotifyConfig = onceWarned(() => fileNotify(configDir()).read());
+
 function notifyDeps(): NotifyDeps {
   // Built lazily: nothing is opened or read until a pass has a channel to tell.
   return {
-    config: () => fileNotify(configDir()).read(),
+    config: readNotifyConfig,
     state: {
       load: () => fileNotifyState(configDir()).load(),
       save: (state) => fileNotifyState(configDir()).save(state),
@@ -1601,10 +1607,12 @@ function notifyDeps(): NotifyDeps {
     send: (channels, message) => send(channels, message, realSendDeps()),
     now: () => new Date(),
     warn: (line) => logger.warn(line),
+    platform: process.platform,
   };
 }
 
-const EVENT_WORDS: Record<EventName, string> = { changes: "changes", failures: "failures", signIn: "sign-in", conflicts: "conflicts" };
+/** How each event group is named on the command line and in its output. */
+const EVENT_LABELS: Record<EventName, string> = { changes: "changes", failures: "failures", signIn: "sign-in", conflicts: "conflicts" };
 
 /** A channel as it may be shown: its type, host and id, never its address. */
 function channelLabel(channel: Channel): string {
@@ -1633,7 +1641,7 @@ async function runNotify(args: NotifyArgs): Promise<void> {
       logger.info(`Channel ${channelName(channel)}${extras.length > 0 ? `; ${extras.join("; ")}` : ""}`);
     }
     for (const event of EVENT_NAMES) {
-      logger.info(`Notifications of ${EVENT_WORDS[event]}: ${onOff(view.events[event])}`);
+      logger.info(`Notifications of ${EVENT_LABELS[event]}: ${onOff(view.events[event])}`);
     }
     return;
   }
@@ -1658,7 +1666,7 @@ async function runNotify(args: NotifyArgs): Promise<void> {
     store.update((current) => setEvents(current, args.change));
     for (const [event, on] of Object.entries(args.change) as [EventName, boolean][]) {
       output.set(event, on);
-      logger.info(`Notifications of ${EVENT_WORDS[event]}: ${onOff(on)}.`);
+      logger.info(`Notifications of ${EVENT_LABELS[event]}: ${onOff(on)}.`);
     }
     return;
   }

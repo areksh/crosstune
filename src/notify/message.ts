@@ -17,6 +17,8 @@ export interface Message {
 export const MAX_LINES = 30;
 
 const DISCORD_LIMIT = 2000;
+/** ntfy's limit on a message, in UTF-8 bytes; a longer one becomes an attachment. */
+const NTFY_LIMIT_BYTES = 4000;
 
 export const TEST_MESSAGE: Message = {
   title: "crosstune",
@@ -56,6 +58,24 @@ function cut(text: string, limit: number): string {
   return points.length <= limit ? text : `${points.slice(0, limit - 1).join("")}…`;
 }
 
+/** `text` in at most `limit` UTF-8 bytes, never splitting a character, ending in "…" when cut. */
+function cutBytes(text: string, limit: number): string {
+  const encoder = new TextEncoder();
+  if (encoder.encode(text).length <= limit) {
+    return text;
+  }
+  let room = limit - encoder.encode("…").length;
+  let kept = "";
+  for (const point of text) {
+    room -= encoder.encode(point).length;
+    if (room < 0) {
+      break;
+    }
+    kept += point;
+  }
+  return `${kept}…`;
+}
+
 /** The request that tells `channel` about `message`. */
 export function requestFor(channel: Exclude<Channel, { type: "desktop" }>, message: Message): HttpRequest {
   const json = { "Content-Type": "application/json" };
@@ -73,7 +93,7 @@ export function requestFor(channel: Exclude<Channel, { type: "desktop" }>, messa
       return post(`${address.origin}/`, headers, {
         topic,
         title: message.title,
-        message: message.body,
+        message: cutBytes(message.body, NTFY_LIMIT_BYTES),
         priority: message.urgent ? 4 : 3,
       });
     }

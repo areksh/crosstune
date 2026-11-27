@@ -4,7 +4,7 @@ import { ServiceError } from "../services/errors.js";
 import { ServiceHub } from "../services/hub.js";
 import { tagId, type ServiceName, type UserId } from "../services/ids.js";
 import type { Account, MusicService } from "../services/service.js";
-import { Accounts, type AccountRecord, type AccountStore, type Connector } from "./accounts.js";
+import { Accounts, SIGN_IN_WARN_MS, type AccountRecord, type AccountStore, type Connector } from "./accounts.js";
 import { SignInError } from "./sign-in.js";
 
 const account = (service: ServiceName, n: number): Account => ({
@@ -242,6 +242,28 @@ describe("Accounts", () => {
     now = ends - 13 * DAY;
     expect(accounts.view()[0]).toMatchObject({ endsSoon: true });
   });
+
+  it("says when each saved sign-in ends without connecting it", () => {
+    const resume = vi.fn(async () => undefined);
+    const hub = new ServiceHub();
+    const accounts = new Accounts({
+      hub,
+      store: store(),
+      connectors: [
+        connector("qobuz", { resume }),
+        connector("tidal", { resume, endsAt: () => 5000 }),
+        connector("spotify", { resume, endsAt: () => undefined }),
+      ],
+      wrap: (s) => s,
+      onChange: () => {},
+      now: () => 1000,
+    });
+    expect(accounts.signInEnds()).toEqual([{ service: "tidal", endsAt: 5000 }]);
+    expect(resume).not.toHaveBeenCalled();
+    expect(hub.connected()).toEqual([]);
+  });
+
+  it("warns 14 days ahead", () => expect(SIGN_IN_WARN_MS).toBe(14 * 86_400_000));
 
   it("puts each connected service through the recorder", async () => {
     const hub = new ServiceHub();

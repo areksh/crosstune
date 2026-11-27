@@ -86,7 +86,8 @@ export interface AccountsOptions {
   now?: () => number;
 }
 
-const WARN_MS = 14 * 24 * 60 * 60 * 1000;
+/** How long before a sign-in ends that the user is warned. */
+export const SIGN_IN_WARN_MS = 14 * 24 * 60 * 60 * 1000;
 const CLIENT_ID = /^[A-Za-z0-9._~-]{1,200}$/;
 
 export class Accounts {
@@ -195,6 +196,17 @@ export class Accounts {
     return [...this.#connectors.values()].map((connector) => this.#viewOf(connector));
   }
 
+  /**
+   * When each saved sign-in ends, where that is known, whether or not it was
+   * connected this pass. Reads what is saved; nothing is sent anywhere.
+   */
+  signInEnds(): { service: ServiceName; endsAt: number }[] {
+    return [...this.#connectors.values()].flatMap((connector) => {
+      const endsAt = connector.endsAt?.();
+      return endsAt === undefined ? [] : [{ service: connector.service, endsAt }];
+    });
+  }
+
   #viewOf(connector: Connector): AccountView {
     const { service, needsClientId } = connector;
     const { hub, store } = this.#options;
@@ -212,7 +224,7 @@ export class Accounts {
       label: labelOf(service),
       status,
       needsClientId,
-      endsSoon: endsAt !== undefined && endsAt - this.#now() < WARN_MS,
+      endsSoon: endsAt !== undefined && endsAt - this.#now() < SIGN_IN_WARN_MS,
       ...(account !== undefined && { displayName: account.displayName }),
       ...(account?.plan !== undefined && account.plan.length > 0 && { plan: account.plan }),
       ...(account === undefined && known !== undefined && { knownAs: known.displayName }),

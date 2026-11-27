@@ -127,7 +127,7 @@ describe("describeLinkResult and describeLinksSummary", () => {
     expect(describeLinksSummary(report({ added: 1 }))).toBe("Synced: 1 song added.");
     expect(describeLinksSummary(report({ status: "failed", error: "offline" }))).toBe("Sync failed: offline.");
     expect(describeLinksSummary(report({ status: "conflict" }))).toMatch(/^Not synced: the copies disagree/);
-    expect(describeLinksSummary({ reports: [], conflicts: 0, blocked: { service: "tidal", message: "sign in" } })).toBe(
+    expect(describeLinksSummary({ reports: [], conflicts: 0, blocked: { service: "tidal", reason: "needs-sign-in", message: "sign in" } })).toBe(
       "Not synced: TIDAL needs you (sign in).",
     );
     expect(describeLinksSummary({ reports: [], conflicts: 0 })).toBe("Nothing was synced.");

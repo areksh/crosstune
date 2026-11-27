@@ -109,6 +109,15 @@ describe("runLinks", () => {
     expect(states.get("aaaaaaaa")).toBeUndefined();
   });
 
+  it("says why a service blocked its links", async () => {
+    const { deps } = setup();
+    deps.connect = vi.fn(async () => ({ ok: false as const, reason: "bundle-broken" as const, message: "no secret", service: "qobuz" as const }));
+    const summary = await runLinks(deps, NOW);
+    expect(summary.blocked).toEqual({ service: "qobuz", reason: "bundle-broken", message: "no secret" });
+    deps.connect = vi.fn(async () => ({ ok: false as const, reason: "needs-sign-in" as const, message: "TIDAL expired", service: "tidal" as const }));
+    expect((await runLinks(deps, NOW)).blocked).toEqual({ service: "tidal", reason: "needs-sign-in", message: "TIDAL expired" });
+  });
+
   it("is paused by undoing one of its syncs", async () => {
     const { deps, states, accounts, link } = setup();
     await runLinks(deps, NOW);

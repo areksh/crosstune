@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { JobRunReport } from "../jobs/run-due.js";
 import type { RunResultSummary } from "../jobs/model.js";
-import { noticesOf, type PassFacts } from "./notices.js";
+import { noticesOf, signInFacts, type JobInfo, type PassFacts } from "./notices.js";
 
 const T = "2026-11-27T06:00:00.000Z";
 
@@ -25,6 +25,10 @@ function facts(overrides: Partial<PassFacts> = {}): PassFacts {
   };
 }
 
+function info(name: string, overrides: Partial<JobInfo> = {}): JobInfo {
+  return { name, failures: 0, suggestions: 0, paused: false, ...overrides };
+}
+
 function ran(reports: JobRunReport[]): PassFacts["jobs"] {
   return { status: "ran", reports, invalid: [] };
 }
@@ -32,10 +36,10 @@ function ran(reports: JobRunReport[]): PassFacts["jobs"] {
 describe("noticesOf", () => {
   it("says nothing about a pass that changed nothing", () => expect(noticesOf(facts({}))).toEqual([]));
 
-  it("reports a job's changes in the words the CLI uses", () => {
+  it("reports a job's changes in the words the CLI uses, leaving out its suggestions", () => {
     const r = report("j1", "Fresh", { added: 2, removed: 1, suggested: 1 });
     expect(
-      noticesOf(facts({ jobs: ran([r]), jobInfo: new Map([["j1", { name: "Fresh", failures: 0 }]]) })),
+      noticesOf(facts({ jobs: ran([r]), jobInfo: new Map([["j1", info("Fresh")]]) })),
     ).toEqual([
       {
         key: `changes:j1:${T}`,
@@ -43,22 +47,27 @@ describe("noticesOf", () => {
         event: "changes",
         standing: false,
         urgent: false,
-        text: "Fresh: +2 tracks, -1 track, 1 suggestion",
+        text: "Fresh: +2 tracks, -1 track",
         subject: { id: "j1", name: "Fresh" },
       },
     ]);
   });
 
+  it("makes no changes notice for a run that only found suggestions", () => {
+    const r = report("j1", "Fresh", { suggested: 2 });
+    expect(noticesOf(facts({ jobs: ran([r]), jobInfo: new Map([["j1", info("Fresh")]]) }))).toEqual([]);
+  });
+
   it("makes no changes notice for dismissed tracks alone", () => {
     const r = report("j1", "Fresh", { dismissed: 3 });
-    expect(noticesOf(facts({ jobs: ran([r]), jobInfo: new Map([["j1", { name: "Fresh", failures: 0 }]]) }))).toEqual([]);
+    expect(noticesOf(facts({ jobs: ran([r]), jobInfo: new Map([["j1", info("Fresh")]]) }))).toEqual([]);
   });
 
   it("leaves out the changes of a job that asked for failures only, or nothing", () => {
     const r = report("j1", "Fresh", { added: 2 });
     for (const notify of ["failures", "off"] as const) {
       expect(
-        noticesOf(facts({ jobs: ran([r]), jobInfo: new Map([["j1", { name: "Fresh", notify, failures: 0 }]]) })),
+        noticesOf(facts({ jobs: ran([r]), jobInfo: new Map([["j1", info("Fresh", { notify })]]) })),
       ).toEqual([]);
     }
   });
@@ -71,10 +80,10 @@ describe("noticesOf", () => {
     expect(notices).toMatchObject([{ key: `changes:l1:${T}`, text: "Mix: +1 track", subject: { id: "l1", name: "Mix" } }]);
   });
 
-  it("tells of a job on its third failure in a row, with the error", () => {
+  it("tells of a job on its third failure in a row, without the error's text", () => {
     const failed = report("j1", "Fresh", { status: "failed", error: "boom" });
     const at = (failures: number) =>
-      noticesOf(facts({ jobs: ran([failed]), jobInfo: new Map([["j1", { name: "Fresh", failures }]]) }));
+      noticesOf(facts({ jobs: ran([failed]), jobInfo: new Map([["j1", info("Fresh", { failures })]]) }));
     expect(at(3)).toEqual([
       {
         key: "failing:j1",
@@ -82,7 +91,7 @@ describe("noticesOf", () => {
         event: "failures",
         standing: true,
         urgent: true,
-        text: "Fresh has failed 3 times in a row: boom",
+        text: "Fresh has failed 3 times in a row; see crosstune for why.",
         subject: { id: "j1", name: "Fresh" },
       },
     ]);
@@ -90,21 +99,21 @@ describe("noticesOf", () => {
   });
 
   it("still tells of a failing job that asked for failures only, and not of one that asked for nothing", () => {
-    const info = (notify: "failures" | "off") => new Map([["j1", { name: "Fresh", notify, failures: 3 }]]);
-    expect(noticesOf(facts({ jobInfo: info("failures") })).map((n) => n.key)).toEqual(["failing:j1"]);
-    expect(noticesOf(facts({ jobInfo: info("off") }))).toEqual([]);
+    const asking = (notify: "failures" | "off") => new Map([["j1", info("Fresh", { notify, failures: 3 })]]);
+    expect(noticesOf(facts({ jobInfo: asking("failures") })).map((n) => n.key)).toEqual(["failing:j1"]);
+    expect(noticesOf(facts({ jobInfo: asking("off") }))).toEqual([]);
   });
 
   it("tells of a failing job that did not run this pass", () => {
-    const notices = noticesOf(facts({ jobInfo: new Map([["j1", { name: "Fresh", failures: 4 }]]) }));
-    expect(notices.map((n) => n.text)).toEqual(["Fresh has failed 4 times in a row: see the Jobs page"]);
+    const notices = noticesOf(facts({ jobInfo: new Map([["j1", info("Fresh", { failures: 4 })]]) }));
+    expect(notices.map((n) => n.text)).toEqual(["Fresh has failed 4 times in a row; see crosstune for why."]);
   });
 
   it("tells of a failing linked playlist", () => {
     const notices = noticesOf(
       facts({ links: { reports: [], all: [{ id: "l1", name: "Mix", failures: 5, inConflict: false }], blocked: [] } }),
     );
-    expect(notices.map((n) => [n.key, n.text])).toEqual([["failing:l1", "Mix has failed 5 times in a row: see the Jobs page"]]);
+    expect(notices.map((n) => [n.key, n.text])).toEqual([["failing:l1", "Mix has failed 5 times in a row; see crosstune for why."]]);
   });
 
   it("tells of each service that needs a sign-in, once", () => {
@@ -112,7 +121,7 @@ describe("noticesOf", () => {
     const notices = noticesOf(
       facts({
         flags: { signIn: { tidal: flag } },
-        links: { reports: [], all: [], blocked: [{ service: "tidal", message: "no" }] },
+        links: { reports: [], all: [], blocked: [{ service: "tidal", reason: "needs-sign-in", message: "no" }] },
       }),
     );
     expect(notices).toEqual([
@@ -125,6 +134,31 @@ describe("noticesOf", () => {
         text: "TIDAL needs you to sign in again.",
       },
     ]);
+  });
+
+  it("tells of a link blocked by Qobuz's changed web player as that, not as a sign-in", () => {
+    const notices = noticesOf(
+      facts({ links: { reports: [], all: [], blocked: [{ service: "qobuz", reason: "bundle-broken", message: "no secret" }] } }),
+    );
+    expect(notices.map((n) => n.key)).toEqual(["bundle:qobuz"]);
+  });
+
+  it("tells of Qobuz's changed web player once, from a flag and a blocked link", () => {
+    const flag = { since: T, message: "x" };
+    const notices = noticesOf(
+      facts({
+        flags: { bundleBroken: flag },
+        links: { reports: [], all: [], blocked: [{ service: "qobuz", reason: "bundle-broken", message: "no secret" }] },
+      }),
+    );
+    expect(notices.map((n) => n.key)).toEqual(["bundle:qobuz"]);
+  });
+
+  it("tells of a sign-in only for a link blocked because it needs one", () => {
+    const blocked = (reason: string) =>
+      noticesOf(facts({ links: { reports: [], all: [], blocked: [{ service: "spotify", reason, message: "m" } as never] } }));
+    expect(blocked("needs-sign-in").map((n) => n.key)).toEqual(["sign-in:spotify"]);
+    expect(blocked("something-else")).toEqual([]);
   });
 
   it("tells of Qobuz's sign-in and of its changed web player", () => {
@@ -173,6 +207,62 @@ describe("noticesOf", () => {
     ]);
   });
 
+  it("tells that a sign-in has ended", () => {
+    const notices = noticesOf(facts({ accounts: [{ service: "tidal", endsSoon: true, endsAt: Date.UTC(2026, 10, 1), ended: true }] }));
+    expect(notices).toEqual([
+      {
+        key: "ends-soon:tidal",
+        kind: "ends-soon",
+        event: "signIn",
+        standing: true,
+        urgent: true,
+        text: "Your TIDAL sign-in has ended; sign in again.",
+      },
+    ]);
+  });
+
+  it("tells of a managed playlist's waiting suggestions as a standing notice", () => {
+    const one = noticesOf(facts({ jobInfo: new Map([["j1", info("Fresh", { suggestions: 1 })]]) }));
+    expect(one).toEqual([
+      {
+        key: "suggestions:j1",
+        kind: "suggestions",
+        event: "changes",
+        standing: true,
+        urgent: false,
+        text: "Fresh has 1 suggestion waiting.",
+        subject: { id: "j1", name: "Fresh" },
+      },
+    ]);
+    const many = noticesOf(facts({ jobInfo: new Map([["j1", info("Fresh", { suggestions: 4 })]]) }));
+    expect(many.map((n) => n.text)).toEqual(["Fresh has 4 suggestions waiting."]);
+    expect(noticesOf(facts({ jobInfo: new Map([["j1", info("Fresh")]]) }))).toEqual([]);
+  });
+
+  it("does not tell of the suggestions of a job that asked for failures only, or nothing", () => {
+    for (const notify of ["failures", "off"] as const) {
+      expect(noticesOf(facts({ jobInfo: new Map([["j1", info("Fresh", { notify, suggestions: 2 })]]) }))).toEqual([]);
+    }
+  });
+
+  it("tells of a managed playlist paused because its playlist was deleted", () => {
+    const notices = noticesOf(facts({ jobInfo: new Map([["j1", info("Fresh", { paused: true })]]) }));
+    expect(notices).toEqual([
+      {
+        key: "paused:j1",
+        kind: "paused",
+        event: "failures",
+        standing: true,
+        urgent: true,
+        text: "Fresh is paused: its playlist was deleted or cannot be read. Resume or remove it in crosstune.",
+        subject: { id: "j1", name: "Fresh" },
+      },
+    ]);
+    const failuresOnly = noticesOf(facts({ jobInfo: new Map([["j1", info("Fresh", { paused: true, notify: "failures" })]]) }));
+    expect(failuresOnly.map((n) => n.key)).toEqual(["paused:j1"]);
+    expect(noticesOf(facts({ jobInfo: new Map([["j1", info("Fresh", { paused: true, notify: "off" })]]) }))).toEqual([]);
+  });
+
   it("tells of a linked playlist in conflict", () => {
     const notices = noticesOf(
       facts({ links: { reports: [], all: [{ id: "l1", name: "Mix", failures: 0, inConflict: true }], blocked: [] } }),
@@ -199,5 +289,27 @@ describe("noticesOf", () => {
       }),
     );
     expect(notices.map((n) => n.kind)).toEqual(["conflict", "changes", "ends-soon"]);
+  });
+});
+
+describe("signInFacts", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const now = Date.UTC(2026, 10, 27);
+
+  it("says which sign-ins end within 14 days, and which have ended", () => {
+    expect(
+      signInFacts(
+        [
+          { service: "qobuz", endsAt: now + 20 * DAY },
+          { service: "tidal", endsAt: now + 13 * DAY },
+          { service: "spotify", endsAt: now - DAY },
+        ],
+        now,
+      ),
+    ).toEqual([
+      { service: "qobuz", endsAt: now + 20 * DAY, endsSoon: false },
+      { service: "tidal", endsAt: now + 13 * DAY, endsSoon: true },
+      { service: "spotify", endsAt: now - DAY, endsSoon: true, ended: true },
+    ]);
   });
 });

@@ -36,11 +36,22 @@ export function fileNotify(dir: string = configDir()): NotifyStore {
   };
 }
 
-function isState(value: unknown): value is NotifyState {
-  return (
-    typeof value === "object" && value !== null && typeof (value as { sent?: unknown }).sent === "object" &&
-    (value as { sent: unknown }).sent !== null && !Array.isArray((value as { sent: unknown }).sent)
-  );
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The entries of a stored state that can be used: a string `at` and maybe a string `name`; the rest is dropped. */
+function readState(raw: unknown): NotifyState {
+  const sent: NotifyState["sent"] = {};
+  if (!isRecord(raw) || !isRecord(raw["sent"])) {
+    return { sent };
+  }
+  for (const [key, entry] of Object.entries(raw["sent"])) {
+    if (key !== "__proto__" && isRecord(entry) && typeof entry["at"] === "string" && (entry["name"] === undefined || typeof entry["name"] === "string")) {
+      sent[key] = { at: entry["at"], ...(entry["name"] !== undefined && { name: entry["name"] }) };
+    }
+  }
+  return { sent };
 }
 
 export function fileNotifyState(dir: string = configDir()): NotifyStateStore {
@@ -48,8 +59,7 @@ export function fileNotifyState(dir: string = configDir()): NotifyStateStore {
   return {
     load: () => {
       try {
-        const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
-        return isState(raw) ? { sent: raw.sent } : { sent: {} };
+        return readState(JSON.parse(readFileSync(path, "utf8")));
       } catch {
         return { sent: {} };
       }

@@ -3,30 +3,55 @@
  * facts come in, the notices go out; `outbox.ts` decides which are sent.
  */
 
+import { SIGN_IN_WARN_MS } from "../accounts/accounts.js";
 import { describeChanges } from "../jobs/format.js";
 import type { JobNotify, RunResultSummary } from "../jobs/model.js";
 import type { JobRunReport, RunSummary } from "../jobs/run-due.js";
 import type { GlobalFlags } from "../jobs/stores.js";
+import type { LinksSummary } from "../sync/runner.js";
 import { labelOf } from "../services/errors.js";
 import { SERVICES, type ServiceName } from "../services/names.js";
 import type { EventName } from "./model.js";
 
+/** A managed playlist as it stands after a pass. */
+export interface JobInfo {
+  name: string;
+  /** Absent: everything. */
+  notify?: JobNotify;
+  /** Failures in a row. */
+  failures: number;
+  /** Suggestions waiting for the user. */
+  suggestions: number;
+  /** Paused because its playlist was deleted or cannot be read. */
+  paused: boolean;
+}
+
 export interface PassFacts {
   /** What the job runner returned. */
   jobs: RunSummary;
-  /** Per job id that exists: its notify choice (absent: everything) and its failures in a row after this pass. */
-  jobInfo: ReadonlyMap<string, { name: string; notify?: JobNotify; failures: number }>;
+  /** Per job id that exists. */
+  jobInfo: ReadonlyMap<string, JobInfo>;
   /** Linked playlists: this pass's reports, every link (id, name, failures in a row, whether in conflict), and services that blocked them. */
   links: {
     reports: JobRunReport[];
     all: { id: string; name: string; failures: number; inConflict: boolean }[];
-    blocked: { service: ServiceName; message: string }[];
+    blocked: NonNullable<LinksSummary["blocked"]>[];
   };
   flags: GlobalFlags;
-  accounts: { service: ServiceName; endsSoon: boolean; endsAt?: number }[];
+  /** Each saved sign-in that is known to end; `ended` once it has. */
+  accounts: { service: ServiceName; endsSoon: boolean; endsAt?: number; ended?: boolean }[];
 }
 
-export type NoticeKind = "changes" | "failing" | "recovered" | "sign-in" | "bundle" | "ends-soon" | "conflict";
+export type NoticeKind =
+  | "changes"
+  | "suggestions"
+  | "failing"
+  | "paused"
+  | "recovered"
+  | "sign-in"
+  | "bundle"
+  | "ends-soon"
+  | "conflict";
 
 export interface Notice {
   key: string;
@@ -42,12 +67,27 @@ export interface Notice {
 /** Failures in a row before anyone is told. */
 export const FAILURES_BEFORE_TELLING = 3;
 
+/** Suggestions are not counted: those still waiting are found again at every run, and told as their own notice. */
 function madeChanges(result: RunResultSummary): boolean {
-  return [result.added, result.removed, result.replaced, result.tidyRemoved, result.suggested].some((n) => (n ?? 0) > 0);
+  return [result.added, result.removed, result.replaced, result.tidyRemoved].some((n) => (n ?? 0) > 0);
 }
 
 function utcDate(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
+}
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+/** The facts about the saved sign-ins that end, at `now` (ms). */
+export function signInFacts(ends: readonly { service: ServiceName; endsAt: number }[], now: number): PassFacts["accounts"] {
+  return ends.map(({ service, endsAt }) => ({
+    service,
+    endsAt,
+    endsSoon: endsAt - now < SIGN_IN_WARN_MS,
+    ...(endsAt <= now && { ended: true }),
+  }));
 }
 
 export function noticesOf(facts: PassFacts): Notice[] {
@@ -63,7 +103,7 @@ export function noticesOf(facts: PassFacts): Notice[] {
         event: "changes",
         standing: false,
         urgent: false,
-        text: `${report.name}: ${describeChanges(result)}`,
+        text: `${report.name}: ${describeChanges({ ...result, suggested: 0 })}`,
         subject: { id: report.jobId, name: report.name },
       });
     }
@@ -75,24 +115,51 @@ export function noticesOf(facts: PassFacts): Notice[] {
     changed(report, undefined);
   }
 
-  // Failing for a while.
+  // Suggestions waiting: told once and then weekly while they wait.
+  for (const [id, info] of facts.jobInfo) {
+    if (info.suggestions > 0 && info.notify === undefined) {
+      notices.push({
+        key: `suggestions:${id}`,
+        kind: "suggestions",
+        event: "changes",
+        standing: true,
+        urgent: false,
+        text: `${info.name} has ${plural(info.suggestions, "suggestion")} waiting.`,
+        subject: { id, name: info.name },
+      });
+    }
+  }
+
+  // Failing for a while. The error's own text is left out: it can hold ids,
+  // addresses with query strings and the home directory's path, and the
+  // message goes to someone else's server.
   const failing = (id: string, name: string, failures: number): void => {
-    const report = [...facts.jobs.reports, ...facts.links.reports].find(
-      (candidate) => candidate.jobId === id && candidate.result.status === "failed",
-    );
     notices.push({
       key: `failing:${id}`,
       kind: "failing",
       event: "failures",
       standing: true,
       urgent: true,
-      text: `${name} has failed ${failures} times in a row: ${report?.result.error ?? "see the Jobs page"}`,
+      text: `${name} has failed ${failures} times in a row; see crosstune for why.`,
       subject: { id, name },
     });
   };
   for (const [id, info] of facts.jobInfo) {
     if (info.failures >= FAILURES_BEFORE_TELLING && info.notify !== "off") {
       failing(id, info.name, info.failures);
+    }
+  }
+  for (const [id, info] of facts.jobInfo) {
+    if (info.paused && info.notify !== "off") {
+      notices.push({
+        key: `paused:${id}`,
+        kind: "paused",
+        event: "failures",
+        standing: true,
+        urgent: true,
+        text: `${info.name} is paused: its playlist was deleted or cannot be read. Resume or remove it in crosstune.`,
+        subject: { id, name: info.name },
+      });
     }
   }
   for (const link of facts.links.all) {
@@ -105,7 +172,7 @@ export function noticesOf(facts: PassFacts): Notice[] {
   const needing = new Set<ServiceName>([
     ...(facts.flags.needsSignIn !== undefined ? (["qobuz"] as const) : []),
     ...SERVICES.filter((service) => facts.flags.signIn?.[service] !== undefined),
-    ...facts.links.blocked.map((entry) => entry.service),
+    ...facts.links.blocked.filter((entry) => entry.reason === "needs-sign-in").map((entry) => entry.service),
   ]);
   for (const service of SERVICES.filter((candidate) => needing.has(candidate))) {
     notices.push({
@@ -117,7 +184,7 @@ export function noticesOf(facts: PassFacts): Notice[] {
       text: `${labelOf(service)} needs you to sign in again.`,
     });
   }
-  if (facts.flags.bundleBroken !== undefined) {
+  if (facts.flags.bundleBroken !== undefined || facts.links.blocked.some((entry) => entry.reason === "bundle-broken")) {
     notices.push({
       key: "bundle:qobuz",
       kind: "bundle",
@@ -128,19 +195,24 @@ export function noticesOf(facts: PassFacts): Notice[] {
     });
   }
   for (const account of facts.accounts) {
-    if (account.endsSoon) {
-      notices.push({
-        key: `ends-soon:${account.service}`,
-        kind: "ends-soon",
-        event: "signIn",
-        standing: true,
-        urgent: false,
-        text:
-          account.endsAt === undefined
-            ? `Your ${labelOf(account.service)} sign-in ends soon; sign in again.`
-            : `Your ${labelOf(account.service)} sign-in ends on ${utcDate(account.endsAt)}; sign in again before then.`,
-      });
+    if (!account.endsSoon) {
+      continue;
     }
+    const label = labelOf(account.service);
+    let text = `Your ${label} sign-in ends soon; sign in again.`;
+    if (account.ended === true) {
+      text = `Your ${label} sign-in has ended; sign in again.`;
+    } else if (account.endsAt !== undefined) {
+      text = `Your ${label} sign-in ends on ${utcDate(account.endsAt)}; sign in again before then.`;
+    }
+    notices.push({
+      key: `ends-soon:${account.service}`,
+      kind: "ends-soon",
+      event: "signIn",
+      standing: true,
+      urgent: account.ended === true,
+      text,
+    });
   }
 
   for (const link of facts.links.all) {

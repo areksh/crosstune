@@ -1913,7 +1913,7 @@ export type NotifyArgs =
   | { action: "events"; change: Partial<Record<EventName, boolean>> }
   | { action: "test"; id?: string };
 
-const EVENT_WORDS: Record<string, EventName> = {
+const EVENT_BY_WORD: Record<string, EventName> = {
   changes: "changes",
   failures: "failures",
   "sign-in": "signIn",
@@ -2000,7 +2000,7 @@ export function parseNotifyArgs(argv: readonly string[]): NotifyArgs {
     }
     case "events": {
       const [name, value, ...extra] = rest;
-      const event = name === undefined ? undefined : EVENT_WORDS[name];
+      const event = name !== undefined && Object.hasOwn(EVENT_BY_WORD, name) ? EVENT_BY_WORD[name] : undefined;
       if (event === undefined) {
         throw new Error("notify events takes changes, failures, sign-in or conflicts, then on or off");
       }
@@ -2295,9 +2295,10 @@ const KIND_FLAGS: Record<JobKind, readonly string[]> = {
  * `--into <playlist>` (manage an existing playlist; respect edits only),
  * `--public`, `--edits respect|mirror`, `--dedupe[=CADENCE]`,
  * `--upgrade[=CADENCE]`, `--repair[=CADENCE]`, `--repair-remove`,
- * `--dedupe-keep <chain>`, `--suggest`, `--max-tracks`, `--fit`, the exclude
- * flags (sources that filter), `--never-list apply|ignore` (new-releases,
- * smart and discovery), and `--apply`.
+ * `--dedupe-keep <chain>`, `--suggest`, `--max-tracks`, `--fit`,
+ * `--notify changes|failures|off`, the exclude flags (sources that filter),
+ * `--never-list apply|ignore` (new-releases, smart and discovery), and
+ * `--apply`.
  */
 export function parseJobCreate(argv: readonly string[]): JobCreateArgs {
   const [rawKind, ...rest] = argv;
@@ -2686,7 +2687,7 @@ export function parseJobCreate(argv: readonly string[]): JobCreateArgs {
 /** Flags every kind of job takes. */
 const SHARED_FLAGS = new Set([
   "--name", "--into", "--edits", "--every", "--at", "--weekday", "--max-tracks", "--fit", "--public",
-  "--dedupe", "--upgrade", "--repair", "--repair-remove", "--dedupe-keep", "--suggest", "--apply",
+  "--dedupe", "--upgrade", "--repair", "--repair-remove", "--dedupe-keep", "--suggest", "--notify", "--apply",
 ]);
 
 /** `run-due [--dry-run]`. */

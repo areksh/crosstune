@@ -78,4 +78,31 @@ describe("fileNotifyState", () => {
     expect(JSON.parse(readFileSync(join(dir, "notify-state.json"), "utf8"))).toEqual(state);
     expect(existsSync(join(dir, `notify-state.json.${process.pid}.tmp`))).toBe(false);
   });
+
+  it("keeps only the entries it can use, so a bad one cannot stop a pass", () => {
+    const good = { at: "2026-11-27T00:00:00.000Z", name: "Mix" };
+    writeFileSync(
+      join(dir, "notify-state.json"),
+      JSON.stringify({
+        sent: {
+          "conflict:l1": good,
+          "sign-in:tidal": { at: "2026-11-27T00:00:00.000Z" },
+          "failing:a": null,
+          "failing:b": "2026-11-27",
+          "failing:c": { at: 5 },
+          "failing:d": { name: "x" },
+          "failing:e": { at: "2026-11-27T00:00:00.000Z", name: 3 },
+          "failing:f": ["2026-11-27"],
+          "failing:g": { at: "2026-11-27T00:00:00.000Z", extra: "dropped" },
+        },
+      }),
+    );
+    expect(fileNotifyState(dir).load()).toEqual({
+      sent: {
+        "conflict:l1": good,
+        "sign-in:tidal": { at: "2026-11-27T00:00:00.000Z" },
+        "failing:g": { at: "2026-11-27T00:00:00.000Z" },
+      },
+    });
+  });
 });
