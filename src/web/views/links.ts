@@ -28,7 +28,7 @@ import { api } from "../api.js";
 import { dialogField, openDialog, textInput } from "../dialog.js";
 import { el, showError } from "../dom.js";
 import { connectedServices } from "../service.js";
-import { drawThisWeek, linkCardId } from "./this-week.js";
+import { drawThisWeek, linkCardId, showThisWeek } from "./this-week.js";
 import { playlistHash } from "./playlist-actions.js";
 import { isViewShown } from "../route-state.js";
 
@@ -158,9 +158,10 @@ async function load(): Promise<void> {
   status.textContent = "No linked playlists yet.";
 }
 
-/** Show what an action did once the list is loaded again. */
+/** Show what an action did once the list is loaded again; "This week" may have changed too. */
 async function reloadSaying(text: string, error = false): Promise<void> {
   said = { text, error };
+  void showThisWeek();
   await load();
 }
 
@@ -204,6 +205,7 @@ async function act(card: HTMLElement, action: () => Promise<string | undefined>)
   try {
     const outcome = await action();
     if (outcome === undefined) {
+      void showThisWeek();
       await load(); // cancelled, or nothing to say
     } else {
       await reloadSaying(outcome);

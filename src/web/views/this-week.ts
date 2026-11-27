@@ -1,8 +1,10 @@
 /**
  * The "This week" panel at the top of the Jobs page: what the scheduled
  * passes did in the last 7 days (GET /api/jobs/digest). Hidden until it has
- * its first answer, and left hidden when the load fails: the page works
- * without it. The words are src/ui/digest-view.ts; everything is text.
+ * its first answer, and hidden again when a load fails: the page works
+ * without it. It is loaded again with the managed playlists and after a
+ * linked playlist's action. The words are src/ui/digest-view.ts; everything
+ * is text.
  */
 
 import type { Digest, DigestRow } from "../../jobs/digest.js";
@@ -17,7 +19,7 @@ export const linkCardId = (id: string): string => `link-${id}`;
 let digest: Digest | undefined;
 let request = 0;
 
-/** Ask for the digest and draw it; a failure (or a 404) leaves the panel as it was. */
+/** Ask for the digest and draw it; a failure (or a 404) hides the panel, and nothing escapes. */
 export async function showThisWeek(): Promise<void> {
   const mine = ++request;
   try {
@@ -26,10 +28,13 @@ export async function showThisWeek(): Promise<void> {
       return;
     }
     digest = answer;
+    drawThisWeek();
   } catch {
-    return;
+    if (mine === request) {
+      digest = undefined;
+      el("this-week").hidden = true;
+    }
   }
-  drawThisWeek();
 }
 
 /** Draw the last answer again (a card the rows lead to may have appeared since). */
