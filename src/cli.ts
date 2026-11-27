@@ -1064,6 +1064,9 @@ function forgetService(service: ServiceName): void {
   const unused = file.jobs.filter((job) => jobServices(job).includes(service));
   jobs.save({ ...file, jobs: file.jobs.filter((job) => !unused.includes(job)) });
   unused.forEach((job) => states.remove(job.id));
+  // Nothing of it needs a sign-in any more: its flags would be told for ever.
+  const global = fileGlobalStore(dir);
+  global.save(unflag(global.load(), [service]));
   const history = fileHistoryStore();
   const rewrite = (): number => {
     const { text, dropped } = forgetInHistoryText(history.read(), service);
