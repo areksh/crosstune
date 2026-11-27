@@ -500,6 +500,7 @@ import { runBackup, type ServiceToBackUp } from "./backup/run.js";
 import { withUnconnected } from "./backup/unconnected.js";
 import { backUpNow as backUpNowWith, onceWarnedConfig, runUpkeep, type UpkeepMemo } from "./backup/upkeep.js";
 import { fileBackupFiles } from "./cli/backup-files.js";
+import { leaveHeartbeat } from "./backup/heartbeat.js";
 import { fileUpkeepState } from "./cli/upkeep-store.js";
 import { describeSchedule } from "./jobs/format.js";
 import { attentionOf, digestOf, formatDigest } from "./jobs/digest.js";
@@ -1667,6 +1668,7 @@ async function runScheduledPass(
     upkeepMemo,
   );
   await notifyAfterPass(() => passFacts(summary, linksRun, links, accounts), notifyDeps(links, accounts), summary.status);
+  leaveHeartbeat(fileUpkeepState(configDir()), new Date(), summary.status, (line) => logger.warn(line));
   return summary;
 }
 

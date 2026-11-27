@@ -1,0 +1,421 @@
+/**
+ * `crosstune doctor`'s checks: each a pure function from what a probe found to
+ * a result, and `runDoctor`, which asks every probe (guarded, each with a time
+ * limit) and never throws. The real probes are elsewhere; this changes nothing.
+ */
+
+import { count } from "./text.js";
+
+export type CheckStatus = "ok" | "warn" | "fail" | "skip";
+export interface CheckResult {
+  id: string;
+  label: string;
+  status: CheckStatus;
+  detail: string;
+  /** What to do: present only for `warn` and `fail`. */
+  fix?: string;
+}
+export interface DoctorReport {
+  at: string;
+  results: CheckResult[];
+  failed: number;
+  warnings: number;
+}
+
+export interface DoctorProbes {
+  now(): Date;
+  platform: NodeJS.Platform;
+  nodeVersion: string;
+  configDir(): Promise<{ path: string; exists: boolean; mode?: number; writable: boolean }>;
+  files(): Promise<{ name: string; state: "ok" | "missing" | "unreadable"; problem?: string; mode?: number; secret: boolean }[]>;
+  locks(): Promise<{ name: string; holder?: { pid: number; startedAt: string; host: string }; alive: boolean | "unknown" }[]>;
+  bundle(): Promise<{ cachedAt?: string; fresh: "ok" | "failed" | "skipped"; problem?: string }>;
+  accounts(): Promise<
+    { service: string; label: string; status: "connected" | "signed-out" | "needs-client-id" | "expired" | "unreachable"; endsAt?: number; problem?: string }[]
+  >;
+  schedule(): Promise<{ scheduled: number; lastPassAt?: string }>;
+  backupDir(): Promise<{ set: boolean; exists?: boolean; writable?: boolean }>;
+  signInPort(): Promise<{ port: number; state: "free" | "in-use" | "ours" | "unknown" }>;
+  webFiles(): Promise<{ present: boolean }>;
+}
+
+export const PROBE_LIMIT_MS = 10_000;
+export const ENDS_SOON_DAYS = 14;
+export const QUIET_PASS_MS = 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MIN_NODE = 18;
+
+// ---------------------------------------------------------------------------
+// Text
+
+/**
+ * An error text as one short line with anything that looks like a secret
+ * hidden: a URL keeps its scheme and host, an Authorization line, Bearer
+ * tokens, the values of token/secret/password/key-like names, and long runs of
+ * letters and digits are replaced by "...".
+ */
+export function oneLine(text: string, max = 160): string {
+  const hidden = text
+    .replace(/Authorization:[^\r\n]*/gi, "Authorization: ...")
+    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s/?#"'<>@]*@)?([^\s/?#"'<>)]+)[^\s"'<>)]*/gi, "$1$2/...")
+    .replace(/\bBearer\s+[^\s"',;]+/gi, "Bearer ...")
+    .replace(
+      /(["']?)([\w.-]*(?:token|secret|password|passwd|key|auth|code|signature)[\w.-]*)\1(\s*[=:]\s*)(["']?)[^\s&"',;]+/gi,
+      "$1$2$1$3$4...",
+    )
+    .replace(/[A-Za-z0-9_\-+/=.]{24,}/g, (run) => (/[A-Za-z]/.test(run) && /\d/.test(run) ? "..." : run));
+  const line = hidden.replace(/\s+/g, " ").trim();
+  return line.length > max ? `${line.slice(0, Math.max(0, max - 3))}...` : line;
+}
+
+/** How long ago, in words: "4 minutes ago". */
+export function ago(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) {
+    return "less than a minute ago";
+  }
+  if (minutes < 60) {
+    return `${count(minutes, "minute")} ago`;
+  }
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${count(hours, "hour")} ago` : `${count(Math.floor(hours / 24), "day")} ago`;
+}
+
+/** A local date as YYYY-MM-DD. */
+function dateOf(epochMs: number): string {
+  const d = new Date(epochMs);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function unsure(id: string, label: string, reason: string): CheckResult {
+  return {
+    id,
+    label,
+    status: "warn",
+    detail: `Could not check: ${oneLine(reason)}`,
+    fix: "Run crosstune doctor again; if it keeps happening, look at the line above.",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The checks
+
+export function checkNode(version: string): CheckResult {
+  const major = Number(/^v?(\d+)\./.exec(version)?.[1]);
+  if (!Number.isFinite(major)) {
+    return unsure("node", "Node", `the version ${version} is not one it knows`);
+  }
+  if (major < MIN_NODE) {
+    return { id: "node", label: "Node", status: "fail", detail: `Node ${version} is too old; crosstune needs ${MIN_NODE} or newer.`, fix: `Install Node ${MIN_NODE} or newer.` };
+  }
+  return { id: "node", label: "Node", status: "ok", detail: `Node ${version}.` };
+}
+
+/** True when a mode lets the group or others in; false when unknown or on Windows. */
+function opensToOthers(mode: number | undefined, platform: NodeJS.Platform): boolean {
+  return platform !== "win32" && mode !== undefined && (mode & 0o077) !== 0;
+}
+
+export function checkConfigDir(
+  answer: { path: string; exists: boolean; mode?: number; writable: boolean },
+  platform: NodeJS.Platform,
+): CheckResult {
+  const id = "config-dir";
+  const label = "Config folder";
+  if (answer.mode !== undefined && (!Number.isInteger(answer.mode) || answer.mode < 0)) {
+    return unsure(id, label, "the folder's permissions are not ones it knows");
+  }
+  if (!answer.exists) {
+    return { id, label, status: "warn", detail: `${answer.path} does not exist yet, so nothing is set up.`, fix: "Run crosstune login to begin." };
+  }
+  if (!answer.writable) {
+    return { id, label, status: "fail", detail: `${answer.path} cannot be written to.`, fix: `Make it writable by you, for example chmod 700 ${answer.path}.` };
+  }
+  if (opensToOthers(answer.mode, platform)) {
+    return { id, label, status: "warn", detail: `${answer.path} can be read by other people on this computer.`, fix: `chmod 700 ${answer.path}` };
+  }
+  return { id, label, status: "ok", detail: `${answer.path} exists and is yours alone.` };
+}
+
+export function checkFiles(
+  answers: { name: string; state: "ok" | "missing" | "unreadable"; problem?: string; mode?: number; secret: boolean }[],
+  platform: NodeJS.Platform,
+): CheckResult[] {
+  const label = "Kept files";
+  const bad: CheckResult[] = [];
+  for (const file of answers) {
+    if (file.state === "unreadable") {
+      bad.push({
+        id: `file-${file.name}`,
+        label,
+        status: "fail",
+        detail: `${file.name} cannot be read${file.problem !== undefined ? `: ${oneLine(file.problem)}` : "."}`,
+        fix: `Fix or remove ${file.name} in the config folder.`,
+      });
+    } else if (file.state === "ok" && file.secret && opensToOthers(file.mode, platform)) {
+      bad.push({
+        id: `file-${file.name}`,
+        label,
+        status: "warn",
+        detail: `${file.name} holds secrets and can be read by other people on this computer.`,
+        fix: `chmod 600 ${file.name} in the config folder.`,
+      });
+    }
+  }
+  if (bad.length > 0) {
+    return bad;
+  }
+  const read = answers.filter((file) => file.state === "ok").length;
+  return [{ id: "files", label, status: "ok", detail: `${count(read, "file")} read without trouble.` }];
+}
+
+export function checkLocks(
+  answers: { name: string; holder?: { pid: number; startedAt: string; host: string }; alive: boolean | "unknown" }[],
+): CheckResult[] {
+  if (answers.length === 0) {
+    return [{ id: "locks", label: "Locks", status: "ok", detail: "No lock is held." }];
+  }
+  return answers.map(({ name, holder, alive }): CheckResult => {
+    const id = `lock-${name}`;
+    const label = "Locks";
+    if (alive === "unknown") {
+      return { id, label, status: "ok", detail: `${name} is held on another machine.` };
+    }
+    const who = holder !== undefined ? ` (process ${holder.pid})` : "";
+    return alive
+      ? { id, label, status: "ok", detail: `${name} is held by a running process${who}.` }
+      : { id, label, status: "warn", detail: `${name} was left by a process that has stopped${who}.`, fix: "Nothing to do: crosstune takes it over by itself." };
+  });
+}
+
+export function checkBundle(
+  answer: { cachedAt?: string; fresh: "ok" | "failed" | "skipped"; problem?: string },
+  now: Date,
+  qobuzUsed: boolean,
+): CheckResult {
+  const id = "bundle";
+  const label = "Qobuz web player";
+  const cached = Date.parse(answer.cachedAt ?? "");
+  const age = Number.isFinite(cached) && cached <= now.getTime() ? `, saved ${ago(now.getTime() - cached)}` : "";
+  switch (answer.fresh) {
+    case "ok":
+      return { id, label, status: "ok", detail: `It was read afresh${age}.` };
+    case "skipped":
+      return { id, label, status: "skip", detail: `Not read afresh${age}.` };
+    case "failed":
+      if (!qobuzUsed) {
+        return { id, label, status: "skip", detail: "It could not be read, but no Qobuz account is in use." };
+      }
+      return {
+        id,
+        label,
+        status: "fail",
+        detail: `It could not be read${answer.problem !== undefined ? `: ${oneLine(answer.problem)}` : "."}`,
+        fix: "Qobuz may have changed its web player; managed playlists on Qobuz stop until crosstune is updated.",
+      };
+    default:
+      return unsure(id, label, "the answer is not one it knows");
+  }
+}
+
+export function checkAccounts(
+  answers: { service: string; label: string; status: string; endsAt?: number; problem?: string }[],
+  now: Date,
+): CheckResult[] {
+  const results = answers.map((account): CheckResult => {
+    const id = `account-${account.service}`;
+    const { label, service } = account;
+    switch (account.status) {
+      case "connected": {
+        if (account.endsAt === undefined) {
+          return { id, label, status: "ok", detail: "Connected." };
+        }
+        const soon = account.endsAt - now.getTime() < ENDS_SOON_DAYS * DAY_MS;
+        return soon
+          ? { id, label, status: "warn", detail: `Connected, but the sign-in ends on ${dateOf(account.endsAt)}.`, fix: `Run crosstune login ${service}.` }
+          : { id, label, status: "ok", detail: `Connected; the sign-in ends on ${dateOf(account.endsAt)}.` };
+      }
+      case "expired":
+        return { id, label, status: "fail", detail: "The sign-in has run out.", fix: `Run crosstune login ${service}.` };
+      case "unreachable":
+        return {
+          id,
+          label,
+          status: "fail",
+          detail: `It could not be reached${account.problem !== undefined ? `: ${oneLine(account.problem)}` : "."}`,
+          fix: "Check your connection, then run crosstune doctor again.",
+        };
+      case "signed-out":
+      case "needs-client-id":
+        return { id, label, status: "skip", detail: "Not set up." };
+      default:
+        return unsure(id, label, `the status ${oneLine(String(account.status), 40)} is not one it knows`);
+    }
+  });
+  if (answers.length > 0 && !answers.some((account) => account.status === "connected")) {
+    results.unshift({
+      id: "accounts",
+      label: "Music services",
+      status: "warn",
+      detail: "No music service is connected.",
+      fix: "Run crosstune login, then the service's name.",
+    });
+  }
+  return results;
+}
+
+export function checkSchedule(answer: { scheduled: number; lastPassAt?: string }, now: Date): CheckResult {
+  const id = "schedule";
+  const label = "Scheduled passes";
+  if (answer.scheduled === 0) {
+    return { id, label, status: "skip", detail: "Nothing is scheduled." };
+  }
+  const fix = "Keep crosstune serve running, or set up cron with crosstune schedule print.";
+  const last = Date.parse(answer.lastPassAt ?? "");
+  if (!Number.isFinite(last)) {
+    return { id, label, status: "warn", detail: "No scheduled pass has been seen yet.", fix };
+  }
+  const age = now.getTime() - last;
+  if (age < 0) {
+    return unsure(id, label, "the last pass is dated in the future; the clock may have been set back");
+  }
+  if (age > QUIET_PASS_MS) {
+    return { id, label, status: "warn", detail: `The last scheduled pass ran ${ago(age)}.`, fix };
+  }
+  return { id, label, status: "ok", detail: `The last scheduled pass ran ${ago(age)}.` };
+}
+
+export function checkBackupDir(answer: { set: boolean; exists?: boolean; writable?: boolean }): CheckResult {
+  const id = "backup-dir";
+  const label = "Backup folder";
+  if (!answer.set) {
+    return { id, label, status: "skip", detail: "No scheduled backup is set up." };
+  }
+  if (answer.exists === undefined) {
+    return unsure(id, label, "it was not told whether the folder exists");
+  }
+  if (!answer.exists) {
+    return { id, label, status: "fail", detail: "The backup folder does not exist.", fix: "Create it, or choose another with crosstune backup set." };
+  }
+  if (answer.writable !== true) {
+    return { id, label, status: "fail", detail: "The backup folder cannot be written to.", fix: "Make it writable by you, or choose another with crosstune backup set." };
+  }
+  return { id, label, status: "ok", detail: "The backup folder exists and can be written." };
+}
+
+export function checkPort(answer: { port: number; state: "free" | "in-use" | "ours" | "unknown" }): CheckResult {
+  const id = "port";
+  const label = "Sign-in port";
+  switch (answer.state) {
+    case "free":
+      return { id, label, status: "ok", detail: `Port ${answer.port} is free for a sign-in to come back to.` };
+    case "ours":
+      return { id, label, status: "ok", detail: `Port ${answer.port} is crosstune's own.` };
+    case "in-use":
+      return {
+        id,
+        label,
+        status: "warn",
+        detail: `Port ${answer.port} is in use by another program.`,
+        fix: "A sign-in will ask you to paste the address it ends on; or stop the other program.",
+      };
+    default:
+      return { id, label, status: "warn", detail: `Could not tell whether port ${answer.port} is free.`, fix: "A sign-in will ask you to paste the address if it is not." };
+  }
+}
+
+export function checkWebFiles(answer: { present: boolean }): CheckResult {
+  const id = "web-files";
+  const label = "Web page files";
+  return answer.present
+    ? { id, label, status: "ok", detail: "The web page's files are there." }
+    : { id, label, status: "fail", detail: "The web page's files are missing.", fix: "Run npm run build, or reinstall crosstune." };
+}
+
+// ---------------------------------------------------------------------------
+// Running them
+
+type Settled<T> = { ok: true; value: T } | { ok: false; reason: string };
+
+/** Ask a probe, guarded: a throw, or no answer within `limitMs`, is a reason. The timer never outlives the call. */
+async function ask<T>(probe: () => Promise<T>, limitMs: number): Promise<Settled<T>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const limit = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`no answer within ${count(Math.max(1, Math.ceil(limitMs / 1000)), "second")}`)), limitMs);
+    });
+    return { ok: true, value: await Promise.race([Promise.resolve().then(probe), limit]) };
+  } catch (error) {
+    return { ok: false, reason: messageOf(error) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Run a check over a settled answer; a probe's failure, or a check that throws, is "could not check". */
+function judge<T>(id: string, label: string, answer: Settled<T>, check: (value: T) => CheckResult[]): CheckResult[] {
+  if (!answer.ok) {
+    return [unsure(id, label, answer.reason)];
+  }
+  try {
+    return check(answer.value);
+  } catch (error) {
+    return [unsure(id, label, messageOf(error))];
+  }
+}
+
+export async function runDoctor(probes: DoctorProbes, options: { limitMs?: number } = {}): Promise<DoctorReport> {
+  const limit = options.limitMs ?? PROBE_LIMIT_MS;
+  const [configDir, files, locks, bundle, accounts, schedule, backupDir, port, webFiles] = await Promise.all([
+    ask(() => probes.configDir(), limit),
+    ask(() => probes.files(), limit),
+    ask(() => probes.locks(), limit),
+    ask(() => probes.bundle(), limit),
+    ask(() => probes.accounts(), limit),
+    ask(() => probes.schedule(), limit),
+    ask(() => probes.backupDir(), limit),
+    ask(() => probes.signInPort(), limit),
+    ask(() => probes.webFiles(), limit),
+  ]);
+  const now = probes.now();
+  const qobuzUsed = !accounts.ok || accounts.value.some((a) => a.service === "qobuz" && (a.status === "connected" || a.status === "expired"));
+  const results = [
+    ...judge("node", "Node", { ok: true, value: probes.nodeVersion }, (v) => [checkNode(v)]),
+    ...judge("config-dir", "Config folder", configDir, (v) => [checkConfigDir(v, probes.platform)]),
+    ...judge("files", "Kept files", files, (v) => checkFiles(v, probes.platform)),
+    ...judge("locks", "Locks", locks, checkLocks),
+    ...judge("bundle", "Qobuz web player", bundle, (v) => [checkBundle(v, now, qobuzUsed)]),
+    ...judge("accounts", "Music services", accounts, (v) => checkAccounts(v, now)),
+    ...judge("schedule", "Scheduled passes", schedule, (v) => [checkSchedule(v, now)]),
+    ...judge("backup-dir", "Backup folder", backupDir, (v) => [checkBackupDir(v)]),
+    ...judge("port", "Sign-in port", port, (v) => [checkPort(v)]),
+    ...judge("web-files", "Web page files", webFiles, (v) => [checkWebFiles(v)]),
+  ];
+  return {
+    at: now.toISOString(),
+    results,
+    failed: results.filter((r) => r.status === "fail").length,
+    warnings: results.filter((r) => r.status === "warn").length,
+  };
+}
+
+export function formatDoctor(report: DoctorReport): string {
+  const lines: string[] = [];
+  for (const result of report.results) {
+    lines.push(`${result.status.padEnd(4)}  ${result.label}: ${result.detail}`);
+    if (result.fix !== undefined) {
+      lines.push(`      ${result.fix}`);
+    }
+  }
+  const counts = [
+    ...(report.failed > 0 ? [count(report.failed, "problem")] : []),
+    ...(report.warnings > 0 ? [count(report.warnings, "warning")] : []),
+  ];
+  lines.push("", counts.length === 0 ? "All good." : `${counts.join(", ")}.`);
+  return lines.join("\n");
+}

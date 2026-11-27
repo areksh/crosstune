@@ -114,4 +114,6 @@ export interface BackupState {
 
 export interface UpkeepState {
   backup?: BackupState;
+  /** When a scheduled pass last ran (not a `busy` one), at most every 5 minutes: what `crosstune doctor` looks for. */
+  lastPassAt?: string;
 }

@@ -314,6 +314,12 @@ describe("keepOutcome", () => {
     expect(deps.state.save.mock.calls[0]?.[0]).toMatchObject({ other: 1, backup: { failures: 3, lastRunAt: NOW.toISOString() } });
   });
 
+  it("keeps the heartbeat a pass left while the backup ran", () => {
+    const deps = setup({}, { lastPassAt: "2026-11-27T11:59:00.000Z", backup: { failures: 0 } });
+    keepOutcome(deps, OK, NOW);
+    expect(deps.state.save.mock.calls[0]?.[0]).toMatchObject({ lastPassAt: "2026-11-27T11:59:00.000Z" });
+  });
+
   it("saves nothing once no backup is set up", () => {
     const deps = setup({ config: vi.fn(() => ({ problems: [] })) });
     expect(keepOutcome(deps, OK, NOW)).toBe(false);
