@@ -328,6 +328,8 @@ import { randomBytes } from "node:crypto";
 import { scheduleSnippet } from "./jobs/schedule-print.js";
 import { jobsService, type JobsService } from "./jobs/service.js";
 import { formatDoctor, runDoctor, type DoctorReport } from "./cli/doctor.js";
+import { buildConnectors } from "./cli/connectors.js";
+import { doctorAccounts as doctorAccountsOf } from "./cli/doctor-accounts.js";
 import { realProbes } from "./cli/doctor-probes.js";
 import { shared } from "./server/shared.js";
 import { openInBrowser } from "./cli/open-browser.js";
@@ -472,18 +474,6 @@ import {
 } from "./features/undo.js";
 import { QobuzClient, QobuzError } from "./services/qobuz/index.js";
 import { Accounts, type AccountStore, type Connector } from "./accounts/accounts.js";
-import { oauthConnector, type OAuthConnectorOptions } from "./accounts/oauth-connector.js";
-import { SpotifyClient } from "./services/spotify/client.js";
-import {
-  SPOTIFY_AUTHORIZE_URL,
-  SPOTIFY_SCOPES,
-  SPOTIFY_SIGN_IN_MONTHS,
-  SPOTIFY_TOKEN_URL,
-} from "./services/spotify/oauth-config.js";
-import { SpotifyService } from "./services/spotify/service.js";
-import { TidalClient } from "./services/tidal/client.js";
-import { TIDAL_AUTHORIZE_URL, TIDAL_SCOPES, TIDAL_TOKEN_URL } from "./services/tidal/oauth-config.js";
-import { TidalService } from "./services/tidal/service.js";
 import { fileAccountStore, fileTokenVault, hasSavedSignIn, removeTokens } from "./cli/account-store.js";
 import { fileLinkStateStore, fileLinkStore } from "./cli/link-store.js";
 import { fileMatches } from "./cli/match-store.js";
@@ -522,8 +512,7 @@ import { send, type SendDeps } from "./notify/send.js";
 import { noticesOf, signInFacts, type JobInfo, type PassFacts } from "./notify/notices.js";
 import type { LinkConnect, LinksSummary } from "./sync/runner.js";
 import { linksService, type LinksService } from "./sync/service.js";
-import { qobuzConnector } from "./cli/qobuz-connector.js";
-import { DEFAULT_SIGN_IN_PORT, signInListener, type SignInListener } from "./cli/sign-in-listener.js";
+import { signInListener, type SignInListener } from "./cli/sign-in-listener.js";
 import { SIGN_IN_MINUTES } from "./accounts/sign-in.js";
 import { forgetInHistoryText } from "./features/forget.js";
 import { commitTransfer, resolveTransfer } from "./features/transfer.js";
@@ -986,8 +975,13 @@ async function runUndo(client: MusicService, journal: Journal, args: UndoArgs): 
  * never written or cleared and no job unflagged, whatever the answer.
  */
 function doctorAccounts(): Accounts {
-  const store = fileAccountStore();
-  return new Accounts({ hub: new ServiceHub(), store, connectors: connectors(store, true), wrap: (service) => service, onChange: () => {} });
+  return doctorAccountsOf({
+    store: fileAccountStore(),
+    credentials: fileCredentialStore(),
+    tokens: fileTokenStore(),
+    vault: (service) => fileTokenVault(service),
+    connectors: (parts) => buildConnectors(parts, { logger }),
+  });
 }
 
 /** `crosstune doctor`'s checks, over the real probes. */
@@ -1048,55 +1042,18 @@ function openConnections(journal: Journal): Connections {
   return { hub, accounts, listener };
 }
 
-/** Where a service's sign-in comes back to; registered with the user's app. */
-function redirectUri(service: ServiceName): string {
-  return `http://127.0.0.1:${DEFAULT_SIGN_IN_PORT}/callback/${service}`;
-}
-
-/** How each service is signed in to. A new service is one entry here. */
-function connectors(store: AccountStore, readOnly = false): Connector[] {
-  const keep = <T extends { save(...args: never[]): void; clear(): void }>(kept: T): T => (readOnly ? { ...kept, save: () => {}, clear: () => {} } : kept);
-  const oauth = (
-    service: ServiceName,
-    settings: Pick<OAuthConnectorOptions, "authorizeUrl" | "tokenUrl" | "scopes" | "lifetimeMs" | "load">,
-  ): Connector =>
-    oauthConnector({
-      ...settings,
-      service,
-      redirectUri: redirectUri(service),
-      clientId: () => store.clientId(service),
-      vault: fileTokenVault(service),
-      dropTokens: () => (readOnly ? undefined : removeTokens(service)),
-    });
-  return [
-    qobuzConnector({
-      newClient: () => new QobuzClient({ logger }),
-      credentials: keep(fileCredentialStore()),
-      tokens: keep(fileTokenStore()),
-      port: DEFAULT_SIGN_IN_PORT,
-    }),
-    oauth("tidal", {
-      authorizeUrl: TIDAL_AUTHORIZE_URL,
-      tokenUrl: TIDAL_TOKEN_URL,
-      scopes: TIDAL_SCOPES,
-      load: async (tokens) => {
-        const service = new TidalService(new TidalClient({ tokens, logger }));
-        await service.load();
-        return service;
-      },
-    }),
-    oauth("spotify", {
-      authorizeUrl: SPOTIFY_AUTHORIZE_URL,
-      tokenUrl: SPOTIFY_TOKEN_URL,
-      scopes: SPOTIFY_SCOPES,
-      lifetimeMs: SPOTIFY_SIGN_IN_MONTHS * 30 * 24 * 60 * 60 * 1000,
-      load: async (tokens) => {
-        const service = new SpotifyService(new SpotifyClient({ tokens, logger }));
-        await service.load();
-        return service;
-      },
-    }),
-  ];
+/** How each service is signed in to, over the real stores. */
+function connectors(store: AccountStore): Connector[] {
+  return buildConnectors(
+    {
+      clientId: (service) => store.clientId(service),
+      credentials: fileCredentialStore(),
+      tokens: fileTokenStore(),
+      vault: (service) => fileTokenVault(service),
+      dropTokens: (service) => removeTokens(service),
+    },
+    { logger },
+  );
 }
 
 /** `login <service>`: sign in from the terminal, by redirect or a pasted address. */
