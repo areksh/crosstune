@@ -604,25 +604,35 @@ included.
 
 - `--by artist` makes a playlist for each of the `--top N` artists with the
   most songs (10 by default, up to 50), then one called "Other artists" for all
-  the rest; `--no-rest` leaves those songs out, and says how many.
+  the rest; `--no-rest` leaves those songs (and any with no artist) out, and
+  says how many.
 - `--by year-added` uses the year a song was added to the playlist, or
   favourited.
-- `--by quality` makes up to three: hi-res, CD quality and other quality.
+- `--by quality` makes up to three: hi-res, CD quality and other quality. A
+  song's quality comes from its bit depth and sampling rate where the service
+  gives them (Qobuz), else from the service's quality tier (TIDAL: hi-res,
+  lossless counted as CD quality, lossy as other). Spotify tells nothing of
+  quality: there a quality split makes nothing and says so.
 - `--by length --minutes N` and `--by count --tracks N` cut the playlist, in
   order, into parts of at most N minutes (1 to 1440) or N songs (1 to 10000).
-- Songs that cannot be placed (no release date, genre or date added) go into a
-  last playlist of their own, "Unknown decade", "Unknown genre" or "Unknown
-  year", and the report says how many. Only Qobuz gives a genre: on TIDAL and
+- Songs that cannot be placed (no release date, genre, date added or quality)
+  go into a last playlist of their own, "Unknown decade", "Unknown genre",
+  "Unknown year" or "Unknown quality", and the report says how many. Only Qobuz gives a genre: on TIDAL and
   Spotify a genre split makes nothing and says so.
+- Local files (on Spotify) are left out of every split, and the report says
+  how many: a service cannot add them to a playlist.
 - Each playlist is named "<source name>: <part>" (as "Favourites: 1990s");
   `--name-template` sets another, with `{name}` for the source's name, `{part}`
   for the part's and `{n}` for its number from 1. It needs `{part}` or `{n}`,
   and no two playlists may end up with the same name.
 - A split makes at most 50 playlists (choose fewer artists or longer parts),
-  and more than 20 need `--yes` as well as `--apply`. If one fails, the ones
-  already made stay, the report names what failed, and the command exits with
-  status 1. The whole split is one entry in [History](#history-and-undo), and
-  one undo deletes every playlist it made.
+  and more than 20 need `--yes` as well as `--apply`. With `--apply` it lists
+  each playlist it made, with its id and number of songs. If one fails, the
+  ones already made stay, the report names what failed, and the command exits
+  with status 1; running it again would make every playlist again, so to start
+  over undo the split first (`crosstune undo --apply`). The whole split is one
+  entry in [History](#history-and-undo), and one undo deletes every playlist
+  it made.
 
 ```sh
 # Report better-quality releases and unplayable tracks in your favourites
@@ -1548,12 +1558,17 @@ playlist tells you what its next refresh will do to your edits.
    Optionally give a name pattern ({name}, {part}, {n}).
 2. Preview: each playlist it would make is a row with a tick-box, a name you
    can edit and its songs and length. Underneath, how many songs went into
-   the last "Unknown ..." playlist, or were left out (other artists), and a
-   note when there is nothing worth making. Changing the way of splitting
-   clears the preview.
+   the last "Unknown ..." playlist, or were left out (other artists, or local
+   files), and a note when there is nothing worth making. Changing the way of
+   splitting clears the preview.
 3. Tick *Public* if you want, and press *Create <n> playlists* (more than 20
    ask first). The page says how many were made and which could not be, and why.
-   The source is not touched; History has one *Split* entry to undo them all.
+   Each playlist made is marked *Created*, its name a link to it, and can no
+   longer be ticked or renamed; one made but not filled says so on its row. A
+   part that could not be created stays ticked, and the button then offers
+   only those, so pressing it again never makes a playlist twice. A new
+   Preview starts afresh. The source is not touched; History has one *Split*
+   entry to undo them all.
 
 **New releases:**
 

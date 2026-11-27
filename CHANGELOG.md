@@ -12,19 +12,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Split**: turn one playlist, or your favourites, into several new playlists
   -- by decade, by genre, by the artists with the most songs (the rest in one
   "Other artists" playlist, or left out), by the year a song was added, by
-  quality (hi-res, CD quality, other), or into parts of at most so many minutes
-  or songs. Songs keep their order within a playlist. Songs that cannot be
-  placed (no release date, genre or date added) go into a last "Unknown ..."
-  playlist and are counted rather than left out. Only Qobuz gives a genre; on
-  TIDAL and Spotify a genre split says so instead of making one playlist. The
-  source is only read, every playlist is new and private unless you ask for
-  public, at most 50 are made and more than 20 ask first (`--yes`). One
-  History entry, "Split", undoes them all; if one playlist fails, the ones
-  already made stay and the report names what failed. On the command line,
+  quality (hi-res, CD quality, other: from the bit depth and sampling rate
+  where the service gives them, else from its quality tier, as TIDAL gives),
+  or into parts of at most so many minutes or songs. Songs keep their order
+  within a playlist. Songs that cannot be placed (no release date, genre, date
+  added or quality) go into a last "Unknown ..." playlist and are counted
+  rather than left out. Only Qobuz gives a genre; on TIDAL and Spotify a genre
+  split says so instead of making one playlist, and on Spotify, which tells
+  nothing of quality, a quality split likewise gives a note instead of
+  playlists. Local files are left out of every split, and counted: a service
+  cannot add them to a playlist. The source is only read, every playlist is
+  new and private unless you ask for public, at most 50 are made and more than
+  20 ask first (`--yes`). One History entry, "Split", undoes them all; if one
+  playlist fails, the ones already made stay and the report names what
+  failed. With `--apply` the command lists each playlist it made, with its id
+  and number of songs, and after a failure says that running it again would
+  make every playlist again, so to start over undo the split first. On the
+  command line,
   `split (--favourites | --playlist <id>) --by ... [--top N] [--no-rest]
   [--minutes N] [--tracks N] [--name-template <t>] [--public] [--yes]
-  [--apply]`; in the web UI, *Split* on a playlist or on *Favourites*, with
-  each playlist's name editable and unticked ones skipped.
+  [--apply]`; in the web UI, *Split* on a playlist or on *Favourites* (or by
+  typing "split" in the box at the top), with each playlist's name editable
+  and unticked ones skipped. After saving, each playlist made is marked and
+  links to its page, and *Create* offers only the parts never created, so a
+  part that failed can be tried again without making the others twice.
 
 - **Notifications**: after each scheduled pass (`run-due`, and `serve`'s
   ticker) crosstune can send one message, from this computer straight to the
