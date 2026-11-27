@@ -1579,27 +1579,43 @@ something is broken. It prints one line a check, in this order:
 
 - **Node**: the version, which must be 18 or newer;
 - **Config folder**: it exists, can be written, and is yours alone (on Windows
-  the last is not checked);
+  the last is not checked). A folder that belongs to another user (crosstune
+  once run with `sudo`) is told how to give back to you;
 - **Kept files**: each file crosstune keeps (see
   [What crosstune keeps](#what-crosstune-keeps)) can be read and holds what it
   should, and the ones with secrets in them cannot be read by other people on
-  this computer; a bad file is a line of its own;
+  this computer; a bad file is a line of its own. A file crosstune reads but
+  whose entries it partly skips (a managed or linked playlist, or a setting,
+  it cannot use) is a warning: the rest of it is in use. A file it cannot read
+  at all is a problem, with what moving it aside would cost; the doctor never
+  tells you to remove a file;
 - **Locks**: a `.lock` file left by a process that has stopped is a warning
   (crosstune takes it over by itself); one held by a running process, or on
-  another computer, is fine;
+  another computer (which is not named), is fine, unless a process here has
+  held it for more than an hour: then `crosstune serve` or `run-due` may be
+  stuck;
 - **Qobuz web player**: whether Qobuz's page and bundle can be read afresh, and
-  how old the saved copy is. When it cannot, it is a problem only if a Qobuz
-  account is in use;
+  how old the saved copy is (not read without a saved Qobuz sign-in). When it
+  cannot, it is a problem whenever Qobuz is set up;
 - **Music services**: a line for each of Qobuz, TIDAL and Spotify: connected,
-  not set up, the sign-in has run out, or the service could not be reached; a
-  sign-in that ends within 14 days is a warning. With none connected, one
-  more line says so;
+  not set up, the sign-in has run out, Qobuz's web player could not be read,
+  the service could not be reached, or it answered with a problem; a sign-in
+  that ends within 14 days is a warning. Each service has its own time limit,
+  so one that does not answer is that line's alone. When no service is
+  connected and none has a sign-in saved, one more line says so. A sign-in is
+  checked by using it, so one you revoked at the service shows here once its
+  short-lived token runs out (within the hour);
 - **Scheduled passes**: when something is scheduled (an enabled managed or
   linked playlist, or a scheduled backup), whether a scheduled pass has run in
   the last day; with nothing scheduled the line is skipped;
+- **Playlists**: what a scheduled pass would tell you needs attention (a
+  managed playlist failing again and again or paused, a linked playlist in
+  conflict, a sign-in to renew, the backup failing), as `crosstune jobs digest`
+  lists it: the first, and how many more;
 - **Backup folder**: when a scheduled backup is set, that its folder exists and
-  can be written;
-- **Sign-in port**: that port 53683, where a sign-in comes back to, is free;
+  can be written (a missing one may be on a disk that is not connected);
+- **Sign-in port**: that port 53683, where a sign-in comes back to, is free (in
+  use, it may be crosstune's own sign-in under way);
 - **Web page files**: that the built web page is there.
 
 Each line starts with how it came out: `ok`; `warn`, which crosstune can live
@@ -1611,27 +1627,33 @@ second line saying what to do. The last line counts the problems and warnings
 
 `--offline` skips what reaches the network: Qobuz's web player is not read
 afresh (only the age of the saved copy is shown), and the sign-ins are not
-resumed, so a service with a saved sign-in is shown as connected "(not checked:
-offline)" rather than as working. Everything else is read from the computer as
-usual.
+resumed, so a service with a saved sign-in is skipped ("A sign-in is saved; not
+checked offline.") rather than shown as working; but a saved sign-in whose end
+is known and within 14 days, or already past, is still a warning. Everything
+else, the Playlists line too, is read from the computer as usual.
 
 `--json` prints the report as one JSON document (see [Output](#output)). The
 exit status is 1 when any check failed and 0 otherwise; warnings do not fail it.
 
 It changes nothing, with one exception it shares with every command: when a
 TIDAL or Spotify sign-in has run out of its short-lived token, `doctor` (without
-`--offline`) refreshes it and saves the new one. It never opens a browser or
-asks you to sign in, never takes or removes a lock, and never writes a
-playlist, a job or a setting. A line carries no token, secret or address; an
-error from a service is shortened to one line, with the addresses, paths and
-tokens in it hidden.
+`--offline`) refreshes it and saves the new one, under that sign-in file's own
+lock, as any command does. Apart from that lock it never takes or removes a
+lock; it never opens a browser or asks you to sign in, and never writes a
+playlist, a job or a setting. A line shows the config folder's path, the names
+of the files and locks in it and a process's id; it never shows a token, a
+password, a notification address, any other path or the name part of an
+e-mail address. An error from a service is shortened to one line, with those
+hidden.
 
 ```
 $ npm run dev -- doctor --offline
 ok    Node: Node v22.23.1.
 ok    Config folder: ~/.config/crosstune exists and is yours alone.
+warn  Kept files: jobs.json has 1 entry crosstune cannot use and skips: job id must be 8 hex characters.
+      Correct them by hand in jobs.json; everything else in it is in use.
 fail  Kept files: matches.json cannot be read: not valid JSON (at position 2)
-      Fix or remove matches.json in the config folder.
+      Fix matches.json by hand, or move it aside: remembered matches are asked again.
 warn  Locks: jobs.lock was left by a process that has stopped (process 999999).
       Nothing to do: crosstune takes it over by itself.
 skip  Qobuz web player: Not read afresh.
@@ -1642,16 +1664,19 @@ skip  TIDAL: Not set up.
 skip  Spotify: Not set up.
 warn  Scheduled passes: No scheduled pass has been seen yet.
       Keep crosstune serve running, or set up cron with crosstune schedule print.
+warn  Playlists: Fresh has failed 3 times in a row; see crosstune for why.
+      Run crosstune jobs digest, or open the Jobs page.
 skip  Backup folder: No scheduled backup is set up.
 ok    Sign-in port: Port 53683 is free for a sign-in to come back to.
 ok    Web page files: The web page's files are there.
 
-1 problem, 3 warnings.
+1 problem, 5 warnings.
 ```
 
-(The same checks run from *Settings > Check everything* in the web page. In the
-page the sign-in port is crosstune's own while it is listening, which is
-fine.)
+(The real command prints the full path of the config folder where this shows
+`~/.config/crosstune`. The same checks run from *Settings > Check everything*
+in the web page. In the page the sign-in port is crosstune's own while it is
+listening, which is fine.)
 
 #### What crosstune keeps
 
@@ -1825,7 +1850,8 @@ remembered in this browser.
 At the end, *Check everything* runs the same checks as [`doctor`](#checking-your-setup)
 (a few seconds; it changes nothing) and lists what it found, problems first, each
 with what to do about it and the time of the check; what does not apply is under
-*Not applicable*. The last result stays until you reload the page.
+*Not applicable*. The last result stays until you reload the page; a check
+that cannot run again clears it and says why.
 
 **Playlist from artists:**
 

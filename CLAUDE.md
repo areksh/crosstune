@@ -110,7 +110,9 @@ Layers, dependencies pointing downwards only:
   `last-pass.json` (the mark a scheduled pass leaves, `src/jobs/heartbeat.ts`).
   (The backup folder is the user's own, outside it.) `doctor.ts` holds the
   `doctor` checks as pure functions over injected probes, `doctor-probes.ts`
-  the real probes (they read and write nothing), `doctor-accounts.ts` the
+  the real probes (they read, and write nothing; the Playlists check reuses
+  `standingAttention` from `pass-facts.ts`, which `jobs digest` and the weekly
+  summary use too), `doctor-accounts.ts` the
   accounts it resumes over read-only stores (only a refreshed sign-in is
   saved), and `connectors.ts` is where the service connectors are built.
 - `src/server/` -- `router.ts` `handleApi` is a pure request -> response

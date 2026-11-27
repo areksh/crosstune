@@ -12,19 +12,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`crosstune doctor`, and *Check everything* in Settings.** One look at what
   crosstune needs in order to keep working by itself: Node's version, the config
   folder (it exists, can be written, is yours alone), each file it keeps can be
-  read, left-over locks, whether the Qobuz web player can still be read, each
-  service's sign-in (and a warning when one ends within 14 days), whether
-  scheduled passes are running, the backup folder, the sign-in port 53683 and
-  the web page's files. Each line is `ok`, `warn`, `fail` or `skip`, with what to
-  do about a warning or a problem; the exit status is 1 when a check failed.
-  `--offline` leaves out what reaches the network and `--json` prints the report.
+  read (one whose entries it partly skips is a warning; one it cannot read says
+  what moving it aside would cost, and no advice is to remove a file), left-over
+  or long-held locks, whether the Qobuz web player can still be read, each
+  service's sign-in (and a warning when one ends within 14 days; when Qobuz's
+  web player cannot be read, its line says so and the Qobuz web player line is
+  a problem), whether scheduled passes are running, the backup folder, the
+  sign-in port 53683 and the web page's files. Each line is `ok`, `warn`, `fail`
+  or `skip`, with what to do about a warning or a problem; the exit status is 1
+  when a check failed. `--offline` leaves out what reaches the network (a saved
+  sign-in is then skipped, but one whose end is near or past still warns) and
+  `--json` prints the report.
   It changes nothing (but a TIDAL or Spotify sign-in that ran out of its
   short-lived token is refreshed and saved, as any command would), never opens
   a browser or asks to sign in, and shows errors shortened to one line with
   addresses, paths and tokens hidden. Settings has the same as *Check
   everything*, problems first. To tell whether scheduled passes run, a pass now
   leaves `last-pass.json` with its time, at most every five minutes and only
-  when something is scheduled.
+  when something is scheduled. A Playlists line says what a scheduled pass
+  would tell you needs attention (as `crosstune jobs digest` does), so the
+  report is not "All good." while a managed playlist keeps failing.
 - **A digest of what the scheduled passes did.** `crosstune jobs digest
   [--days N]` (1 to 90, 7 by default) lists, from the run log, each managed or
   linked playlist's passes, songs added, removed and replaced, failures,
