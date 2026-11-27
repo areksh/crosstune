@@ -83,6 +83,8 @@ export interface StartServerOptions {
   matches?: ApiDeps["matches"];
   /** The settings (see ApiDeps). */
   settings?: ApiDeps["settings"];
+  /** Notification channels and the test send (see ApiDeps). */
+  notify?: ApiDeps["notify"];
   /** For the playlist manager (see ApiDeps). */
   ownerId?: ApiDeps["ownerId"];
   acquireWriteLock?: ApiDeps["acquireWriteLock"];
@@ -206,6 +208,7 @@ async function handle(
         ...(options.links !== undefined && { links: options.links }),
         ...(options.matches !== undefined && { matches: options.matches }),
         ...(options.settings !== undefined && { settings: options.settings }),
+        ...(options.notify !== undefined && { notify: options.notify }),
         ...(options.history !== undefined && { history: options.history }),
         ...(options.jobs !== undefined && { jobs: options.jobs }),
         ...(options.ownerId !== undefined && { ownerId: options.ownerId }),

@@ -19,6 +19,7 @@ import type { AcceptOutcome, RunSummary } from "../jobs/run-due.js";
 import { jobsService } from "../jobs/service.js";
 import { SettingsFileError } from "../settings/model.js";
 import { MemorySettings, neverArtists } from "./settings-store.test-support.js";
+import { MemoryNotify } from "./notify-store.test-support.js";
 import { ServiceHub } from "../services/hub.js";
 import type { Accounts } from "../accounts/accounts.js";
 import { handleApi, type ApiDeps, type QobuzApiService } from "./router.js";
@@ -92,6 +93,15 @@ describe("handleApi security", () => {
   it("rejects a request without the nonce", async () => {
     const res = await handleApi(request("GET", "/api/session", undefined, { nonce: undefined }), deps());
     expect(res.status).toBe(403);
+  });
+
+  it("refuses /api/notify without the nonce", async () => {
+    const notify = { store: new MemoryNotify(), newId: () => "aaaa1111", test: vi.fn(async () => []) };
+    for (const [method, path] of [["GET", "/api/notify"], ["POST", "/api/notify/test"], ["PUT", "/api/notify/events"]] as const) {
+      const res = await handleApi(request(method, path, {}, { nonce: undefined }), deps({ notify }));
+      expect(res.status).toBe(403);
+    }
+    expect(notify.test).not.toHaveBeenCalled();
   });
 });
 
@@ -308,6 +318,44 @@ describe("the never-list in the tools that choose music", () => {
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ settings: settings.settings, problems: [] });
     }
+  });
+
+  it("serves /api/notify with no service connected and with X-Music-Service: all", async () => {
+    const accounts = {
+      accounts: { rejected: () => {} } as unknown as Accounts,
+      hub: new ServiceHub(),
+      listen: async () => ({ ok: true as const }),
+      forget: () => {},
+    } as unknown as NonNullable<ApiDeps["accounts"]>;
+    const notify = { store: new MemoryNotify(), newId: () => "aaaa1111", test: vi.fn(async () => []) };
+    for (const service of [undefined, "all"]) {
+      const res = await handleApi(request("GET", "/api/notify", undefined, { service }), deps({ notify, accounts }));
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ notify: { channels: [] }, problems: [] });
+    }
+  });
+
+  it("answers 404 on /api/notify without notify deps", async () => {
+    expect((await handleApi(request("GET", "/api/notify"), deps())).status).toBe(404);
+  });
+
+  it("does not include notify in GET /api/settings", async () => {
+    const settings = new MemorySettings();
+    settings.section("notify").update(() => ({ channels: [{ id: "aaaa1111", type: "ntfy", url: "https://ntfy.sh/secret-topic" }], events: {} }));
+    const res = await handleApi(request("GET", "/api/settings"), deps({ settings }));
+    expect(res.status).toBe(200);
+    const text = JSON.stringify(res.body);
+    expect(text).not.toContain("channels");
+    expect(text).not.toContain("notify");
+    expect(text).not.toContain("secret-topic");
+  });
+
+  it("answers 409 on /api/notify when settings.json cannot be read", async () => {
+    const store = new MemoryNotify();
+    store.failWith = new SettingsFileError("settings.json is not valid JSON");
+    const notify = { store, newId: () => "aaaa1111", test: vi.fn(async () => []) };
+    const res = await handleApi(request("GET", "/api/notify"), deps({ notify }));
+    expect(res).toEqual({ status: 409, body: { error: "settings.json is not valid JSON", kind: "settings-file" } });
   });
 
   it("answers 404 on /api/settings without a store", async () => {

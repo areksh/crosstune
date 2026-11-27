@@ -1023,6 +1023,11 @@ async function startUi(
     history: { journal },
     matches: fileMatches(),
     settings: fileSettings(),
+    notify: {
+      store: fileNotify(),
+      newId: () => randomBytes(4).toString("hex"),
+      test: (channels) => send(channels, TEST_MESSAGE, realSendDeps()),
+    },
     jobs: jobsApi(jobs, hub),
     acquireWriteLock: () => acquireLockWithin(jobsLockPath(), WRITE_LOCK_WAIT_MS),
     ...(options.port !== undefined && { port: options.port }),
