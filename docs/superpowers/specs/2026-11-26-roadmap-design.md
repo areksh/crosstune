@@ -417,6 +417,8 @@ It gains from C2 and C3 (the album and artist matchers, linked favourites).
 | A4 richer smart rules | built on branch `smart-rules`; plan `docs/superpowers/plans/2026-11-27-smart-rules.md` |
 | everything else | not started |
 
+A guard that holds back a managed-playlist pass which would remove a large share of a playlist (as linked playlists have for many removals) is a follow-up.
+
 A1 reuses the editor's "no artist twice in a row" arrangement after a shuffle
 rather than an even spacing. In a managed playlist where one artist has much of
 the playlist, its order can move a good deal when a track comes or goes; an

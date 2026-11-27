@@ -1022,10 +1022,12 @@ two as above.
 `--favourited-within DAYS` and `--min-length`/`--max-length M:SS` are as
 before. The newer rules are:
 
-- `--explicit only|none`: only songs marked explicit, or only songs not. A
-  TIDAL and Spotify say so for each song; for Qobuz crosstune reads the track's
+- `--explicit only|none`: only songs marked explicit, or only songs not. TIDAL and Spotify say so for each song; for Qobuz crosstune reads the track's
   parental warning (this has not been checked against the live service). A song
-  the service says nothing about matches neither `only` nor `none`.
+  the service says nothing about matches neither `only` nor `none`. If a
+  service gives the flag for none of its songs, a smart playlist with an
+  explicit rule does not refresh in that pass (it fails and says so): the rule
+  would match nothing and the pass would empty the playlist.
 - `--released-within DAYS`: released in the last DAYS days. A release date
   that is only a year or a month counts as the first day of it; a song with no
   release date never matches.
@@ -1066,12 +1068,15 @@ includes a song with no release date, and "not explicit only" includes a song
 the service does not mark either way (use `--explicit none` to leave those
 out). Groups nest up to 3 deep, a group holds up to 20 rules, a list holds up
 to 10, and an `in` or `not-in` rule names up to 10 playlists. In the page,
-the fields cover one rule of each plain kind, and anything else (groups, `in`
-and `not-in`, a rule on artists, a second rule of a kind) is in the box *Advanced
-rules (JSON)*, where Preview checks it and says where it is wrong. If a
-playlist an `in` or `not-in` rule names cannot be read, the smart playlist does
-not refresh in that pass (it fails and tries again at the next) rather than
-guess which songs belong.
+the fields cover one rule of each plain kind, and *Leave out artists* is a rule
+on artists that only excludes (the first one; it is shown by name, one per
+line, and saving writes it back as one rule). Anything else (groups, `in` and
+`not-in`, a rule on artists that includes some, a second rule of a kind) is in
+the box *Advanced rules (JSON)*, where Preview checks it and says where it is
+wrong. If a playlist an `in` or `not-in` rule names cannot be read, the smart
+playlist does not refresh in that pass (it fails and tries again at the next)
+rather than guess which songs belong. If that playlist was deleted, the rule
+has to be edited or removed.
 
 Discovery
 keeps the same picks all week (or day, `--rotation day`), skips songs in your

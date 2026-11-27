@@ -19,8 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of them) and `not` (plain negation: songs a rule knows nothing about are
   included), up to 3 deep, in a JSON file given with `--rules <file>` or in the
   form's new *Advanced rules (JSON)* box; the form has fields for the other new
-  rules. A smart playlist whose rule names a playlist that cannot be read does
-  not refresh that pass. Qobuz's explicit flag is read from the track's
+  rules except `in` and `not-in`, which are only in that box. A smart playlist whose rule names a playlist that cannot be read does
+  not refresh that pass, and neither does one with an explicit rule when a
+  service gives the flag for none of its songs (it would match nothing and
+  empty the playlist). Qobuz's explicit flag is read from the track's
   parental warning and has not been confirmed against the live service.
 - **Scheduled backup**: crosstune writes a backup of your favourites and
   playlists on every service you are signed in to into a folder on this
