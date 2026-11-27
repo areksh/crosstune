@@ -8,7 +8,7 @@
  */
 
 export const CHANNEL_TYPES = ["ntfy", "gotify", "discord", "webhook", "desktop"] as const;
-export const EVENT_NAMES = ["changes", "failures", "signIn", "conflicts"] as const;
+export const EVENT_NAMES = ["changes", "failures", "signIn", "conflicts", "digest"] as const;
 export type EventName = (typeof EVENT_NAMES)[number];
 
 export type Channel =
@@ -25,7 +25,7 @@ export interface NotifyConfig {
 
 export const DEFAULT_NOTIFY: NotifyConfig = {
   channels: [],
-  events: { changes: true, failures: true, signIn: true, conflicts: true },
+  events: { changes: true, failures: true, signIn: true, conflicts: true, digest: false },
 };
 export const MAX_CHANNELS = 10;
 
@@ -323,6 +323,10 @@ export function channelName(channel: PublicChannel): string {
 /** What has been announced and when, kept so a standing problem is not repeated. */
 export interface NotifyState {
   sent: Record<string, { at: string; name?: string }>;
+  /** The Monday slot the last weekly summary covered, or when the event was first seen on. */
+  digestAt?: string;
+  /** When a weekly summary last reached no channel: it is tried again after the retry interval. */
+  digestTriedAt?: string;
 }
 
 export interface NotifyStore {

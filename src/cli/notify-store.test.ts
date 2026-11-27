@@ -62,6 +62,16 @@ describe("fileNotifyState", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("keeps the digest's stamps through a save and a load, and reads an old file without them", () => {
+    const store = fileNotifyState(dir);
+    store.save({ sent: {}, digestAt: "2026-11-30T08:00:00.000Z", digestTriedAt: "2026-12-07T08:05:00.000Z" });
+    expect(store.load()).toEqual({ sent: {}, digestAt: "2026-11-30T08:00:00.000Z", digestTriedAt: "2026-12-07T08:05:00.000Z" });
+    writeFileSync(join(dir, "notify-state.json"), JSON.stringify({ sent: {}, digestAt: 5 }));
+    expect(store.load()).toEqual({ sent: {} });
+    writeFileSync(join(dir, "notify-state.json"), JSON.stringify({ sent: {} }));
+    expect(store.load()).toEqual({ sent: {} });
+  });
+
   it("loads an empty state when notify-state.json is missing or broken, and saves atomically", () => {
     const store = fileNotifyState(dir);
     expect(store.load()).toEqual({ sent: {} });

@@ -81,7 +81,7 @@
  *   crosstune notify add ntfy|gotify|discord|webhook <address> [--token <t>] [--header "Name: value"]...
  *   crosstune notify add desktop
  *   crosstune notify remove <id>
- *   crosstune notify events changes|failures|sign-in|conflicts on|off
+ *   crosstune notify events changes|failures|sign-in|conflicts|digest on|off
  *   crosstune notify test [<id>]
  *
  *   crosstune backup
@@ -1348,7 +1348,7 @@ function runJobsOffline(args: JobsArgs): boolean {
         linked: new Set(links.list().links.map(({ link }) => link.id)),
       });
       output.assign({ ...digest });
-      logger.info(formatDigest(digest, standingAttention(journal, links)));
+      logger.info(formatDigest(digest, standingAttention(openConnections(journal).accounts, links)));
       return true;
     }
     case "show": {
@@ -1666,7 +1666,7 @@ async function runScheduledPass(
     summary.status,
     upkeepMemo,
   );
-  await notifyAfterPass(() => passFacts(summary, linksRun, links, accounts), notifyDeps(), summary.status);
+  await notifyAfterPass(() => passFacts(summary, linksRun, links, accounts), notifyDeps(links, accounts), summary.status);
   return summary;
 }
 
@@ -1821,9 +1821,8 @@ function passFacts(jobs: RunSummary, linksRun: LinksRun, links: LinksService, ac
  * What stands in the way, as lines: the standing notices a pass with nothing
  * to report would raise, from what is saved (no sign-in, no network).
  */
-function standingAttention(journal: Journal, links: LinksService): string[] {
+function standingAttention(accounts: Accounts, links: LinksService): string[] {
   const idle: RunSummary = { status: "nothing-due", reports: [], invalid: [] };
-  const accounts = openConnections(journal).accounts;
   return attentionOf(noticesOf(passFacts(idle, { reports: [], blocked: [] }, links, accounts)));
 }
 
@@ -1855,7 +1854,7 @@ function realSendDeps(): SendDeps {
 /** The notification settings, read at each pass; an unreadable file is warned of once a process. */
 const readNotifyConfig = onceWarned(() => fileNotify(configDir()).read());
 
-function notifyDeps(): NotifyDeps {
+function notifyDeps(links: LinksService, accounts: Accounts): NotifyDeps {
   // Built lazily: nothing is opened or read until a pass has a channel to tell.
   return {
     config: readNotifyConfig,
@@ -1867,6 +1866,12 @@ function notifyDeps(): NotifyDeps {
     now: () => new Date(),
     warn: (line) => logger.warn(line),
     platform: process.platform,
+    // Read only when a weekly summary is due: no pass, no network.
+    digest: () => ({
+      records: fileRunLog(configDir()).read(),
+      linked: new Set(links.list().links.map(({ link }) => link.id)),
+      attention: standingAttention(accounts, links),
+    }),
   };
 }
 
@@ -1931,7 +1936,7 @@ async function runBackupCommand(args: BackupArgs): Promise<void> {
 }
 
 /** How each event group is named on the command line and in its output. */
-const EVENT_LABELS: Record<EventName, string> = { changes: "changes", failures: "failures", signIn: "sign-in", conflicts: "conflicts" };
+const EVENT_LABELS: Record<EventName, string> = { changes: "changes", failures: "failures", signIn: "sign-in", conflicts: "conflicts", digest: "a weekly summary (Mondays)" };
 
 /** A channel as it may be shown: its type, host and id, never its address. */
 function channelLabel(channel: Channel): string {
@@ -3538,7 +3543,7 @@ function printUsage(): void {
       '  crosstune notify add ntfy|gotify|discord|webhook <address> [--token <t>] [--header "Name: value"]...',
       "  crosstune notify add desktop",
       "  crosstune notify remove <id>",
-      "  crosstune notify events changes|failures|sign-in|conflicts on|off",
+      "  crosstune notify events changes|failures|sign-in|conflicts|digest on|off",
       "  crosstune notify test [<id>]",
       "  crosstune backup",
       "  crosstune backup set [--dir <folder>] [--keep N] [--every day|week] [--at HH:MM] [--weekday 0-6]",

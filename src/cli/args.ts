@@ -2173,6 +2173,7 @@ const EVENT_BY_WORD: Record<string, EventName> = {
   failures: "failures",
   "sign-in": "signIn",
   conflicts: "conflicts",
+  digest: "digest",
 };
 
 /**
@@ -2257,7 +2258,7 @@ export function parseNotifyArgs(argv: readonly string[]): NotifyArgs {
       const [name, value, ...extra] = rest;
       const event = name !== undefined && Object.hasOwn(EVENT_BY_WORD, name) ? EVENT_BY_WORD[name] : undefined;
       if (event === undefined) {
-        throw new Error("notify events takes changes, failures, sign-in or conflicts, then on or off");
+        throw new Error("notify events takes changes, failures, sign-in, conflicts or digest, then on or off");
       }
       if ((value !== "on" && value !== "off") || extra.length > 0) {
         throw new Error(`notify events ${name} takes on or off`);

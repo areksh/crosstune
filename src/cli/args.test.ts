@@ -1637,6 +1637,7 @@ describe("parseNotifyArgs", () => {
     [["remove", "a1b2c3d4"], { action: "remove", id: "a1b2c3d4" }],
     [["events", "sign-in", "off"], { action: "events", change: { signIn: false } }],
     [["events", "changes", "on"], { action: "events", change: { changes: true } }],
+    [["events", "digest", "on"], { action: "events", change: { digest: true } }],
     [["test"], { action: "test" }],
     [["test", "a1b2c3d4"], { action: "test", id: "a1b2c3d4" }],
   ])("parseNotifyArgs(%j)", (argv, expected) => expect(parseNotifyArgs(argv)).toEqual(expected));
@@ -1645,10 +1646,10 @@ describe("parseNotifyArgs", () => {
     [["add"], /notify add ntfy, gotify, discord, webhook or desktop/],
     [["add", "ntfy"], /an address/],
     [["add", "webhook", "https://e.org", "--header", "nocolon"], /--header takes "Name: value"/],
-    [["events", "noise", "on"], /changes, failures, sign-in or conflicts/],
-    [["events", "constructor", "on"], /changes, failures, sign-in or conflicts/],
-    [["events", "__proto__", "on"], /changes, failures, sign-in or conflicts/],
-    [["events", "toString", "off"], /changes, failures, sign-in or conflicts/],
+    [["events", "noise", "on"], /changes, failures, sign-in, conflicts or digest/],
+    [["events", "constructor", "on"], /changes, failures, sign-in, conflicts or digest/],
+    [["events", "__proto__", "on"], /changes, failures, sign-in, conflicts or digest/],
+    [["events", "toString", "off"], /changes, failures, sign-in, conflicts or digest/],
     [["events", "changes", "maybe"], /on or off/],
     [["frob"], /Unknown notify action: frob/],
   ])("parseNotifyArgs(%j) throws", (argv, message) => expect(() => parseNotifyArgs(argv)).toThrow(message));

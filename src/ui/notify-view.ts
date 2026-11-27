@@ -8,6 +8,7 @@ const EVENT_LABELS: Record<EventName, string> = {
   failures: "A playlist failed three times in a row, or works again",
   signIn: "A service needs a sign-in, or one is about to end",
   conflicts: "A linked playlist's copies disagree",
+  digest: "A weekly summary (Mondays)",
 };
 
 export function eventLabel(name: EventName): string {

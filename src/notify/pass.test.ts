@@ -374,3 +374,173 @@ describe("notifyAfterPass, pass after pass", () => {
     expect(run.world.messages).toHaveLength(2);
   });
 });
+
+describe("notifyAfterPass: the weekly digest", () => {
+  // Local-time constructors, so the walk holds in any zone. Monday is 30 November 2026.
+  const at = (month: number, day: number, hour: number, minute: number) => new Date(2026, month - 1, day, hour, minute);
+
+  function rig() {
+    let clock = at(11, 24, 10, 0);
+    let state: NotifyState = { sent: {} };
+    const config: NotifyConfig = { ...DEFAULT_NOTIFY, channels: [ntfy], events: { ...DEFAULT_NOTIFY.events } };
+    const control = { channelUp: true, empty: false, digestThrows: false };
+    const sentTitles: string[] = [];
+    const warn = vi.fn();
+    const digest = vi.fn(() => {
+      if (control.digestThrows) {
+        throw new Error("run log cannot be read");
+      }
+      const when = new Date(clock.getTime() - 24 * 60 * 60 * 1000).toISOString();
+      return {
+        records: control.empty
+          ? []
+          : [{ at: when, jobId: "j1", jobName: "Fresh", durationMs: 1, result: { at: when, status: "ok" as const, added: 2, removed: 0, dismissed: 0, notes: [] } }],
+        linked: new Set<string>(),
+        attention: ["Mix: the copies disagree."],
+      };
+    });
+    const send = vi.fn(async (list: readonly Channel[], message: Message) => {
+      sentTitles.push(message.title);
+      return list.map((c) => ({ id: c.id, name: `name ${c.id}`, ok: control.channelUp, ...(!control.channelUp && { error: "HTTP 500" }) }));
+    });
+    const deps: NotifyDeps = {
+      config: () => ({ config, problems: [] }),
+      state: { load: () => structuredClone(state), save: (next) => void (state = structuredClone(next)) },
+      send,
+      now: () => clock,
+      warn,
+      platform: "linux",
+      digest,
+    };
+    return {
+      deps, config, control, sentTitles, warn, digest, send,
+      state: () => state,
+      pass: (when: Date, gather: () => PassFacts = () => facts(), status?: RunSummary["status"]) => {
+        clock = when;
+        return notifyAfterPass(gather, deps, status);
+      },
+    };
+  }
+
+  const DIGEST_TITLE = "crosstune: the last 7 days";
+  const slot = (month: number, day: number) => at(month, day, 8, 0).toISOString();
+
+  it("walks through the weeks", async () => {
+    const t = rig();
+
+    // The event is off: nothing is asked, nothing is stamped.
+    await t.pass(at(11, 24, 10, 0));
+    expect(t.digest).not.toHaveBeenCalled();
+    expect(t.state().digestAt).toBeUndefined();
+
+    // Switched on: the first pass notes the time and sends nothing.
+    t.config.events.digest = true;
+    await t.pass(at(11, 24, 10, 5));
+    expect(t.state().digestAt).toBe(at(11, 24, 10, 5).toISOString());
+    expect(t.send).not.toHaveBeenCalled();
+    expect(t.digest).not.toHaveBeenCalled();
+
+    // Later the same week: nothing.
+    await t.pass(at(11, 25, 10, 0));
+    expect(t.send).not.toHaveBeenCalled();
+
+    // Monday 08:05: the pass's own message first, then one digest; the pass's own memory survives the stamp.
+    const own = await t.pass(at(11, 30, 8, 5), withConflict);
+    expect(own.sent).toBe(1);
+    expect(t.sentTitles).toEqual(["crosstune: 1 thing needs you", DIGEST_TITLE]);
+    expect(t.state().digestAt).toBe(slot(11, 30));
+    expect(Object.keys(t.state().sent)).toEqual(["conflict:l1"]);
+    const body = t.send.mock.calls[1]![1].body;
+    expect(body).toContain("Fresh: 1 pass, +2 songs");
+    expect(body).toContain("- Mix: the copies disagree.");
+
+    // 08:20: nothing more, and the pass's own memory is still there.
+    await t.pass(at(11, 30, 8, 20), withConflict);
+    expect(t.sentTitles).toHaveLength(2);
+    expect(t.state().digestAt).toBe(slot(11, 30));
+    expect(Object.keys(t.state().sent)).toEqual(["conflict:l1"]);
+
+    // The next Monday with the channel failing: no stamp, a warning, the try recorded.
+    t.control.channelUp = false;
+    await t.pass(at(12, 7, 8, 5));
+    expect(t.sentTitles).toHaveLength(3);
+    expect(t.state().digestAt).toBe(slot(11, 30));
+    expect(t.state().digestTriedAt).toBe(at(12, 7, 8, 5).toISOString());
+    expect(t.warn).toHaveBeenCalledWith("Could not notify name aaaaaaaa: HTTP 500");
+
+    // 20 minutes later: within the retry interval, not tried.
+    await t.pass(at(12, 7, 8, 25));
+    expect(t.sentTitles).toHaveLength(3);
+
+    // 61 minutes after the try, the channel is back: sent and stamped.
+    t.control.channelUp = true;
+    await t.pass(at(12, 7, 9, 6));
+    expect(t.sentTitles).toHaveLength(4);
+    expect(t.state().digestAt).toBe(slot(12, 7));
+    expect(t.state().digestTriedAt).toBeUndefined();
+
+    // A week with an empty log: stamped, nothing sent.
+    t.control.empty = true;
+    await t.pass(at(12, 14, 8, 5));
+    expect(t.sentTitles).toHaveLength(4);
+    expect(t.state().digestAt).toBe(slot(12, 14));
+    t.control.empty = false;
+
+    // Switched off: the stamp is cleared. On again mid-week: noted, nothing until Monday.
+    t.config.events.digest = false;
+    await t.pass(at(12, 15, 9, 0));
+    expect(t.state().digestAt).toBeUndefined();
+    t.config.events.digest = true;
+    await t.pass(at(12, 16, 9, 0));
+    expect(t.state().digestAt).toBe(at(12, 16, 9, 0).toISOString());
+    await t.pass(at(12, 17, 9, 0));
+    expect(t.sentTitles).toHaveLength(4);
+    await t.pass(at(12, 21, 8, 5));
+    expect(t.sentTitles).toHaveLength(5);
+    expect(t.state().digestAt).toBe(slot(12, 21));
+
+    // A busy pass on a Monday: nothing, no stamp.
+    await t.pass(at(12, 28, 8, 5), () => facts(), "busy");
+    expect(t.sentTitles).toHaveLength(5);
+    expect(t.state().digestAt).toBe(slot(12, 21));
+
+    // The pass's own step throwing: the digest is still handled.
+    const gather = vi.fn((): PassFacts => {
+      throw new Error("links.json cannot be read");
+    });
+    await expect(t.pass(at(12, 28, 8, 10), gather)).resolves.toEqual({ sent: 0, results: [] });
+    expect(t.warn).toHaveBeenCalledWith("Notifications skipped: links.json cannot be read");
+    expect(t.sentTitles).toHaveLength(6);
+    expect(t.state().digestAt).toBe(slot(12, 28));
+
+    // The digest step throwing: the pass's own result comes back, and a warning is given.
+    t.control.digestThrows = true;
+    const result = await t.pass(at(1 + 12, 4, 8, 5), () => withChange());
+    expect(result.sent).toBe(1);
+    expect(t.warn).toHaveBeenCalledWith("The weekly summary was skipped: run log cannot be read");
+    expect(t.state().digestAt).toBe(slot(12, 28));
+  });
+
+  it("is never asked for without a digest dependency or a channel", async () => {
+    const t = rig();
+    t.config.events.digest = true;
+    delete (t.deps as { digest?: unknown }).digest;
+    await t.pass(at(11, 30, 8, 5));
+    expect(t.send).not.toHaveBeenCalled();
+    expect(t.state().digestAt).toBeUndefined();
+    const none = rig();
+    none.config.events.digest = true;
+    none.config.channels.length = 0;
+    await none.pass(at(11, 30, 8, 5));
+    expect(none.digest).not.toHaveBeenCalled();
+    expect(none.state().digestAt).toBeUndefined();
+  });
+
+  it("an old state with no stamp is noted, and the pass's own message goes as before", async () => {
+    const t = rig();
+    t.config.events.digest = true;
+    await t.pass(at(11, 30, 8, 5), withConflict);
+    expect(t.sentTitles).toEqual(["crosstune: 1 thing needs you"]);
+    expect(t.state().digestAt).toBe(at(11, 30, 8, 5).toISOString());
+  });
+});

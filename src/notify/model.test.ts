@@ -96,8 +96,16 @@ it("removeChannel removes by id, and says when there is none", () => {
   expect(() => removeChannel(config, "00000002")).toThrow("no channel 00000002");
 });
 
+it("the weekly summary is off by default and can be switched on; an old config reads it as off", () => {
+  expect(DEFAULT_NOTIFY.events.digest).toBe(false);
+  expect(setEvents(DEFAULT_NOTIFY, { digest: true }).events.digest).toBe(true);
+  const read = readNotify({ channels: [], events: { changes: false, failures: true, signIn: true, conflicts: true } });
+  expect(read.problems).toEqual([]);
+  expect(read.config.events).toEqual({ changes: false, failures: true, signIn: true, conflicts: true, digest: false });
+});
+
 it("setEvents changes only the events named, and refuses others", () => {
-  expect(setEvents(DEFAULT_NOTIFY, { changes: false }).events).toEqual({ changes: false, failures: true, signIn: true, conflicts: true });
+  expect(setEvents(DEFAULT_NOTIFY, { changes: false }).events).toEqual({ changes: false, failures: true, signIn: true, conflicts: true, digest: false });
   expect(() => setEvents(DEFAULT_NOTIFY, { foo: true })).toThrow(/unknown event: foo/);
   expect(() => setEvents(DEFAULT_NOTIFY, { changes: "no" })).toThrow(/changes must be true or false/);
   expect(() => setEvents(DEFAULT_NOTIFY, [])).toThrow(NotifyError);
@@ -115,7 +123,7 @@ describe("readNotify", () => {
       events: { changes: false, conflicts: "yes" },
     });
     expect(config.channels).toEqual([{ id: "00000001", type: "ntfy", url: "https://ntfy.sh/good" }]);
-    expect(config.events).toEqual({ changes: false, failures: true, signIn: true, conflicts: true });
+    expect(config.events).toEqual({ changes: false, failures: true, signIn: true, conflicts: true, digest: false });
     expect(problems).toHaveLength(3);
     expect(problems.join("\n")).not.toMatch(/secret-topic/);
     expect(problems[0]).toBe("notify.channels[1] (ntfy): the address must start with http:// or https://");

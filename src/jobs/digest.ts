@@ -213,6 +213,25 @@ function period(days: number): string {
   return days === 1 ? "the last day" : `the last ${days} days`;
 }
 
+/** `3 more ran with nothing to report.` (the playlists that had passes and nothing to list). */
+export function quietLine(digest: Digest): string {
+  return `${digest.quiet} ${digest.rows.length > 0 ? "more " : ""}ran with nothing to report.`;
+}
+
+/** `In all: 2 playlists, 30 passes, +12 -3 songs.` */
+export function totalsLine(digest: Digest): string {
+  const { totals } = digest;
+  const all = [
+    plural(totals.playlists, "playlist"),
+    plural(totals.passes, "pass"),
+    songs(totals.added, totals.removed),
+    totals.replaced > 0 ? `${totals.replaced} replaced` : undefined,
+    totals.failed > 0 ? `${totals.failed} failed` : undefined,
+    totals.conflicts > 0 ? `${totals.conflicts} in conflict` : undefined,
+  ];
+  return `In all: ${all.filter((part) => part !== undefined).join(", ")}.`;
+}
+
 /** The digest as text, with the lines that need attention after it. */
 export function formatDigest(digest: Digest, attention: readonly string[] = []): string {
   const sections: string[] = [];
@@ -225,18 +244,9 @@ export function formatDigest(digest: Digest, attention: readonly string[] = []):
       sections.push(digest.rows.map((row) => `${row.name}: ${rowLine(row)}`).join("\n"));
     }
     if (digest.quiet > 0) {
-      sections.push(`${digest.quiet} ${digest.rows.length > 0 ? "more " : ""}ran with nothing to report.`);
+      sections.push(quietLine(digest));
     }
-    const { totals } = digest;
-    const all = [
-      plural(totals.playlists, "playlist"),
-      plural(totals.passes, "pass"),
-      songs(totals.added, totals.removed),
-      totals.replaced > 0 ? `${totals.replaced} replaced` : undefined,
-      totals.failed > 0 ? `${totals.failed} failed` : undefined,
-      totals.conflicts > 0 ? `${totals.conflicts} in conflict` : undefined,
-    ];
-    sections.push(`In all: ${all.filter((part) => part !== undefined).join(", ")}.`);
+    sections.push(totalsLine(digest));
   }
   if (attention.length > 0) {
     sections.push(["Needs attention:", ...attention.map((line) => `- ${line}`)].join("\n"));

@@ -77,7 +77,7 @@ describe("notify routes", () => {
     const { call, store } = setup();
     const res = await call("PUT", "/api/notify/events", { changes: false });
     expect(res.status).toBe(200);
-    expect((res.body as { notify: { events: unknown } }).notify.events).toEqual({ changes: false, failures: true, signIn: true, conflicts: true });
+    expect((res.body as { notify: { events: unknown } }).notify.events).toEqual({ changes: false, failures: true, signIn: true, conflicts: true, digest: false });
     expect(store.config.events.changes).toBe(false);
     for (const body of [undefined, "x", { nope: true }, { changes: "yes" }]) {
       expect((await call("PUT", "/api/notify/events", body)).status).toBe(400);

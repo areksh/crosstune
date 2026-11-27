@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Notice } from "./notices.js";
 import { afterFailure, REMIND_MS, RETRY_MS, toSend } from "./outbox.js";
 
-const on = { changes: true, failures: true, signIn: true, conflicts: true };
+const on = { changes: true, failures: true, signIn: true, conflicts: true, digest: false };
 const DAY = 24 * 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 10, 27);
 const at = (days: number) => new Date(T0 + days * DAY);

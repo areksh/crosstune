@@ -46,12 +46,16 @@ function readState(raw: unknown): NotifyState {
   if (!isRecord(raw) || !isRecord(raw["sent"])) {
     return { sent };
   }
+  const digest = {
+    ...(typeof raw["digestAt"] === "string" && { digestAt: raw["digestAt"] }),
+    ...(typeof raw["digestTriedAt"] === "string" && { digestTriedAt: raw["digestTriedAt"] }),
+  };
   for (const [key, entry] of Object.entries(raw["sent"])) {
     if (key !== "__proto__" && isRecord(entry) && typeof entry["at"] === "string" && (entry["name"] === undefined || typeof entry["name"] === "string")) {
       sent[key] = { at: entry["at"], ...(entry["name"] !== undefined && { name: entry["name"] }) };
     }
   }
-  return { sent };
+  return { sent, ...digest };
 }
 
 export function fileNotifyState(dir: string = configDir()): NotifyStateStore {
@@ -67,7 +71,7 @@ export function fileNotifyState(dir: string = configDir()): NotifyStateStore {
     save: (state) => {
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
       const temporary = `${path}.${process.pid}.tmp`;
-      writeFileSync(temporary, `${JSON.stringify({ sent: state.sent }, null, 2)}\n`, { mode: 0o600 });
+      writeFileSync(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
       renameSync(temporary, path);
     },
   };
