@@ -470,7 +470,8 @@ import {
   type PublicChannel,
 } from "./notify/model.js";
 import { changedBackup } from "./backup/change.js";
-import { readBackupConfig, type BackupConfig, type BackupOutcome, type UpkeepState } from "./backup/model.js";
+import { BackupBusy, type BackupDeps } from "./server/backup-routes.js";
+import { backupConfig, BackupError, readBackupConfig, type BackupConfig, type BackupOutcome, type UpkeepState } from "./backup/model.js";
 import { afterRun, describeOutcome } from "./backup/plan.js";
 import type { ExportClient } from "./features/import-export.js";
 import { runBackup } from "./backup/run.js";
@@ -1070,6 +1071,7 @@ async function startUi(
       newId: () => randomBytes(4).toString("hex"),
       test: (channels) => send(channels, TEST_MESSAGE, realSendDeps()),
     },
+    backup: backupApi(jobs.connect),
     jobs: jobsApi(jobs, hub),
     acquireWriteLock: () => acquireLockWithin(jobsLockPath(), WRITE_LOCK_WAIT_MS),
     ...(options.port !== undefined && { port: options.port }),
@@ -1604,6 +1606,59 @@ function readBackupSettings(): { config?: BackupConfig; problems: string[] } {
   return readBackupConfig(fileSettings(configDir()).section("backup").read(), isAbsolute);
 }
 
+/** Keep a backup's settings (the whole section). */
+function storeBackupSettings(config: BackupConfig): void {
+  fileSettings(configDir()).section("backup").update(() => ({ directory: config.directory, keep: config.keep, schedule: config.schedule }));
+}
+
+/** Turn the scheduled backup off: its settings and its state go; the files it wrote stay. */
+function turnBackupOff(): void {
+  fileSettings(configDir()).section("backup").update(() => undefined);
+  const state = upkeepState();
+  const { backup: _backup, ...rest } = state.load();
+  state.save(rest);
+}
+
+/** Back up now, whatever the schedule, and keep the state it leaves. */
+async function backUpNow(connect: RunDueDeps["connect"], config: BackupConfig): Promise<BackupOutcome> {
+  const now = new Date();
+  const outcome = await backUpEverything(connect, config);
+  const state = upkeepState();
+  const before = state.load();
+  state.save({ ...before, backup: afterRun(before.backup, config, outcome, now) });
+  return outcome;
+}
+
+/** The web page's view of the scheduled backup; one backup at a time. */
+function backupApi(connect: RunDueDeps["connect"]): BackupDeps {
+  let running = false;
+  return {
+    read: readBackupSettings,
+    set: (raw) => {
+      const config = backupConfig(raw, isAbsolute);
+      storeBackupSettings(config);
+      return config;
+    },
+    off: turnBackupOff,
+    state: () => upkeepState().load().backup,
+    run: async () => {
+      const { config } = readBackupSettings();
+      if (config === undefined) {
+        throw new BackupError("Set up a scheduled backup first.");
+      }
+      if (running) {
+        throw new BackupBusy();
+      }
+      running = true;
+      try {
+        return await backUpNow(connect, config);
+      } finally {
+        running = false;
+      }
+    },
+  };
+}
+
 function upkeepState(): { load: () => UpkeepState; save: (state: UpkeepState) => void } {
   return { load: () => fileUpkeepState(configDir()).load(), save: (state) => fileUpkeepState(configDir()).save(state) };
 }
@@ -1752,15 +1807,13 @@ async function runBackupCommand(args: BackupArgs): Promise<void> {
     const current = readBackupConfig(section.read(), isAbsolute).config;
     const change = args.change.directory === undefined ? args.change : { ...args.change, directory: resolve(args.change.directory) };
     const config = changedBackup(current, change, isAbsolute);
-    section.update(() => ({ directory: config.directory, keep: config.keep, schedule: config.schedule }));
+    storeBackupSettings(config);
     output.set("backup", config);
     logger.info(`Backups go to ${config.directory}, ${describeSchedule(config.schedule).replace(/^Daily/, "daily")}, keeping ${config.keep}.`);
     return;
   }
   if (args.action === "off") {
-    section.update(() => undefined);
-    const { backup: _backup, ...rest } = state.load();
-    state.save(rest);
+    turnBackupOff();
     logger.info("Scheduled backup turned off. The files already written stay where they are.");
     return;
   }
@@ -1770,10 +1823,7 @@ async function runBackupCommand(args: BackupArgs): Promise<void> {
   }
   const journal = openJournal("cli");
   const connections = openConnections(journal);
-  const now = new Date();
-  const outcome = await backUpEverything(connectThrough(connections), config);
-  const before = state.load();
-  state.save({ ...before, backup: afterRun(before.backup, config, outcome, now) });
+  const outcome = await backUpNow(connectThrough(connections), config);
   output.set("outcome", outcome);
   for (const line of describeOutcome(outcome)) {
     logger.info(line);

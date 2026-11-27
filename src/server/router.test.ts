@@ -358,6 +358,54 @@ describe("the never-list in the tools that choose music", () => {
     expect(res).toEqual({ status: 409, body: { error: "settings.json is not valid JSON", kind: "settings-file" } });
   });
 
+  it("serves /api/backup with no service connected and with X-Music-Service: all, and refuses it without the nonce", async () => {
+    const accounts = {
+      accounts: { rejected: () => {} } as unknown as Accounts,
+      hub: new ServiceHub(),
+      listen: async () => ({ ok: true as const }),
+      forget: () => {},
+    } as unknown as NonNullable<ApiDeps["accounts"]>;
+    const backup = { read: () => ({ problems: [] }), set: vi.fn(), off: vi.fn(), state: () => undefined, run: vi.fn() };
+    for (const service of [undefined, "all"]) {
+      const res = await handleApi(request("GET", "/api/backup", undefined, { service }), deps({ backup, accounts }));
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ backup: null, state: null, problems: [] });
+    }
+    for (const [method, path] of [["GET", "/api/backup"], ["PUT", "/api/backup"], ["POST", "/api/backup/off"], ["POST", "/api/backup/run"]] as const) {
+      expect((await handleApi(request(method, path, {}, { nonce: undefined }), deps({ backup }))).status).toBe(403);
+    }
+    expect(backup.set).not.toHaveBeenCalled();
+    expect(backup.off).not.toHaveBeenCalled();
+    expect(backup.run).not.toHaveBeenCalled();
+  });
+
+  it("answers 404 on /api/backup without backup deps", async () => {
+    expect((await handleApi(request("GET", "/api/backup"), deps())).status).toBe(404);
+  });
+
+  it("does not include backup in GET /api/settings", async () => {
+    const settings = new MemorySettings();
+    settings.section("backup").update(() => ({ directory: "/home/me/Backups", keep: 3 }));
+    const res = await handleApi(request("GET", "/api/settings"), deps({ settings }));
+    expect(res.status).toBe(200);
+    expect(JSON.stringify(res.body)).not.toContain("backup");
+    expect(JSON.stringify(res.body)).not.toContain("Backups");
+  });
+
+  it("answers 409 on /api/backup when settings.json cannot be read", async () => {
+    const backup = {
+      read: () => {
+        throw new SettingsFileError("settings.json is not valid JSON");
+      },
+      set: vi.fn(),
+      off: vi.fn(),
+      state: () => undefined,
+      run: vi.fn(),
+    };
+    const res = await handleApi(request("GET", "/api/backup"), deps({ backup }));
+    expect(res).toEqual({ status: 409, body: { error: "settings.json is not valid JSON", kind: "settings-file" } });
+  });
+
   it("answers 404 on /api/settings without a store", async () => {
     expect((await handleApi(request("GET", "/api/settings"), deps())).status).toBe(404);
   });

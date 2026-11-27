@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Scheduled backup**: crosstune writes a backup of your favourites and
+  playlists on every service you are signed in to into a folder on this
+  computer, on a schedule (every day at 04:00 unless you say otherwise; at the
+  next pass if the computer was off). Set it with `crosstune backup set --dir
+  <folder>` or in Settings under *Your data*; `backup now` or *Back up now* runs
+  it at once, `backup off` or *Turn off* stops it and leaves the files. One file
+  per service per day, `crosstune-<service>-YYYY-MM-DD.json`, in the format
+  `export --account` writes and `import --account` restores, written whole and
+  owner-only; one that equals the newest is not written, the newest 14 are kept
+  (1 to 365), and a failure is told once as a standing notice. Backups now also
+  hold each playlist's description and visibility, and restoring puts them back.
+  ADR-0020.
 - **Split**: turn one playlist, or your favourites, into several new playlists
   -- by decade, by genre, by the artists with the most songs (the rest in one
   "Other artists" playlist, or left out), by the year a song was added, by

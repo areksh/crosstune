@@ -740,6 +740,34 @@ way; entries that match nothing are listed, and so is one whose search failed
 (repeats included), reads the playlist back, and reports how many arrived and
 which songs did not (a song the service no longer offers, say).
 
+**A scheduled backup.** crosstune can write that backup for you, for every
+service you are signed in to, into a folder on this computer:
+
+```sh
+npm run dev -- backup                      # what is set, and what the last run did
+npm run dev -- backup set --dir ~/crosstune-backups --keep 14 --every day --at 04:00
+npm run dev -- backup set --every week --weekday 1 --at 03:30
+npm run dev -- backup now                  # back up at once, whatever the schedule
+npm run dev -- backup off                  # stop; the files stay where they are
+```
+
+It runs after the jobs and links of a scheduled pass (`run-due`, or the ticker
+in `serve`), once a day at 04:00 unless you say otherwise, and at the next pass
+if the computer was off at the time. There is one file per service per day,
+`crosstune-<service>-YYYY-MM-DD.json` (by the UTC date), the same file
+`export --account` writes and `import --account` restores, now with each
+playlist's description and visibility. A backup that is the same as the newest
+file of its service (apart from its timestamp) is not written. The newest 14 of
+each service are kept (1 to 365); older ones are removed only when a new one is
+written, and only files named like these. A file is written whole or not at all,
+owner-only (0600), in a folder made private (0700). It only reads your
+accounts. A service that could not be reached is told in the result and does not
+stop the others: a backup in which only some services failed counts as done for
+scheduling, and only one in which all failed is tried again, with the back-off
+managed playlists use. A failure is one standing notice of the *failures* group
+(see [Notifications](#notifications)). What it last did and when it is next due
+is kept in `upkeep-state.json`.
+
 **From Spotify:** export the playlist with [Exportify](https://exportify.net)
 and import the CSV into favourite tracks or a playlist. Its header ("Track
 Name", "Artist Name(s)", "Album Name", "ISRC", ...) is recognised whatever the
@@ -1241,8 +1269,9 @@ concerns one service.
 | `links.json`, `links-state/` | linked playlists and the state of each |
 | `jobs.json`, `jobs-state/`, `jobs-runs.jsonl`, `jobs-global.json` | managed playlists and tidy-ups, each one's state, the run log, and flags that stop every job |
 | `matches.json` | the matches you chose when copying between services |
-| `settings.json` | the never-list and the switches around it (see [Settings and the never-list](#settings-and-the-never-list)), and the notification channels and event switches, whose addresses and tokens are never shown (see [Notifications](#notifications)) |
+| `settings.json` | the never-list and the switches around it (see [Settings and the never-list](#settings-and-the-never-list)), the notification channels and event switches, whose addresses and tokens are never shown (see [Notifications](#notifications)), and the scheduled backup's settings |
 | `notify-state.json` | which notices have been told and when, so a problem that lasts is told once and then weekly |
+| `upkeep-state.json` | what the scheduled backup last did and when it is next due (the backup's own settings are in `settings.json`) |
 | `history.jsonl` | History, for undo |
 
 #### Logging
@@ -1355,6 +1384,12 @@ headers where the kind takes them, send a test to all of them or to one, remove
 one, and tick which groups to be told of (see [Notifications](#notifications)).
 The address and token are not shown again once added. A managed playlist's form
 has *Tell me about*: changes and failures, failures only, or nothing.
+
+Under *Your data*, *Scheduled backup* sets the folder, how many files to keep,
+and every day or week with the time (see
+[A scheduled backup](#commands)): *Save*, *Turn off* (the files stay), and
+*Back up now*, with when it last ran, what it did for each service and when it
+next runs.
 
 *Settings* also holds the never-list (see
 [Settings and the never-list](#settings-and-the-never-list)): one artist,

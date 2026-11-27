@@ -89,6 +89,10 @@ Layers, dependencies pointing downwards only:
   parallel, never throws; no result, name or error it produces carries an
   address) and `notifyAfterPass` ties them. Channels live in `settings.json` under `notify`; the masked
   `publicNotify` is the only view of them.
+- `src/backup/` -- the scheduled backup, the first upkeep (ADR-0020): its
+  settings (`backup` in `settings.json`) and state (`upkeep-state.json`), which
+  files a run writes, keeps and removes, when it is due, and `runUpkeep`, which
+  the scheduled pass calls after the jobs and links and which never throws.
 - `src/jobs/` -- managed playlists and tidy-ups run on a schedule (ADR-0007);
   which copies a job owns on Spotify is `ownership.ts` (by song and added date,
   ADR-0017).
@@ -97,7 +101,8 @@ Layers, dependencies pointing downwards only:
 - `src/cli/` + `src/cli.ts` -- `args.ts` parses each command's flags (pure,
   tested); `cli.ts` is the dispatcher and glue. Everything kept lives under
   `$XDG_CONFIG_HOME/crosstune/` (`config-dir.ts`): sign-ins, accounts, jobs,
-  links, matches, settings, notifications, History.
+  links, matches, settings, notifications, upkeep state, History. (The backup
+  folder is the user's own, outside it.)
 - `src/server/` -- `router.ts` `handleApi` is a pure request -> response
   function (all `/api/*` routes, input validation, service errors mapped to
   4xx/502); route groups for accounts, links, playlists and transfer are in

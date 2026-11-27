@@ -28,6 +28,7 @@ import { accountNotices, linkNotices, showNotices, type Notice } from "./notices
 import { chosenService, connectedServices, rememberService, setConnectedServices, workingService } from "./service.js";
 import { workingNotice } from "../ui/working-service.js";
 import { initAccountsView } from "./views/accounts.js";
+import { initBackupView } from "./views/backup.js";
 import { initNotificationsView } from "./views/notifications.js";
 import { initSettingsView } from "./views/settings.js";
 import { loadSettings } from "./never.js";
@@ -224,6 +225,7 @@ initHistoryView();
 initAccountsView();
 initSettingsView();
 initNotificationsView();
+initBackupView();
 // Not waited for: the page works without the settings; the tick-boxes appear when they are read.
 void loadSettings();
 initLastChange();

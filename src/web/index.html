@@ -2477,6 +2477,55 @@
           <p class="hint">
             <a href="#/import-export">Import, export or back up everything</a>.
           </p>
+          <h3 class="settings-head">Scheduled backup</h3>
+          <p class="hint">
+            crosstune can write a backup of your favourites and playlists on each
+            service into a folder on this computer, on a schedule. It only reads
+            your accounts. The files restore with Import.
+          </p>
+          <p id="backup-error" class="error" hidden></p>
+          <ul id="backup-problems" class="error" hidden></ul>
+          <div class="filter-grid">
+            <label class="field">
+              <span>Folder</span>
+              <input id="backup-directory" type="text" autocomplete="off" spellcheck="false" placeholder="/home/you/crosstune-backups" />
+            </label>
+            <label class="field">
+              <span>How many to keep</span>
+              <input id="backup-keep" type="text" inputmode="numeric" autocomplete="off" placeholder="14" aria-describedby="backup-keep-hint" />
+            </label>
+            <label class="field">
+              <span>Every</span>
+              <select id="backup-every">
+                <option value="day">day</option>
+                <option value="week">week</option>
+              </select>
+            </label>
+            <label id="backup-weekday-field" class="field" hidden>
+              <span>On</span>
+              <select id="backup-weekday">
+                <option value="1">Monday</option>
+                <option value="2">Tuesday</option>
+                <option value="3">Wednesday</option>
+                <option value="4">Thursday</option>
+                <option value="5">Friday</option>
+                <option value="6">Saturday</option>
+                <option value="0">Sunday</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>At</span>
+              <input id="backup-at" type="time" value="04:00" />
+            </label>
+          </div>
+          <p id="backup-keep-hint" class="hint">Older files are removed only when a new one is written.</p>
+          <div class="actions">
+            <button id="backup-save" type="button">Save</button>
+            <button id="backup-off" type="button" class="secondary danger-text" hidden>Turn off</button>
+            <button id="backup-run" type="button" class="secondary" hidden>Back up now</button>
+          </div>
+          <p id="backup-result" class="result" role="status" hidden></p>
+          <ul id="backup-state" class="hint"></ul>
         </section>
 
         <section id="view-history" class="view" hidden>
