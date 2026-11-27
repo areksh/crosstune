@@ -1,9 +1,11 @@
 /** Runs a backup of every service. File access, services and clock are passed in. */
 
 import { buildBackup, serializeBackup, type ExportClient } from "../features/import-export.js";
+import { labelOf } from "../services/errors.js";
+import type { UserId } from "../services/ids.js";
 import type { ServiceName } from "../services/names.js";
 import type { BackupConfig, BackupOutcome, ServiceOutcome } from "./model.js";
-import { backupFileName, filesToRemove, ownFiles, sameBackup } from "./plan.js";
+import { backupAccount, backupFileName, filesToRemove, ownFiles, sameBackup } from "./plan.js";
 
 export interface BackupFiles {
   list(directory: string): string[];
@@ -12,8 +14,16 @@ export interface BackupFiles {
   remove(directory: string, name: string): void;
 }
 
+/** A connected service to back up, and the signed-in user on it when known. */
+export interface ServiceToBackUp {
+  service: ServiceName;
+  client: ExportClient;
+  /** The service-tagged user id: only that user's playlists are read, and the file names the account. */
+  account?: UserId;
+}
+
 export interface BackupDeps {
-  services(): Promise<{ service: ServiceName; client: ExportClient }[]>;
+  services(): Promise<ServiceToBackUp[]>;
   files: BackupFiles;
   now(): Date;
 }
@@ -23,22 +33,28 @@ function messageOf(error: unknown): string {
 }
 
 async function backUp(
-  service: ServiceName,
-  client: ExportClient,
+  { service, client, account }: ServiceToBackUp,
   config: BackupConfig,
   deps: BackupDeps,
   now: Date,
 ): Promise<ServiceOutcome> {
   try {
-    const content = serializeBackup(await buildBackup(client, () => now));
     const newest = ownFiles(deps.files.list(config.directory), service)[0];
-    if (newest !== undefined && sameBackup(deps.files.read(config.directory, newest), content)) {
+    const newestText = newest === undefined ? undefined : deps.files.read(config.directory, newest);
+    // A newest file that names no account, or a run that knows none, counts as the same account.
+    const theirs = newestText === undefined ? undefined : backupAccount(newestText);
+    if (account !== undefined && theirs !== undefined && theirs !== account) {
+      const label = labelOf(service);
+      return { service, result: "failed", removed: 0, error: `This folder holds another ${label} account's backups; choose another folder for this account.` };
+    }
+    const content = serializeBackup(await buildBackup(client, { now: () => now, ...(account !== undefined && { owner: account }) }));
+    if (newestText !== undefined && sameBackup(newestText, content)) {
       return { service, result: "unchanged", removed: 0 };
     }
     const file = backupFileName(service, now);
     deps.files.write(config.directory, file, content);
     let removed = 0;
-    for (const name of filesToRemove(deps.files.list(config.directory), service, config.keep)) {
+    for (const name of filesToRemove(deps.files.list(config.directory), service, config.keep, file)) {
       try {
         deps.files.remove(config.directory, name);
         removed += 1;
@@ -67,8 +83,8 @@ export async function runBackup(config: BackupConfig, deps: BackupDeps): Promise
       return failed("No music service is connected.");
     }
     const outcomes: ServiceOutcome[] = [];
-    for (const { service, client } of services) {
-      outcomes.push(await backUp(service, client, config, deps, at));
+    for (const entry of services) {
+      outcomes.push(await backUp(entry, config, deps, at));
     }
     const bad = outcomes.filter((entry) => entry.result === "failed").length;
     return {

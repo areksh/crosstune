@@ -1,10 +1,8 @@
 /** The wording and parsing behind Settings' Scheduled backup section. */
 
 import { describeOutcome } from "../backup/plan.js";
+import { MAX_KEEP } from "../backup/limits.js";
 import type { BackupConfig, BackupState } from "../backup/model.js";
-
-/** `MAX_KEEP` of the model, which the page cannot import (it reaches node:crypto); the server checks it again. */
-const MAX_KEEP = 365;
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 

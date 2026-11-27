@@ -12,6 +12,7 @@ import { DEFAULT_NOTIFY, type Channel, type NotifyConfig, type NotifyState, type
 import { noticesOf, type PassFacts } from "./notices.js";
 import { afterFailure, toSend } from "./outbox.js";
 import type { SendResult } from "./send.js";
+import { onceWarned as warnOnce } from "../settings/once-warned.js";
 
 export interface NotifyDeps {
   /** May throw (an unreadable settings.json). */
@@ -44,20 +45,7 @@ function deliverable(channels: readonly Channel[], platform: NodeJS.Platform): C
  * `serve` ticker passes every minute).
  */
 export function onceWarned(config: NotifyDeps["config"]): NotifyDeps["config"] {
-  let warned = false;
-  return () => {
-    try {
-      const read = config();
-      warned = false;
-      return read;
-    } catch (error) {
-      if (warned) {
-        return { config: { channels: [], events: { ...DEFAULT_NOTIFY.events } }, problems: [] };
-      }
-      warned = true;
-      throw error;
-    }
-  };
+  return warnOnce(config, () => ({ config: { channels: [], events: { ...DEFAULT_NOTIFY.events } }, problems: [] }));
 }
 
 /**

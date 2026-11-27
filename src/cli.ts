@@ -472,11 +472,11 @@ import {
 import { changedBackup } from "./backup/change.js";
 import { BackupBusy, type BackupDeps } from "./server/backup-routes.js";
 import { backupConfig, BackupError, readBackupConfig, type BackupConfig, type BackupOutcome, type UpkeepState } from "./backup/model.js";
-import { afterRun, describeOutcome } from "./backup/plan.js";
+import { afterScheduleChange, describeOutcome, sameSchedule } from "./backup/plan.js";
 import type { ExportClient } from "./features/import-export.js";
-import { runBackup } from "./backup/run.js";
+import { runBackup, type ServiceToBackUp } from "./backup/run.js";
 import { withUnconnected } from "./backup/unconnected.js";
-import { runUpkeep, type UpkeepMemo } from "./backup/upkeep.js";
+import { backUpNow as backUpNowWith, onceWarnedConfig, runUpkeep, type UpkeepMemo } from "./backup/upkeep.js";
 import { fileBackupFiles } from "./cli/backup-files.js";
 import { fileUpkeepState } from "./cli/upkeep-store.js";
 import { describeSchedule } from "./jobs/format.js";
@@ -1584,7 +1584,7 @@ async function runScheduledPass(
   const linksRun = await runLinksNow(links, options.exitCode === false ? { exitCode: false } : {});
   await runUpkeep(
     {
-      config: readBackupSettings,
+      config: readScheduledBackupSettings,
       state: upkeepState(),
       run: (config) => backUpEverything(deps.connect, config),
       now: () => new Date(),
@@ -1598,7 +1598,11 @@ async function runScheduledPass(
   return summary;
 }
 
-/** Kept for the life of the process: a backup whose state cannot be saved is not retried every minute. */
+/**
+ * Kept for the life of the process: a backup whose state cannot be saved is
+ * not retried every minute, and one backup runs at a time (the scheduled one
+ * or the page's Back up now).
+ */
 const upkeepMemo: UpkeepMemo = {};
 
 /** The backup settings, read at each use (a throw: an unreadable settings.json). */
@@ -1606,9 +1610,20 @@ function readBackupSettings(): { config?: BackupConfig; problems: string[] } {
   return readBackupConfig(fileSettings(configDir()).section("backup").read(), isAbsolute);
 }
 
-/** Keep a backup's settings (the whole section). */
+/** The backup settings for the scheduled pass: an unreadable settings.json is warned of once, not at every pass. */
+const readScheduledBackupSettings = onceWarnedConfig(readBackupSettings);
+
+/** Keep a backup's settings (the whole section); a new schedule moves the next run. */
 function storeBackupSettings(config: BackupConfig): void {
+  const before = readBackupSettings().config;
   fileSettings(configDir()).section("backup").update(() => ({ directory: config.directory, keep: config.keep, schedule: config.schedule }));
+  if (before !== undefined && !sameSchedule(before.schedule, config.schedule)) {
+    const state = upkeepState();
+    const stored = state.load();
+    if (stored.backup !== undefined) {
+      state.save({ ...stored, backup: afterScheduleChange(stored.backup, config.schedule, new Date()) });
+    }
+  }
 }
 
 /** Turn the scheduled backup off: its settings and its state go; the files it wrote stay. */
@@ -1619,19 +1634,25 @@ function turnBackupOff(): void {
   state.save(rest);
 }
 
-/** Back up now, whatever the schedule, and keep the state it leaves. */
+/**
+ * Back up now, whatever the schedule, and keep the state it leaves.
+ *
+ * @throws {BackupBusy} while a backup is running in this process.
+ */
 async function backUpNow(connect: RunDueDeps["connect"], config: BackupConfig): Promise<BackupOutcome> {
-  const now = new Date();
-  const outcome = await backUpEverything(connect, config);
-  const state = upkeepState();
-  const before = state.load();
-  state.save({ ...before, backup: afterRun(before.backup, config, outcome, now) });
+  const outcome = await backUpNowWith(
+    { config: readBackupSettings, state: upkeepState(), run: (settings) => backUpEverything(connect, settings), now: () => new Date() },
+    config,
+    upkeepMemo,
+  );
+  if (outcome === undefined) {
+    throw new BackupBusy();
+  }
   return outcome;
 }
 
-/** The web page's view of the scheduled backup; one backup at a time. */
+/** The web page's view of the scheduled backup; one backup at a time per process. */
 function backupApi(connect: RunDueDeps["connect"]): BackupDeps {
-  let running = false;
   return {
     read: readBackupSettings,
     set: (raw) => {
@@ -1646,15 +1667,7 @@ function backupApi(connect: RunDueDeps["connect"]): BackupDeps {
       if (config === undefined) {
         throw new BackupError("Set up a scheduled backup first.");
       }
-      if (running) {
-        throw new BackupBusy();
-      }
-      running = true;
-      try {
-        return await backUpNow(connect, config);
-      } finally {
-        running = false;
-      }
+      return await backUpNow(connect, config);
     },
   };
 }
@@ -1669,13 +1682,15 @@ function upkeepState(): { load: () => UpkeepState; save: (state: UpkeepState) =>
  * entry of the outcome, not an exception.
  */
 async function backUpEverything(connect: RunDueDeps["connect"], config: BackupConfig): Promise<BackupOutcome> {
-  const connected: { service: ServiceName; client: ExportClient }[] = [];
+  const connected: ServiceToBackUp[] = [];
   const unconnected: { service: ServiceName; error: string }[] = [];
   for (const service of SERVICES.filter((candidate) => hasSavedSignIn(candidate))) {
     try {
       const result = await connect([service]);
       if (result.ok) {
-        connected.push({ service, client: result.client as unknown as ExportClient });
+        const client = result.client as unknown as ExportClient & Pick<MusicService, "account">;
+        const account = client.account()?.id;
+        connected.push({ service, client, ...(account !== undefined && { account }) });
       } else {
         unconnected.push({
           service,

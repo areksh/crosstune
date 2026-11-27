@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { buildBackup, serializeBackup, type ExportClient } from "../features/import-export.js";
+import { tagId, type UserId } from "../services/ids.js";
 import type { ServiceName } from "../services/names.js";
 import type { BackupConfig } from "./model.js";
 import { runBackup, type BackupDeps, type BackupFiles } from "./run.js";
@@ -35,7 +36,7 @@ function client(prefix: string, over: Partial<ExportClient> = {}): ExportClient 
 
 function deps(
   files: BackupFiles,
-  services: { service: ServiceName; client: ExportClient }[],
+  services: { service: ServiceName; client: ExportClient; account?: UserId }[],
 ): BackupDeps {
   return { services: async () => services, files, now: () => NOW };
 }
@@ -160,6 +161,18 @@ describe("runBackup", () => {
     expect(outcome).toEqual({ at: NOW.toISOString(), status: "failed", services: [], error: "sign-in expired" });
   });
 
+  it("keeps the file it wrote when the folder holds files dated after today, and does not count it as removed", async () => {
+    const { files, store } = memoryFiles({
+      "crosstune-qobuz-2031-01-01.json": "{}",
+      "crosstune-qobuz-2031-01-02.json": "{}",
+      "crosstune-qobuz-2031-01-03.json": "{}",
+    });
+    const outcome = await runBackup({ ...config, keep: 3 }, deps(files, [{ service: "qobuz", client: client("qobuz") }]));
+    expect(outcome.services[0]).toEqual({ service: "qobuz", result: "written", file: TODAY, removed: 1 });
+    expect(files.remove.mock.calls.map((call) => call[1])).toEqual(["crosstune-qobuz-2031-01-01.json"]);
+    expect([...store.keys()].sort()).toEqual([TODAY, "crosstune-qobuz-2031-01-02.json", "crosstune-qobuz-2031-01-03.json"]);
+  });
+
   it("never throws", async () => {
     const { files } = memoryFiles();
     files.list.mockImplementation(() => {
@@ -168,5 +181,60 @@ describe("runBackup", () => {
     const outcome = await runBackup(config, deps(files, [{ service: "qobuz", client: client("qobuz") }]));
     expect(outcome.status).toBe("failed");
     expect(outcome.services[0]).toMatchObject({ result: "failed", error: "boom" });
+  });
+});
+
+describe("runBackup and the account", () => {
+  const ME = tagId<UserId>("qobuz", 10);
+  const OTHER = tagId<UserId>("qobuz", 11);
+  const withAccount = (account: string | undefined): string =>
+    JSON.stringify({ formatVersion: 1, exportedAt: "x", ...(account !== undefined && { account: { id: account } }), favourites: { tracks: [], albums: [], artists: [] }, playlists: [] });
+
+  it("names the account in the file, and reads only the user's own playlists", async () => {
+    const { files, store } = memoryFiles();
+    const getPlaylistTracks = vi.fn(async (id: unknown) => {
+      if (id === "qobuz:p2") throw new Error("not yours");
+      return [{ id: "qobuz:2", title: "Glory Box" }] as never;
+    });
+    const q = client("qobuz", {
+      getUserPlaylists: async () => [{ id: "qobuz:p1", name: "One", ownerId: ME }, { id: "qobuz:p2", name: "Two", ownerId: OTHER }] as never,
+      getPlaylistTracks,
+    });
+    const outcome = await runBackup(config, deps(files, [{ service: "qobuz", client: q, account: ME }]));
+    expect(outcome.services[0]).toMatchObject({ result: "written" });
+    expect(JSON.parse(store.get(TODAY) ?? "")).toMatchObject({ account: { id: "qobuz:10" }, followed: [{ id: "qobuz:p2", name: "Two" }] });
+    expect(getPlaylistTracks).not.toHaveBeenCalledWith("qobuz:p2");
+  });
+
+  it("fails a service whose newest file is another account's, and writes or removes nothing for it", async () => {
+    const { files, store } = memoryFiles({ [OLD]: withAccount("qobuz:11"), "crosstune-qobuz-2026-11-01.json": "{}" });
+    const outcome = await runBackup(
+      { ...config, keep: 1 },
+      deps(files, [{ service: "qobuz", client: client("qobuz"), account: ME }, { service: "tidal", client: client("tidal") }]),
+    );
+    expect(outcome.services[0]).toEqual({
+      service: "qobuz",
+      result: "failed",
+      removed: 0,
+      error: "This folder holds another Qobuz account's backups; choose another folder for this account.",
+    });
+    expect(outcome.services[1]).toMatchObject({ service: "tidal", result: "written" });
+    expect(outcome.status).toBe("partial");
+    expect(files.write).toHaveBeenCalledTimes(1);
+    expect(files.remove).not.toHaveBeenCalled();
+    expect(store.get(OLD)).toBe(withAccount("qobuz:11"));
+  });
+
+  it("goes on when the newest file is the same account's, names none, or the account is not known", async () => {
+    for (const [newest, account] of [
+      [withAccount("qobuz:10"), ME],
+      [withAccount(undefined), ME],
+      [withAccount("qobuz:11"), undefined],
+      ["{", ME],
+    ] as const) {
+      const { files } = memoryFiles({ [OLD]: newest });
+      const outcome = await runBackup(config, deps(files, [{ service: "qobuz", client: client("qobuz"), ...(account !== undefined && { account }) }]));
+      expect(outcome.services[0]).toMatchObject({ result: "written", file: TODAY });
+    }
   });
 });

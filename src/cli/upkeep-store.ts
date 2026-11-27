@@ -1,6 +1,6 @@
 /** What the scheduled upkeep remembers between passes: `upkeep-state.json`, owner-only, written whole. */
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import type { UpkeepState } from "../backup/model.js";
@@ -20,8 +20,17 @@ export function fileUpkeepState(dir: string = configDir()): { load(): UpkeepStat
     save: (state) => {
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
       const temporary = `${path}.${process.pid}.tmp`;
-      writeFileSync(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-      renameSync(temporary, path);
+      try {
+        writeFileSync(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+        renameSync(temporary, path);
+      } catch (error) {
+        try {
+          unlinkSync(temporary);
+        } catch {
+          // Never written, or already gone.
+        }
+        throw error;
+      }
     },
   };
 }

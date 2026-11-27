@@ -8,6 +8,7 @@
 import type { Schedule } from "../jobs/model.js";
 import { schedule as parseSchedule } from "../jobs/model.js";
 import type { ServiceName } from "../services/names.js";
+import { DEFAULT_KEEP, MAX_KEEP } from "./limits.js";
 
 export interface BackupConfig {
   directory: string;
@@ -15,8 +16,7 @@ export interface BackupConfig {
   schedule: Exclude<Schedule, { every: "hour" }>;
 }
 
-export const DEFAULT_KEEP = 14;
-export const MAX_KEEP = 365;
+export { DEFAULT_KEEP, MAX_KEEP } from "./limits.js";
 export const DEFAULT_BACKUP_SCHEDULE = { every: "day", at: "04:00" } as const;
 const MAX_DIRECTORY_LENGTH = 1000;
 const KEYS = ["directory", "keep", "schedule"];
@@ -107,6 +107,8 @@ export interface BackupState {
   lastRunAt?: string;
   nextRunAt?: string;
   failures: number;
+  /** Each service's failed runs in a row, for the services the last run named. */
+  serviceFailures?: Partial<Record<ServiceName, number>>;
   last?: BackupOutcome;
 }
 

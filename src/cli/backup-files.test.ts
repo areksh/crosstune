@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -45,6 +45,22 @@ describe("fileBackupFiles", () => {
     files.write(join(dir, "d"), "inner.json", "{}");
     expect(() => files.write(dir, "d", "{}")).toThrow();
     expect(readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("makes only the last folder: a missing parent (a disk not connected) is an error, and nothing is made", () => {
+    const dir = join(root, "unmounted", "b");
+    expect(() => fileBackupFiles().write(dir, "one.json", "{}")).toThrow(
+      "The folder's parent does not exist (is the disk connected?).",
+    );
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("writes into a folder that is already there", () => {
+    const dir = join(root, "b");
+    mkdirSync(dir, { mode: 0o755 });
+    fileBackupFiles().write(dir, "one.json", "{}");
+    expect(readFileSync(join(dir, "one.json"), "utf8")).toBe("{}");
+    expect(statSync(dir).mode & 0o777).toBe(0o755);
   });
 
   it("replaces a file of the same name", () => {
