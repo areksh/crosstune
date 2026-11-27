@@ -34,14 +34,13 @@ function hash(text: string): string {
   return h.toString(16).padStart(8, "0");
 }
 
-/** `<kind>` for favourites; for a playlist `playlist-<safe id>`, with a hash of the id when it was altered. */
+/** `<kind>` for favourites; for a playlist `playlist-<safe id>-<hash of the id>`. */
 export function snapshotFileName(key: ListKey): string {
   if (key.kind !== "playlist") {
     return key.kind;
   }
-  const safe = key.id.replace(/[^A-Za-z0-9._-]/g, "_");
-  const altered = safe !== key.id || safe.length > 100;
-  return `playlist-${altered ? safe.slice(0, 100) : safe}${altered ? `-${hash(key.id)}` : ""}`;
+  // The hash is always there: ids that differ only by case must not share a file on a case-folding file system.
+  return `playlist-${key.id.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100)}-${hash(key.id)}`;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -87,10 +86,16 @@ function parseHistory(raw: unknown): ListHistory {
   return { key, versions: raw["versions"] as ListHistory["versions"], songs: raw["songs"] as ListHistory["songs"] };
 }
 
+function checkService(service: unknown): asserts service is ServiceName {
+  if (!isServiceName(service)) {
+    throw new Error(`Not a music service: ${String(service)}`);
+  }
+}
+
 export function fileSnapshotStore(dir: string = configDir()): SnapshotStore {
   const root = join(dir, "snapshots");
-  const folderOf = (service: ServiceName): string => join(root, service);
-  const pathOf = (key: ListKey): string => join(folderOf(key.service), `${snapshotFileName(key)}.json`);
+  const folderOf = (service: ServiceName): string => (checkService(service), join(root, service));
+  const pathOf = (key: ListKey): string => (checkService(key.service), join(folderOf(key.service), `${snapshotFileName(key)}.json`));
   const relative = (path: string): string => path.slice(dir.length + 1);
   const read = (path: string): ListHistory | undefined => {
     let text: string;
@@ -110,6 +115,7 @@ export function fileSnapshotStore(dir: string = configDir()): SnapshotStore {
   };
   return {
     load: (key) => {
+      checkService(key.service);
       const path = pathOf(key);
       const history = read(path);
       if (history !== undefined && !sameKey(history.key, key)) {
@@ -118,6 +124,7 @@ export function fileSnapshotStore(dir: string = configDir()): SnapshotStore {
       return history;
     },
     save: (history) => {
+      checkService(history.key.service);
       parseHistory(JSON.parse(JSON.stringify(history)));
       const path = pathOf(history.key);
       mkdirSync(folderOf(history.key.service), { recursive: true, mode: 0o700 });
@@ -135,6 +142,9 @@ export function fileSnapshotStore(dir: string = configDir()): SnapshotStore {
       }
     },
     keys: (service) => {
+      if (service !== undefined) {
+        checkService(service);
+      }
       const keys: ListKey[] = [];
       for (const name of service === undefined ? SERVICES : [service]) {
         let files: string[];
@@ -146,7 +156,7 @@ export function fileSnapshotStore(dir: string = configDir()): SnapshotStore {
         for (const file of files.filter((f) => f.endsWith(".json"))) {
           try {
             const history = read(join(folderOf(name), file));
-            if (history !== undefined && history.key.service === name) {
+            if (history !== undefined && history.key.service === name && file === `${snapshotFileName(history.key)}.json`) {
               keys.push(history.key);
             }
           } catch {

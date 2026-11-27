@@ -57,11 +57,18 @@ export function sameContent(a: Version, b: { name: string; ids: readonly string[
  * @throws {Error} when the read is earlier than the newest version: a clock set
  * back must not reorder history.
  */
+function checkTime(at: string): void {
+  if (Number.isNaN(Date.parse(at))) {
+    throw new Error(`A version needs a time: got ${JSON.stringify(at)}`);
+  }
+}
+
 export function addVersion(
   history: ListHistory | undefined,
   key: ListKey,
   read: VersionRead,
 ): { history: ListHistory; added: boolean } {
+  checkTime(read.at);
   const current: ListHistory = history ?? { key, versions: [], songs: {} };
   const newest = current.versions.at(-1);
   if (newest !== undefined) {
@@ -69,7 +76,17 @@ export function addVersion(
       throw new Error(`a read at ${read.at} is earlier than the newest version (${newest.at})`);
     }
     if (sameContent(newest, read)) {
-      return { history: current, added: false };
+      // Nothing new to keep, but the read may know more about the songs than the history does.
+      const repaired = { ...current.songs };
+      let changed = false;
+      for (const id of new Set(read.ids)) {
+        const info = read.songs[id];
+        if (info !== undefined && JSON.stringify(info) !== JSON.stringify(current.songs[id])) {
+          repaired[id] = info;
+          changed = true;
+        }
+      }
+      return { history: changed ? { ...current, songs: repaired } : current, added: false };
     }
   }
   return {
@@ -84,6 +101,7 @@ export function addVersion(
 
 /** Record that the list is gone; nothing when the newest version already says so. */
 export function markDeleted(history: ListHistory, at: string): ListHistory {
+  checkTime(at);
   const newest = history.versions.at(-1);
   if (newest === undefined || newest.deleted === true) {
     return history;

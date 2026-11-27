@@ -41,9 +41,44 @@ function longestIncreasing(values: readonly number[]): number {
   return tails.length;
 }
 
-/** Songs in both that are off a longest common subsequence of the two orders; copies match in order. */
+/** Beyond this many matching pairs the exact method is not tried. */
+const MAX_PAIRS = 200_000;
+
+/**
+ * Songs in both that are off a longest common subsequence of the two orders.
+ * Copies are handled by Hunt-Szymanski: each song of `after` in turn lists its
+ * positions in `before` from last to first, and the longest strictly increasing
+ * run of those positions is the common subsequence. When the matching pairs
+ * outnumber MAX_PAIRS, copies are matched first to first in order instead, which
+ * can only overcount: the result is then an upper bound.
+ */
 function movedCount(before: readonly string[], after: readonly string[]): number {
-  const kept = (ids: readonly string[], other: Map<string, number>): string[] => {
+  const [was, now] = [counts(before), counts(after)];
+  let common = 0;
+  let pairs = 0;
+  for (const [id, n] of was) {
+    const m = now.get(id) ?? 0;
+    common += Math.min(n, m);
+    pairs += n * m;
+  }
+  if (pairs <= MAX_PAIRS) {
+    const positions = new Map<string, number[]>();
+    before.forEach((id, i) => {
+      if (now.has(id)) {
+        const list = positions.get(id);
+        list === undefined ? positions.set(id, [i]) : list.push(i);
+      }
+    });
+    const sequence: number[] = [];
+    for (const id of after) {
+      const list = positions.get(id);
+      for (let k = (list?.length ?? 0) - 1; k >= 0; k--) {
+        sequence.push(list![k]!);
+      }
+    }
+    return common - longestIncreasing(sequence);
+  }
+  const labelled = (ids: readonly string[], other: Map<string, number>): string[] => {
     const seen = new Map<string, number>();
     const out: string[] = [];
     for (const id of ids) {
@@ -55,12 +90,9 @@ function movedCount(before: readonly string[], after: readonly string[]): number
     }
     return out;
   };
-  const a = kept(before, counts(after));
-  const b = kept(after, counts(before));
-  // Every label is unique, so the common subsequence is the longest increasing run of positions.
+  const a = labelled(before, now);
   const position = new Map(a.map((label, i) => [label, i]));
-  const positions = b.map((label) => position.get(label)!);
-  return a.length - longestIncreasing(positions);
+  return a.length - longestIncreasing(labelled(after, was).map((label) => position.get(label)!));
 }
 
 export function diffVersions(before: Version, after: Version, songs: Record<string, SongInfo>): VersionDiff {
@@ -108,20 +140,28 @@ export function diffVersions(before: Version, after: Version, songs: Record<stri
     moved: movedCount(before.ids, after.ids),
     same: false,
   };
+  const counted = diff.added.length + diff.removed.length + diff.swapped.length;
   if (before.name !== after.name) {
     diff.renamed = { from: before.name, to: after.name };
   }
-  diff.same = diff.renamed === undefined && added.length === 0 && removed.length === 0 && diff.moved === 0;
+  diff.same = diff.renamed === undefined && counted === 0 && diff.moved === 0;
   return diff;
 }
 
 const SHOWN = 3;
 
+/** Control characters (C0, DEL, C1) become spaces and runs of whitespace one, so text cannot reshape a line. */
+function clean(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim();
+}
+
 function label(id: string, info?: SongInfo): string {
-  if (info?.title === undefined || info.title === "") {
-    return id;
+  const title = clean(info?.title ?? "");
+  if (title === "") {
+    return clean(id);
   }
-  return info.artist === undefined || info.artist === "" ? info.title : `${info.title} - ${info.artist}`;
+  const artist = clean(info?.artist ?? "");
+  return artist === "" ? title : `${title} - ${artist}`;
 }
 
 function listLine(verb: string, items: VersionDiff["added"]): string {
@@ -135,7 +175,7 @@ function listLine(verb: string, items: VersionDiff["added"]): string {
 export function formatDiff(diff: VersionDiff): string {
   const lines: string[] = [];
   if (diff.renamed !== undefined) {
-    lines.push(`Renamed from "${diff.renamed.from}" to "${diff.renamed.to}".`);
+    lines.push(`Renamed from "${clean(diff.renamed.from)}" to "${clean(diff.renamed.to)}".`);
   }
   if (diff.added.length > 0) {
     lines.push(listLine("Added", diff.added));

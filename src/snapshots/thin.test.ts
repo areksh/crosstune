@@ -52,13 +52,14 @@ describe("thin", () => {
   });
 
   it("keeps the last version of a deleted list for a year, and drops songs no version names", () => {
+    const dropped = ago(390);
     const live = ago(380);
     const gone: Version = { at: ago(200).at, name: "Mix", ids: [], deleted: true };
     const newer: Version = { at: ago(10).at, name: "Other", ids: ["qobuz:new"] };
-    const h = history([live, gone, newer]);
+    const h = history([dropped, live, gone, newer]);
     const thinned = thin(h, NOW);
-    expect(thinned.versions).toEqual([gone, newer]);
-    expect(Object.keys(thinned.songs)).toEqual(["qobuz:new"]);
+    expect(thinned.versions).toEqual([live, gone, newer]); // live: the content the marker points to
+    expect(Object.keys(thinned.songs).sort()).toEqual([live.ids[0], "qobuz:new"].sort());
 
     const ancientGone: Version = { at: ago(400).at, name: "Mix", ids: [], deleted: true };
     expect(thin(history([ancientGone, newer]), NOW).versions).toEqual([newer]);
@@ -82,5 +83,45 @@ describe("thin", () => {
   it("returns the same object when nothing was dropped", () => {
     const h = history([ago(3), ago(1)]);
     expect(thin(h, NOW)).toBe(h);
+  });
+
+  describe("a deleted list's last content", () => {
+    const at = (y: number, m: number, d: number) => new Date(y, m, d, 12).toISOString();
+    const real = (when: string, id: string): Version => ({ at: when, name: "Mix", ids: [id] });
+    const del = (when: string): Version => ({ at: when, name: "Mix", ids: [], deleted: true });
+
+    it("keeps an old real version while its marker is kept", () => {
+      const a = real(at(2024, 0, 6), "qobuz:a");
+      const marker = del(at(2026, 0, 6));
+      const thinned = thin(history([a, marker]), new Date(2026, 0, 6, 12));
+      expect(thinned.versions).toEqual([a, marker]);
+      expect(thinned.songs).toEqual({ "qobuz:a": { title: "qobuz:a" } });
+    });
+
+    it("keeps content 370 days old under a marker 360 days old, and drops both once the marker is a year old", () => {
+      const content = real(new Date(2026, 10, 27 - 370, 12).toISOString(), "qobuz:c");
+      const marker = del(new Date(2026, 10, 27 - 360, 12).toISOString());
+      const later = real(new Date(2026, 10, 27 - 1, 12).toISOString(), "qobuz:later");
+      expect(thin(history([content, marker, later]), NOW).versions).toEqual([content, marker, later]);
+      const oldMarker = del(new Date(2026, 10, 27 - 366, 12).toISOString());
+      expect(thin(history([content, oldMarker, later]), NOW).versions).toEqual([later]);
+    });
+
+    it("keeps a newest marker and the content before it however old", () => {
+      const content = real(at(2020, 0, 6), "qobuz:c");
+      const marker = del(at(2020, 5, 6));
+      expect(thin(history([content, marker]), NOW).versions).toEqual([content, marker]);
+    });
+
+    it("deleted, back, deleted again: each marker keeps its own preceding content", () => {
+      // Each content and its marker share a week, so the marker alone would be the week's latest.
+      const a = real(at(2025, 11, 9), "qobuz:a"); // Tue
+      const d1 = del(at(2025, 11, 10)); // Wed
+      const b = real(at(2026, 0, 13), "qobuz:b"); // Tue
+      const d2 = del(at(2026, 0, 14)); // Wed
+      const thinned = thin(history([a, d1, b, d2]), NOW);
+      expect(thinned.versions).toEqual([a, d1, b, d2]);
+      expect(Object.keys(thinned.songs).sort()).toEqual(["qobuz:a", "qobuz:b"]);
+    });
   });
 });

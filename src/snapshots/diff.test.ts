@@ -56,6 +56,46 @@ describe("diffVersions", () => {
     expect(diffVersions(v("M", ["a", "b", "a"]), v("M", ["b", "a", "a"]), {}).moved).toBe(1);
   });
 
+  it("moves with copies are counted by a true longest common subsequence", () => {
+    expect(diffVersions(v("M", ["a", "b"]), v("M", ["b", "a", "b"]), {}).moved).toBe(0);
+  });
+
+  it("agrees with a plain LCS table over seeded random lists with copies", () => {
+    let seed = 12345;
+    const next = (n: number) => {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      return (seed >>> 8) % n;
+    };
+    const lcs = (a: string[], b: string[]) => {
+      const t = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+      for (let i = 1; i <= a.length; i++)
+        for (let j = 1; j <= b.length; j++)
+          t[i]![j] = a[i - 1] === b[j - 1] ? t[i - 1]![j - 1]! + 1 : Math.max(t[i - 1]![j]!, t[i]![j - 1]!);
+      return t[a.length]![b.length]!;
+    };
+    for (let round = 0; round < 400; round++) {
+      const make = () => Array.from({ length: next(12) }, () => `s${next(4)}`);
+      const [x, y] = [make(), make()];
+      const [cx, cy] = [new Map<string, number>(), new Map<string, number>()];
+      x.forEach((id) => cx.set(id, (cx.get(id) ?? 0) + 1));
+      y.forEach((id) => cy.set(id, (cy.get(id) ?? 0) + 1));
+      let common = 0;
+      for (const [id, n] of cx) common += Math.min(n, cy.get(id) ?? 0);
+      expect(diffVersions(v("M", x), v("M", y), {}).moved, `${x} -> ${y}`).toBe(common - lcs(x, y));
+    }
+  });
+
+  it("stays fast for 2,000 copies of one song and for 5,000 unique songs reversed", () => {
+    const same = Array.from({ length: 2000 }, () => "a");
+    let start = Date.now();
+    expect(diffVersions(v("M", same), v("M", same), {}).moved).toBeGreaterThanOrEqual(0);
+    expect(Date.now() - start).toBeLessThan(1000);
+    const ids = Array.from({ length: 5000 }, (_, i) => `qobuz:${i}`);
+    start = Date.now();
+    expect(diffVersions(v("M", ids), v("M", [...ids].reverse()), {}).moved).toBe(4999);
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+
   it("2,000 songs reversed is computed in under a second", () => {
     const ids = Array.from({ length: 2000 }, (_, i) => `qobuz:${i}`);
     const start = Date.now();
@@ -78,6 +118,16 @@ describe("diffVersions", () => {
 });
 
 describe("formatDiff", () => {
+  it("shows no control characters from a title or a name", () => {
+    const base: VersionDiff = { added: [], removed: [], swapped: [], moved: 0, same: false };
+    const text = formatDiff({
+      ...base,
+      renamed: { from: "A\u001b[2J\nB", to: "C\u0085D" },
+      added: [{ id: "a", info: { title: "T\u001b[2J\n  x", artist: "Y\u007f" }, count: 1 }],
+    });
+    expect(text).toBe('Renamed from "A [2J B" to "C D".\nAdded 1 song: T [2J x - Y.');
+  });
+
   const base: VersionDiff = { added: [], removed: [], swapped: [], moved: 0, same: false };
   it("says each kind of change in a line", () => {
     expect(formatDiff({ ...base, same: true })).toBe("Nothing changed.");

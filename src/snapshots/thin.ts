@@ -16,7 +16,7 @@ function weekKey(d: Date): string {
 /**
  * Every version for 7 days, the latest of each day to 60, the latest of each
  * week to a year, nothing older; but the newest version always, and a deleted
- * one until it is itself a year old. Returns `history` itself when nothing goes.
+ * one until it is itself a year old, with the content before it for as long. Returns `history` itself when nothing goes.
  */
 export function thin(history: ListHistory, now: Date): ListHistory {
   const { versions } = history;
@@ -36,6 +36,17 @@ export function thin(history: ListHistory, now: Date): ListHistory {
   for (const i of lastOfGroup.values()) {
     keep[i] = true;
   }
+  // A kept deleted marker keeps the content before it: that is what brings the list back.
+  versions.forEach((version, i) => {
+    if (version.deleted === true && keep[i]) {
+      for (let j = i - 1; j >= 0; j--) {
+        if (versions[j]!.deleted !== true) {
+          keep[j] = true;
+          break;
+        }
+      }
+    }
+  });
   if (keep.every(Boolean)) {
     return history;
   }

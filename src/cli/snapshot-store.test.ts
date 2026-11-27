@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -56,7 +56,9 @@ describe("snapshot store", () => {
     expect(snapshotFileName({ service: "tidal", kind: "favourite-albums", id: "" })).toBe("favourite-albums");
     expect(name("qobuz:123")).not.toBe(name("qobuz_123"));
     expect(name("qobuz:123")).not.toBe(name("qobuz/123"));
-    expect(name("a.b-c")).toBe("playlist-a.b-c");
+    expect(name("a.b-c")).toMatch(/^playlist-a\.b-c-[0-9a-f]{8}$/);
+    expect(name("Qobuz:A")).not.toBe(name("qobuz:a"));
+    expect(name("Ab").toLowerCase()).not.toBe(name("aB").toLowerCase());
     expect(name("../../etc/passwd")).not.toContain("/");
     expect(name("x".repeat(300)).length).toBeLessThan(130);
     expect(name("x".repeat(300))).not.toBe(name("x".repeat(301)));
@@ -94,5 +96,33 @@ describe("snapshot store", () => {
     (tampered.versions[0] as unknown as Record<string, unknown>)["entries"] = [{ id: "e" }];
     writeFileSync(file, JSON.stringify(tampered));
     expect(() => store.load(key)).toThrow(/cannot be read/);
+  });
+
+  it("does not list a file copied under another name twice", () => {
+    const store = fileSnapshotStore(dir);
+    store.save(history());
+    const folder = join(dir, "snapshots", "qobuz");
+    const file = join(folder, readdirSync(folder)[0]!);
+    copyFileSync(file, join(folder, "copy.json"));
+    expect(store.keys()).toEqual([key]);
+  });
+
+  it("refuses a service name that is not one, before it becomes a folder", () => {
+    const outer = mkdtempSync(join(tmpdir(), "snap-outer-"));
+    try {
+      const inner = join(outer, "config");
+      mkdirSync(inner);
+      writeFileSync(join(outer, "keep.txt"), "x");
+      const store = fileSnapshotStore(inner);
+      const bad = "../.." as never;
+      expect(() => store.removeService(bad)).toThrow("Not a music service: ../..");
+      expect(() => store.keys(bad)).toThrow("Not a music service: ../..");
+      expect(() => store.load({ service: bad, kind: "favourite-tracks", id: "" })).toThrow("Not a music service: ../..");
+      expect(() => store.remove({ service: bad, kind: "favourite-tracks", id: "" })).toThrow("Not a music service");
+      expect(() => store.save({ ...history(), key: { service: bad, kind: "favourite-tracks", id: "" } })).toThrow("Not a music service");
+      expect(readdirSync(outer).sort()).toEqual(["config", "keep.txt"]);
+    } finally {
+      rmSync(outer, { recursive: true, force: true });
+    }
   });
 });
