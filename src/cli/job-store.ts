@@ -138,19 +138,58 @@ function parseRunRecords(text: string): RunRecord[] {
   return records;
 }
 
+const AT = '{"at":"';
+
+/** `toISOString`'s form, `2026-11-27T12:00:00.000Z`, in which an earlier time sorts first as text. */
+const isCanonical = (at: string): boolean => at.length === 24 && at[10] === "T" && at[23] === "Z" && at[4] === "-";
+
+/**
+ * Whether a run-log line holds a record older than `cutoff` (in `toISOString`'s
+ * form), read without parsing the whole record when the line starts as this
+ * code writes it. A line that cannot be read is not: the next rewrite drops it.
+ */
+function olderThan(line: string, cutoff: string): boolean {
+  let at: unknown;
+  if (line.startsWith(AT)) {
+    const end = line.indexOf('"', AT.length);
+    at = end < 0 ? undefined : line.slice(AT.length, end);
+  } else {
+    try {
+      const value: unknown = JSON.parse(line);
+      at = typeof value === "object" && value !== null ? (value as { at?: unknown }).at : undefined;
+    } catch {
+      return false;
+    }
+  }
+  if (typeof at !== "string") {
+    return false;
+  }
+  return isCanonical(at) ? at < cutoff : Date.parse(at) < Date.parse(cutoff);
+}
+
+/**
+ * The run log, one JSON record a line, oldest first. An append adds a line;
+ * the file is rewritten (under its lock, newest kept) only when it would hold
+ * more than the limit and a tenth, or holds a record older than the limit in
+ * days: then it is cut back to the limit and the cutoff. A read never sees
+ * that slack: it gives at most the limit's newest records.
+ */
 export function fileRunLog(dir: string = configDir(), lockOptions: SyncLockOptions = {}): RunLog {
   const path = join(dir, "jobs-runs.jsonl");
   const readAll = (): RunRecord[] => parseRunRecords(readText(path) ?? "");
   return {
     append: (record, now = new Date()) => {
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-      // A compaction rewrites the file from what it read: under a lock, so an
-      // append by another process cannot fall between that read and the rename.
+      // A rewrite is made from what it read: under a lock, so an append by
+      // another process cannot fall between that read and the rename.
       withLockSync(`${path}.lock`, () => {
-        const all = [...readAll(), record];
+        const text = readText(path) ?? "";
+        const lines = text.split("\n").filter((line) => line.trim().length > 0);
         const cutoff = now.getTime() - RUN_LOG_LIMITS.days * 86_400_000;
-        const kept = all.filter((r) => Date.parse(r.at) >= cutoff).slice(-RUN_LOG_LIMITS.lines);
-        if (kept.length < all.length) {
+        const cutoffAt = new Date(cutoff).toISOString();
+        const tooMany = lines.length + 1 > RUN_LOG_LIMITS.lines * (1 + RUN_LOG_LIMITS.slack);
+        if (tooMany || Date.parse(record.at) < cutoff || lines.some((line) => olderThan(line, cutoffAt))) {
+          const kept = [...parseRunRecords(text), record].filter((r) => Date.parse(r.at) >= cutoff).slice(-RUN_LOG_LIMITS.lines);
           writeAtomically(path, kept.map((r) => `${JSON.stringify(r)}\n`).join(""));
         } else {
           appendFileSync(path, `${JSON.stringify(record)}\n`, { mode: 0o600 });
@@ -159,6 +198,7 @@ export function fileRunLog(dir: string = configDir(), lockOptions: SyncLockOptio
     },
     read: (jobId, limit = Infinity) =>
       readAll()
+        .slice(-RUN_LOG_LIMITS.lines)
         .filter((r) => jobId === undefined || r.jobId === jobId)
         .reverse()
         .slice(0, limit),

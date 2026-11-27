@@ -174,8 +174,10 @@ export function jobsService(deps: JobsServiceDeps): JobsService {
       throw new Error(`This job cannot be saved: ${problem}.`);
     }
   };
-  const view = (job: Job): JobView => {
-    const recentRuns = deps.runs.read(job.id, RECENT_RUNS);
+  /** `recentRuns` from the log as read for the whole list, or else read for this job alone. */
+  const view = (job: Job, log?: readonly RunRecord[]): JobView => {
+    const recentRuns =
+      log === undefined ? deps.runs.read(job.id, RECENT_RUNS) : log.filter((run) => run.jobId === job.id).slice(0, RECENT_RUNS);
     try {
       return { job, state: deps.state.load(job.id), recentRuns };
     } catch (error) {
@@ -191,7 +193,9 @@ export function jobsService(deps: JobsServiceDeps): JobsService {
   return {
     list: () => {
       const { file, invalid } = load();
-      return { jobs: file.jobs.map(view), invalid, flags: deps.global.load() };
+      // One read of the log for every job, not one per job.
+      const log = file.jobs.length === 0 ? [] : deps.runs.read();
+      return { jobs: file.jobs.map((job) => view(job, log)), invalid, flags: deps.global.load() };
     },
     get: (id) => {
       const job = load().file.jobs.find((candidate) => candidate.id === id);

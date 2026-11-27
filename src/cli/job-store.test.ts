@@ -120,16 +120,69 @@ describe("fileRunLog", () => {
     expect(log.read(undefined, 1).map((r) => r.jobId)).toEqual(["a"]);
   });
 
-  it("keeps the last 500 records and none older than 90 days", () => {
+  it("keeps the last 5000 records and none older than 90 days", () => {
     const log = fileRunLog(dir);
     const now = new Date("2026-11-02T00:00:00.000Z");
     log.append(record("old", "2026-07-01T00:00:00.000Z"), now);
-    for (let i = 0; i < 505; i += 1) {
-      log.append(record("x", new Date(now.getTime() - (505 - i) * 1000).toISOString()), now);
+    for (let i = 0; i < 5005; i += 1) {
+      log.append(record("x", new Date(now.getTime() - (5005 - i) * 1000).toISOString()), now);
     }
     const all = log.read();
-    expect(all).toHaveLength(500);
+    expect(all).toHaveLength(5000);
     expect(all.some((r) => r.jobId === "old")).toBe(false);
+  });
+
+  describe("appending, with a fake clock", () => {
+    const now = new Date("2026-11-27T12:00:00.000Z");
+    const path = () => join(dir, "jobs-runs.jsonl");
+    const lines = () => readFileSync(path(), "utf8").split("\n").filter((line) => line !== "");
+    /** `count` records a second apart, the newest a second before `now`, named by their place. */
+    const fill = (count: number, extra = "") =>
+      writeFileSync(
+        path(),
+        extra +
+          Array.from({ length: count }, (_, i) => `${JSON.stringify(record(`r${i}`, new Date(now.getTime() - (count - i) * 1000).toISOString()))}\n`).join(""),
+      );
+
+    it("only appends a line while the file holds no more than the limit and a tenth", () => {
+      fill(5498, "garbage\n");
+      fileRunLog(dir).append(record("new", now.toISOString()), now);
+      expect(lines()).toHaveLength(5500);
+      expect(lines()[0]).toBe("garbage"); // not rewritten: a rewrite drops what it cannot read
+      expect(lines().at(-1)).toContain('"jobId":"new"');
+    });
+
+    it("rewrites the file to the limit, newest kept, when it would hold more than the limit and a tenth", () => {
+      fill(5500);
+      fileRunLog(dir).append(record("new", now.toISOString()), now);
+      const kept = lines();
+      expect(kept).toHaveLength(5000);
+      expect(kept[0]).toContain('"jobId":"r501"');
+      expect(kept.at(-1)).toContain('"jobId":"new"');
+    });
+
+    it("drops a record older than 90 days at the next append, however short the file", () => {
+      writeFileSync(path(), `${JSON.stringify(record("old", "2026-08-29T11:59:59.000Z"))}\n${JSON.stringify(record("kept", "2026-08-29T12:00:00.000Z"))}\n`);
+      fileRunLog(dir).append(record("new", now.toISOString()), now);
+      expect(lines().map((line) => JSON.parse(line).jobId)).toEqual(["kept", "new"]);
+      // Written otherwise (another key order, another form of time): read in full, dropped the same.
+      const { jobId, ...rest } = record("other", "2026-08-29T13:59:59+02:00");
+      writeFileSync(path(), `${JSON.stringify({ jobId, ...rest })}\n${JSON.stringify(record("kept", "2026-08-29T12:00:00.000Z"))}\n`);
+      fileRunLog(dir).append(record("new", now.toISOString()), now);
+      expect(lines().map((line) => JSON.parse(line).jobId)).toEqual(["kept", "new"]);
+    });
+
+    it("never reads more than the limit, the newest, though the file holds more", () => {
+      fill(5500);
+      const log = fileRunLog(dir);
+      const all = log.read();
+      expect(all).toHaveLength(5000);
+      expect(all[0]!.jobId).toBe("r5499");
+      expect(all.at(-1)!.jobId).toBe("r500");
+      expect(log.read("r10")).toEqual([]);
+      expect(log.read("r600").map((r) => r.jobId)).toEqual(["r600"]);
+      expect(log.read(undefined, 3).map((r) => r.jobId)).toEqual(["r5499", "r5498", "r5497"]);
+    });
   });
 
   it("skips unreadable lines", () => {

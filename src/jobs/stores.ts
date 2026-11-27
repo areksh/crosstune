@@ -104,4 +104,9 @@ export interface GlobalStore {
   save(flags: GlobalFlags): void;
 }
 
-export const RUN_LOG_LIMITS = { lines: 500, days: 90 } as const;
+/**
+ * What the run log keeps: the newest `lines` records, none older than `days`.
+ * The file may hold up to a tenth more lines between rewrites (`slack`), which
+ * no reader ever sees.
+ */
+export const RUN_LOG_LIMITS = { lines: 5000, days: 90, slack: 0.1 } as const;

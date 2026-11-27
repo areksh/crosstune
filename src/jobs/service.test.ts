@@ -24,6 +24,7 @@ function setup() {
   let file: JobsFile = { version: 2, jobs: [] };
   const states = new Map<string, JobState>();
   const runs: RunRecord[] = [];
+  const reads = { count: 0 };
   let flags: GlobalFlags = {};
   let n = 0;
   const service = jobsService({
@@ -39,11 +40,17 @@ function setup() {
       save: (id, s) => void states.set(id, s),
       remove: (id) => void states.delete(id),
     },
-    runs: { append: (r) => void runs.push(r), read: (id) => runs.filter((r) => r.jobId === id).reverse() },
+    runs: {
+      append: (r) => void runs.push(r),
+      read: (id, limit = Infinity) => {
+        reads.count += 1;
+        return runs.filter((r) => id === undefined || r.jobId === id).reverse().slice(0, limit);
+      },
+    },
     global: { load: () => flags, save: (f) => void (flags = f) },
     newId: () => `0000000${++n}`,
   });
-  return { service, states, file: () => file, runs };
+  return { service, states, file: () => file, runs, reads };
 }
 
 describe("jobsService", () => {
@@ -60,6 +67,28 @@ describe("jobsService", () => {
     const job = service.create({ ...input, id: "ffffffff", createdAt: "1999-01-01T00:00:00Z" }, NOW);
     expect(job.id).toBe("00000001");
     expect(job.createdAt).toBe(NOW.toISOString());
+  });
+
+  it("lists every job's recent runs from one read of the run log", () => {
+    const { service, runs, reads } = setup();
+    const [a, b, c] = [service.create(input, NOW), service.create({ ...input, name: "Other" }, NOW), service.create({ ...input, name: "Idle" }, NOW)];
+    const run = (jobId: string, n: number): RunRecord => {
+      const at = new Date(NOW.getTime() + n * 60_000).toISOString();
+      return { at, jobId, jobName: jobId, result: { at, status: "ok", added: n, removed: 0, dismissed: 0, notes: [] }, durationMs: 1 };
+    };
+    for (let n = 0; n < 12; n += 1) {
+      runs.push(run(a!.id, n));
+      if (n % 5 === 0) {
+        runs.push(run(b!.id, n));
+      }
+    }
+    reads.count = 0;
+    const listed = service.list();
+    expect(reads.count).toBe(1);
+    const recent = (id: string) => listed.jobs.find((view) => view.job.id === id)!.recentRuns.map((r) => r.result.added);
+    expect(recent(a!.id)).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 3, 2]);
+    expect(recent(b!.id)).toEqual([10, 5, 0]);
+    expect(recent(c!.id)).toEqual([]);
   });
 
   it("lists jobs with their state and recent runs", () => {
