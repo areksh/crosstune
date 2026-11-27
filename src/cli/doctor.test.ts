@@ -16,9 +16,38 @@ import {
   formatDoctor,
   oneLine,
   runDoctor,
+  withoutAdvice,
   type CheckResult,
   type DoctorProbes,
 } from "./doctor.js";
+
+/** Words as a POSIX shell splits them (single quotes, double quotes, backslash), without expansion. */
+function shellSplit(line: string): string[] {
+  const words: string[] = [];
+  let word: string | undefined;
+  for (let i = 0; i < line.length; i += 1) {
+    const c = line[i]!;
+    if (c === "'") {
+      const end = line.indexOf("'", i + 1);
+      word = (word ?? "") + line.slice(i + 1, end);
+      i = end;
+    } else if (c === "\\") {
+      word = (word ?? "") + line[i + 1];
+      i += 1;
+    } else if (/\s/.test(c)) {
+      if (word !== undefined) {
+        words.push(word);
+      }
+      word = undefined;
+    } else {
+      word = (word ?? "") + c;
+    }
+  }
+  if (word !== undefined) {
+    words.push(word);
+  }
+  return words;
+}
 
 const NOW = new Date("2026-11-27T12:00:00.000Z");
 const DAY = 24 * 60 * 60 * 1000;
@@ -62,21 +91,36 @@ describe("checkConfigDir", () => {
   });
   it("a folder that belongs to another user is given back with chown; one of yours with chmod", () => {
     expect(checkConfigDir({ ...base, writable: false, owner: "other" }, "linux").fix).toBe(
-      'It belongs to another user (was crosstune run with sudo?): sudo chown -R "$(id -un)" /home/x/.config/crosstune',
+      'It belongs to another user (was crosstune run with sudo?): sudo chown -R "$(id -un)" \'/home/x/.config/crosstune\'',
     );
     expect(checkConfigDir({ ...base, writable: false, owner: "you" }, "linux").fix).toBe(
-      "Make it writable by you, for example chmod 700 /home/x/.config/crosstune.",
+      "Make it writable by you, for example chmod 700 '/home/x/.config/crosstune'.",
     );
-    expect(checkConfigDir({ ...base, mode: 0o755, owner: "you" }, "linux").fix).toBe("chmod 700 /home/x/.config/crosstune");
+    expect(checkConfigDir({ ...base, mode: 0o755, owner: "you" }, "linux").fix).toBe("chmod 700 '/home/x/.config/crosstune'");
   });
   it("tells what to run when too open, and what to do when missing", () => {
-    expect(checkConfigDir({ ...base, mode: 0o755 }, "linux").fix).toBe("chmod 700 /home/x/.config/crosstune");
+    expect(checkConfigDir({ ...base, mode: 0o755 }, "linux").fix).toBe("chmod 700 '/home/x/.config/crosstune'");
     expect(checkConfigDir({ ...base, exists: false }, "linux").fix).toContain("crosstune login");
+  });
+  it("quotes a path with a space, a quote and a $ as one shell word in every command it prints", () => {
+    const odd = "/mnt/shared /home/x's $HOME/crosstune";
+    const word = "'/mnt/shared /home/x'\\''s $HOME/crosstune'";
+    expect(checkConfigDir({ ...base, path: odd, writable: false, owner: "other" }, "linux").fix).toBe(
+      `It belongs to another user (was crosstune run with sudo?): sudo chown -R "$(id -un)" ${word}`,
+    );
+    expect(checkConfigDir({ ...base, path: odd, writable: false, owner: "you" }, "linux").fix).toBe(`Make it writable by you, for example chmod 700 ${word}.`);
+    expect(checkConfigDir({ ...base, path: odd, mode: 0o755 }, "linux").fix).toBe(`chmod 700 ${word}`);
+    expect(checkConfigDir({ ...base, path: odd, mode: undefined }, "linux").fix).toBe(`chmod 700 ${word}`);
+    expect(checkFiles([{ name: "x.json", state: "unreadable", owner: "other", secret: false }], "linux", odd)[0]?.fix).toBe(
+      `It belongs to another user (was crosstune run with sudo?): sudo chown -R "$(id -un)" ${word}`,
+    );
+    // Split as a POSIX shell splits it, the path is one argument.
+    expect(shellSplit(`chmod 700 ${word}`)).toEqual(["chmod", "700", odd]);
   });
   it("without a known mode, says it could not tell who can read, and gives the chmod", () => {
     const result = checkConfigDir({ ...base, mode: undefined }, "linux");
     expect(result.detail).toBe("Could not check who can read /home/x/.config/crosstune.");
-    expect(result.fix).toBe("chmod 700 /home/x/.config/crosstune");
+    expect(result.fix).toBe("chmod 700 '/home/x/.config/crosstune'");
   });
   it("on Windows does not claim the folder is yours alone", () => {
     const result = checkConfigDir({ ...base, mode: undefined }, "win32");
@@ -125,7 +169,7 @@ describe("checkFiles", () => {
     expect(results[0]?.detail).toContain("jobs.json");
     expect(results[0]?.detail).not.toContain("\n");
     expect(results[0]?.fix).toBe("Fix jobs.json by hand, or move it aside: every managed playlist's definition is lost.");
-    expect(results[1]?.fix).toContain("chmod 600");
+    expect(results[1]?.fix).toBe("chmod 600 'tokens.json' in the config folder.");
     expect(results[1]?.detail).toContain("tokens.json");
   });
   it("never advises removing a file", () => {
@@ -153,7 +197,7 @@ describe("checkFiles", () => {
   });
   it("a file of another user's, that cannot be opened, is given back with chown", () => {
     const [result] = checkFiles([f("jobs.json", "unreadable", { problem: "cannot be read (EACCES)", owner: "other" })], "linux", "/home/x/.config/crosstune");
-    expect(result?.fix).toBe('It belongs to another user (was crosstune run with sudo?): sudo chown -R "$(id -un)" /home/x/.config/crosstune');
+    expect(result?.fix).toBe('It belongs to another user (was crosstune run with sudo?): sudo chown -R "$(id -un)" \'/home/x/.config/crosstune\'');
   });
   it("without a cost, still says to fix it by hand or move it aside", () => {
     expect(checkFiles([f("x.json", "unreadable", { problem: "p" })], "linux")[0]?.fix).toBe("Fix x.json by hand, or move it aside.");
@@ -181,8 +225,8 @@ describe("checkLocks", () => {
     ["alive, for 59 minutes", since(59 * 60_000), true, "ok", "4242"],
     ["alive, for 61 minutes", since(61 * 60_000), true, "warn", "4242"],
     ["alive, for 3 hours", since(3 * 3_600_000), true, "warn", "for 3 hours"],
-    ["alive, started at an unreadable time", { ...holder, startedAt: "junk" }, true, "ok", "4242"],
-    ["alive, started in the future", since(-3_600_000), true, "ok", "4242"],
+    ["alive, started at an unreadable time", { ...holder, startedAt: "junk" }, true, "warn", "Could not tell how long jobs.lock has been held (process 4242)."],
+    ["alive, started in the future", since(-3_600_000), true, "warn", "Could not tell how long jobs.lock has been held (process 4242)."],
     ["stopped", holder, false, "warn", "4242"],
     ["stopped, for 3 hours", since(3 * 3_600_000), false, "warn", "has stopped"],
     ["on another computer", holder, "unknown", "ok", "held on another computer"],
@@ -202,6 +246,16 @@ describe("checkLocks", () => {
   it("does not name the other computer", () => {
     const [result] = checkLocks([{ name: "jobs.lock", holder, alive: "unknown" }], NOW);
     expect(result).toEqual({ id: "lock-jobs.lock", label: "Locks", status: "ok", detail: "jobs.lock is held on another computer." });
+  });
+  it("a lock whose start cannot be told has the long-held lock's fix", () => {
+    const [result] = checkLocks([{ name: "jobs.lock", holder: { ...holder, startedAt: "junk" }, alive: true }], NOW);
+    expect(result).toEqual({
+      id: "lock-jobs.lock",
+      label: "Locks",
+      status: "warn",
+      detail: "Could not tell how long jobs.lock has been held (process 4242).",
+      fix: "If crosstune serve or run-due is stuck, stop it; the lock is released by itself.",
+    });
   });
   it("a lock held by a live process for over an hour says how long, and what to do", () => {
     const [result] = checkLocks([{ name: "jobs.lock", holder: since(2 * 3_600_000 + 60_000), alive: true }], NOW);
@@ -343,11 +397,20 @@ describe("checkPlaylists", () => {
     ],
     [["No full stop", "Second"], "warn", "No full stop (and 1 more)", "Run crosstune jobs digest, or open the Jobs page."],
   ] as const)("%j is %s", (lines, status, detail, fix) => {
-    const result = checkPlaylists([...lines]);
+    const result = checkPlaylists({ state: "read", lines: [...lines] });
     expect(result).toEqual({ id: "playlists", label: "Playlists", status, detail, ...(fix !== undefined && { fix }) });
   });
   it("shortens each line it shows to one line", () => {
-    expect(checkPlaylists(["a\nb token=abc"]).detail).toBe("a b token=...");
+    expect(checkPlaylists({ state: "read", lines: ["a\nb token=abc"] }).detail).toBe("a b token=...");
+  });
+  it("when the files the playlists are kept in cannot be read, says so in its own words", () => {
+    expect(checkPlaylists({ state: "unreadable" })).toEqual({
+      id: "playlists",
+      label: "Playlists",
+      status: "warn",
+      detail: "Could not check your playlists: a file they are kept in cannot be read.",
+      fix: "See the Kept files line above; if none is shown, run crosstune jobs list, and open the Jobs page for the linked playlists, to see which.",
+    });
   });
 });
 
@@ -444,7 +507,7 @@ function goodProbes(over: Partial<DoctorProbes> = {}): DoctorProbes {
     bundle: async () => ({ fresh: "ok" }),
     accounts: async () => [{ service: "qobuz", label: "Qobuz", status: "connected", saved: true }],
     schedule: async () => ({ scheduled: 0 }),
-    attention: async () => [],
+    attention: async () => ({ state: "read", lines: [] }),
     backupDir: async () => ({ set: false }),
     signInPort: async () => ({ port: 53683, state: "free" }),
     webFiles: async () => ({ present: true }),
@@ -505,7 +568,7 @@ describe("runDoctor", () => {
   });
 
   it("the Playlists check warns of what needs attention, and only warns", async () => {
-    const report = await runDoctor(goodProbes({ attention: async () => ["Daily has failed 3 times in a row; see crosstune for why."] }));
+    const report = await runDoctor(goodProbes({ attention: async () => ({ state: "read", lines: ["Daily has failed 3 times in a row; see crosstune for why."] }) }));
     expect(report.results.find((r) => r.id === "playlists")?.status).toBe("warn");
     expect(report.failed).toBe(0);
     expect(report.warnings).toBe(1);
@@ -523,7 +586,7 @@ describe("runDoctor", () => {
       goodProbes({ files: async () => [{ name: "jobs.json", state: "unreadable", problem: "cannot be read (EACCES)", owner: "other", secret: false }] }),
     );
     expect(report.results.find((r) => r.id === "file-jobs.json")?.fix).toBe(
-      'It belongs to another user (was crosstune run with sudo?): sudo chown -R "$(id -un)" /c',
+      'It belongs to another user (was crosstune run with sudo?): sudo chown -R "$(id -un)" \'/c\'',
     );
   });
 
@@ -609,6 +672,65 @@ describe("runDoctor", () => {
   it("a check that throws on an answer it does not know is a warn, not a throw", async () => {
     const report = await runDoctor(goodProbes({ files: async () => null as never }));
     expect(report.results.find((r) => r.id === "files")?.status).toBe("warn");
+  });
+});
+
+describe("no advice to remove a file", () => {
+  const storeError = "/home/x/.config/crosstune/links.json cannot be read (Expected property name at position 2); fix or remove it";
+  it.each([
+    [storeError, ".../links.json cannot be read (Expected property name at position 2)"],
+    ["x cannot be read; Fix or remove it.", "x cannot be read"],
+    ["x cannot be read; fix or remove it, then run it again", "x cannot be read, then run it again"],
+    ["nothing to strip", "nothing to strip"],
+  ])("withoutAdvice(%j) is %j", (text, plain) => {
+    expect(oneLine(withoutAdvice(text))).toBe(plain);
+  });
+
+  it("a probe rejecting with a store's error gives a detail without the advice", async () => {
+    const report = await runDoctor(goodProbes({ schedule: () => Promise.reject(new Error(storeError)) }));
+    const schedule = report.results.find((r) => r.id === "schedule");
+    expect(schedule?.detail).toBe("Could not check: .../links.json cannot be read (Expected property name at position 2)");
+    expect(schedule?.detail).not.toMatch(/\bremove\b/i);
+  });
+
+  const throwing = () => Promise.reject(new Error(storeError));
+  const sweep: [string, Partial<DoctorProbes>][] = [
+    ["every probe throwing a store's error", {
+      configDir: throwing, files: throwing, locks: throwing, bundle: throwing, accounts: throwing, schedule: throwing,
+      attention: throwing, backupDir: throwing, signInPort: throwing, webFiles: throwing,
+    }],
+    ["every probe answering badly", {
+      configDir: async () => ({ path: "/c d", exists: true, mode: 0o755, writable: false, owner: "you" }),
+      files: async () => [
+        { name: "jobs.json", state: "partly", problem: `job x: ${storeError}`, skipped: 1, secret: false },
+        { name: "links.json", state: "unreadable", problem: storeError, cost: "the link is lost", secret: false },
+        { name: "matches.json", state: "unreadable", problem: "cannot be read (EACCES)", owner: "other", secret: false },
+        { name: "settings.json", state: "ok", mode: 0o644, secret: true },
+      ],
+      locks: async () => [{ name: "a.lock", alive: true }, { name: "b.lock", alive: false, holder: { pid: 1, startedAt: "junk", host: "h" } }],
+      bundle: async () => ({ fresh: "failed", problem: storeError }),
+      accounts: async () => [
+        { service: "qobuz", label: "Qobuz", status: "unreachable", saved: true, problemKind: "api-response", problem: storeError },
+        { service: "tidal", label: "TIDAL", status: "unchecked", saved: true, problem: storeError },
+        { service: "spotify", label: "Spotify", status: "expired", saved: true, problem: storeError },
+      ],
+      schedule: async () => ({ scheduled: 2, lastPassAt: "junk" }),
+      attention: async () => ({ state: "read", lines: [storeError, "two"] }),
+      backupDir: async () => ({ set: true, exists: false }),
+      signInPort: async () => ({ port: 53683, state: "in-use" }),
+      webFiles: async () => ({ present: false }),
+    }],
+    ["the playlists' files unreadable, nothing connected", {
+      attention: async () => ({ state: "unreadable" }),
+      accounts: async () => [{ service: "qobuz", label: "Qobuz", status: "signed-out", saved: false }],
+    }],
+  ];
+  it.each(sweep)("%s: no detail or fix says remove", async (_name, probes) => {
+    const report = await runDoctor(goodProbes(probes));
+    for (const result of report.results) {
+      expect(result.detail).not.toMatch(/\bremove\b/i);
+      expect(result.fix ?? "").not.toMatch(/\bremove\b/i);
+    }
   });
 });
 

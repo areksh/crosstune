@@ -1587,8 +1587,9 @@ something is broken. It prints one line a check, in this order:
   this computer; a bad file is a line of its own. A file crosstune reads but
   whose entries it partly skips (a managed or linked playlist, or a setting,
   it cannot use) is a warning: the rest of it is in use. A file it cannot read
-  at all is a problem, with what moving it aside would cost; the doctor never
-  tells you to remove a file;
+  at all is a problem, with what moving it aside would cost (a managed or
+  linked playlist's state is judged as crosstune reads it, so one of the
+  wrong shape is named too); the doctor never tells you to remove a file;
 - **Locks**: a `.lock` file left by a process that has stopped is a warning
   (crosstune takes it over by itself); one held by a running process, or on
   another computer (which is not named), is fine, unless a process here has
@@ -1611,7 +1612,8 @@ something is broken. It prints one line a check, in this order:
 - **Playlists**: what a scheduled pass would tell you needs attention (a
   managed playlist failing again and again or paused, a linked playlist in
   conflict, a sign-in to renew, the backup failing), as `crosstune jobs digest`
-  lists it: the first, and how many more;
+  lists it: the first, and how many more. When a file they are kept in cannot
+  be read (the Kept files line names it), it says so instead;
 - **Backup folder**: when a scheduled backup is set, that its folder exists and
   can be written (a missing one may be on a disk that is not connected);
 - **Sign-in port**: that port 53683, where a sign-in comes back to, is free (in

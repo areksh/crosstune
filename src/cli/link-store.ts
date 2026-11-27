@@ -60,6 +60,11 @@ export function fileLinkStore(dir: string = configDir(), lockOptions: SyncLockOp
   };
 }
 
+/** Whether a parsed link state has the shape the store accepts (what `fileLinkStateStore.load` checks). */
+export function isLinkStateShape(value: unknown): value is LinkState {
+  return typeof value === "object" && value !== null && Array.isArray((value as { conflicts?: unknown }).conflicts);
+}
+
 export function fileLinkStateStore(dir: string = configDir()) {
   const pathOf = (id: string): string => {
     if (!/^[0-9a-f]{8}$/.test(id)) {
@@ -75,8 +80,8 @@ export function fileLinkStateStore(dir: string = configDir()) {
       }
       // A state that cannot be read must not be taken as a first link: that
       // would compare the copies afresh and could undo the user's removals.
-      const value = JSON.parse(text) as LinkState;
-      if (typeof value !== "object" || value === null || !Array.isArray(value.conflicts)) {
+      const value: unknown = JSON.parse(text);
+      if (!isLinkStateShape(value)) {
         throw new Error(`${pathOf(id)} cannot be read; fix or remove it`);
       }
       return { ...emptyLinkState(), ...value };

@@ -4,7 +4,7 @@
  * limit) and never throws. The real probes are elsewhere; this changes nothing.
  */
 
-import { count } from "./text.js";
+import { count, shellWord } from "./text.js";
 
 export type CheckStatus = "ok" | "warn" | "fail" | "skip";
 export interface CheckResult {
@@ -69,6 +69,8 @@ export interface AccountAnswer {
   problemKind?: string;
 }
 
+export type AttentionAnswer = { state: "read"; lines: string[] } | { state: "unreadable" };
+
 export interface DoctorProbes {
   now(): Date;
   platform: NodeJS.Platform;
@@ -79,8 +81,12 @@ export interface DoctorProbes {
   bundle(): Promise<{ cachedAt?: string; fresh: "ok" | "failed" | "skipped"; problem?: string }>;
   accounts(): Promise<AccountAnswer[]>;
   schedule(): Promise<{ scheduled: number; lastPassAt?: string }>;
-  /** The standing problems a scheduled pass would raise, one line each (as `jobs digest` lists them). */
-  attention(): Promise<string[]>;
+  /**
+   * The standing problems a scheduled pass would raise, one line each (as
+   * `jobs digest` lists them); `unreadable` when a file the playlists are kept
+   * in cannot be read, so they cannot be gathered.
+   */
+  attention(): Promise<AttentionAnswer>;
   backupDir(): Promise<{ set: boolean; exists?: boolean; writable?: boolean }>;
   signInPort(): Promise<{ port: number; state: "free" | "in-use" | "ours" | "unknown" }>;
   webFiles(): Promise<{ present: boolean }>;
@@ -149,6 +155,17 @@ export function ago(ms: number): string {
   return `${span(ms)} ago`;
 }
 
+/**
+ * A store's error without its own advice ("; fix or remove it"): the doctor's
+ * fix says what to do, and never to remove a file.
+ */
+export function withoutAdvice(text: string): string {
+  return text.replace(/;?\s*fix or remove it\.?/gi, "").trim();
+}
+
+/** A text a probe gave, as it may stand in a line: one line, its secrets hidden, no store's advice. */
+const said = (text: string, max?: number): string => oneLine(withoutAdvice(text), max);
+
 /** A sentence without its closing full stop, to go on with. */
 const open = (text: string): string => text.replace(/\.$/, "");
 
@@ -168,14 +185,14 @@ function unsure(id: string, label: string, reason: string): CheckResult {
     id,
     label,
     status: "warn",
-    detail: `Could not check: ${oneLine(reason)}`,
+    detail: `Could not check: ${said(reason)}`,
     fix: "Run crosstune doctor again; if it stays, see Troubleshooting.",
   };
 }
 
 /** The fix for a folder or file that belongs to another user. */
 function chownFix(folder: string | undefined): string {
-  return `It belongs to another user (was crosstune run with sudo?): sudo chown -R "$(id -un)" ${folder ?? "<the config folder>"}`;
+  return `It belongs to another user (was crosstune run with sudo?): sudo chown -R "$(id -un)" ${folder === undefined ? "<the config folder>" : shellWord(folder)}`;
 }
 
 const BUNDLE_FIX = "Qobuz may have changed its web player; managed playlists on Qobuz stop until crosstune is updated.";
@@ -210,17 +227,19 @@ export function checkConfigDir(answer: ConfigDirAnswer, platform: NodeJS.Platfor
   }
   // A folder of another user's (crosstune once run with sudo) is given back, not chmod-ed.
   const fixed = (fix: string): string => (answer.owner === "other" ? chownFix(answer.path) : fix);
+  // Every path in a command is one shell word, whatever characters it holds.
+  const chmod = `chmod 700 ${shellWord(answer.path)}`;
   if (!answer.writable) {
-    return { id, label, status: "fail", detail: `${answer.path} cannot be written to.`, fix: fixed(`Make it writable by you, for example chmod 700 ${answer.path}.`) };
+    return { id, label, status: "fail", detail: `${answer.path} cannot be written to.`, fix: fixed(`Make it writable by you, for example ${chmod}.`) };
   }
   if (platform === "win32") {
     return { id, label, status: "ok", detail: `${answer.path} exists and can be written.` };
   }
   if (answer.mode === undefined) {
-    return { id, label, status: "warn", detail: `Could not check who can read ${answer.path}.`, fix: fixed(`chmod 700 ${answer.path}`) };
+    return { id, label, status: "warn", detail: `Could not check who can read ${answer.path}.`, fix: fixed(chmod) };
   }
   if (opensToOthers(answer.mode, platform)) {
-    return { id, label, status: "warn", detail: `${answer.path} can be read by other people on this computer.`, fix: fixed(`chmod 700 ${answer.path}`) };
+    return { id, label, status: "warn", detail: `${answer.path} can be read by other people on this computer.`, fix: fixed(chmod) };
   }
   return { id, label, status: "ok", detail: `${answer.path} exists and is yours alone.` };
 }
@@ -235,7 +254,7 @@ export function checkFiles(answers: FileAnswer[], platform: NodeJS.Platform, fol
         id: `file-${file.name}`,
         label,
         status: "fail",
-        detail: `${file.name} cannot be read${file.problem !== undefined ? `: ${oneLine(file.problem)}` : "."}`,
+        detail: `${file.name} cannot be read${file.problem !== undefined ? `: ${said(file.problem)}` : "."}`,
         fix:
           file.owner === "other"
             ? chownFix(folder)
@@ -247,7 +266,7 @@ export function checkFiles(answers: FileAnswer[], platform: NodeJS.Platform, fol
         id: `file-${file.name}`,
         label,
         status: "warn",
-        detail: `${file.name} has ${entries} crosstune cannot use and skips${file.problem !== undefined ? `: ${open(oneLine(file.problem))}` : ""}.`,
+        detail: `${file.name} has ${entries} crosstune cannot use and skips${file.problem !== undefined ? `: ${open(said(file.problem))}` : ""}.`,
         fix: `Correct them by hand in ${file.name}; everything else in it is in use.`,
       });
     } else if (file.state === "ok" && file.secret && opensToOthers(file.mode, platform)) {
@@ -256,7 +275,7 @@ export function checkFiles(answers: FileAnswer[], platform: NodeJS.Platform, fol
         label,
         status: "warn",
         detail: `${file.name} holds secrets and can be read by other people on this computer.`,
-        fix: `chmod 600 ${file.name} in the config folder.`,
+        fix: `chmod 600 ${shellWord(file.name)} in the config folder.`,
       });
     }
   }
@@ -284,15 +303,13 @@ export function checkLocks(answers: LockAnswer[], now: Date): CheckResult[] {
     if (!alive) {
       return { id, label, status: "warn", detail: `${name} was left by a process that has stopped (process ${holder.pid}).`, fix: "Nothing to do: crosstune takes it over by itself." };
     }
+    const stuck = "If crosstune serve or run-due is stuck, stop it; the lock is released by itself.";
     const held = now.getTime() - Date.parse(holder.startedAt);
-    if (Number.isFinite(held) && held > LONG_HELD_MS) {
-      return {
-        id,
-        label,
-        status: "warn",
-        detail: `${name} has been held by process ${holder.pid} for ${span(held)}.`,
-        fix: "If crosstune serve or run-due is stuck, stop it; the lock is released by itself.",
-      };
+    if (!Number.isFinite(held) || held < 0) {
+      return { id, label, status: "warn", detail: `Could not tell how long ${name} has been held (process ${holder.pid}).`, fix: stuck };
+    }
+    if (held > LONG_HELD_MS) {
+      return { id, label, status: "warn", detail: `${name} has been held by process ${holder.pid} for ${span(held)}.`, fix: stuck };
     }
     return { id, label, status: "ok", detail: `${name} is held by a running process (process ${holder.pid}).` };
   });
@@ -321,7 +338,7 @@ export function checkBundle(
         id,
         label,
         status: "fail",
-        detail: `It could not be read${answer.problem !== undefined ? `: ${oneLine(answer.problem)}` : "."}`,
+        detail: `It could not be read${answer.problem !== undefined ? `: ${said(answer.problem)}` : "."}`,
         fix: BUNDLE_FIX,
       };
     default:
@@ -389,7 +406,7 @@ function unreachable(account: AccountLike): { detail: string; fix: string } {
       return { detail: "It could not be reached.", fix: "Check your connection, then run crosstune doctor again." };
     default:
       return {
-        detail: `It answered with a problem${account.problem !== undefined ? `: ${open(oneLine(account.problem))}` : ""}.`,
+        detail: `It answered with a problem${account.problem !== undefined ? `: ${open(said(account.problem))}` : ""}.`,
         fix: "Try again later; if it stays, see Troubleshooting in the README.",
       };
   }
@@ -430,14 +447,24 @@ export function checkSchedule(answer: { scheduled: number; lastPassAt?: string }
   return { id, label, status: "ok", detail: `The last scheduled pass ran ${ago(age)}.` };
 }
 
-export function checkPlaylists(lines: readonly string[]): CheckResult {
+export function checkPlaylists(answer: AttentionAnswer): CheckResult {
   const id = "playlists";
   const label = "Playlists";
+  if (answer.state !== "read") {
+    return {
+      id,
+      label,
+      status: "warn",
+      detail: "Could not check your playlists: a file they are kept in cannot be read.",
+      fix: "See the Kept files line above; if none is shown, run crosstune jobs list, and open the Jobs page for the linked playlists, to see which.",
+    };
+  }
+  const { lines } = answer;
   const [first] = lines;
   if (first === undefined) {
     return { id, label, status: "ok", detail: "Nothing needs attention." };
   }
-  const line = oneLine(first);
+  const line = said(first);
   const more = lines.length - 1;
   const ends = line.endsWith(".") ? "." : "";
   return {

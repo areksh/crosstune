@@ -93,7 +93,7 @@ function seedEverything(): void {
   put("accounts.json", '{"version":1,"accounts":{},"clientIds":{}}');
   put("settings.json", '{"version":1}');
   put("jobs.json", '{"version":3,"jobs":[]}');
-  put("jobs-state/0000abcd.json", "{}");
+  put("jobs-state/0000abcd.json", JSON.stringify(emptyJobState()));
   put("jobs-global.json", "{}");
   put("jobs-runs.jsonl", '{"at":"2026-01-01T00:00:00Z"}\n');
   put("links.json", '{"version":1,"links":[]}');
@@ -133,6 +133,12 @@ describe("judgeFile", () => {
     ["history.jsonl", "", "ok"],
     ["history.jsonl", '{"a":1}\nnot json\n{"b":2}\n', "ok"],
     ["history.jsonl", "nothing\nparses\n", "unreadable"],
+    ["jobs-state/0000abcd.json", "{}", "unreadable"],
+    ["jobs-state/0000abcd.json", '{"version":3}', "ok"],
+    ["jobs-state/0000abcd.json", '{"version":3,"consecutiveFailures":"x"}', "unreadable"],
+    ["links-state/0000abcd.json", "{}", "unreadable"],
+    ["links-state/0000abcd.json", '{"conflicts":{}}', "unreadable"],
+    ["links-state/0000abcd.json", '{"conflicts":[]}', "ok"],
   ])("%s holding %j is %s", (name, text, state) => {
     expect(judgeFile(name, text).state).toBe(state);
   });
@@ -196,9 +202,25 @@ describe("the files probe", () => {
     }
   });
 
+  it("calls a job's or a link's state of the wrong shape unreadable, with its cost, quoting nothing of it", async () => {
+    put("jobs-state/0000abcd.json", '{"version":"sekret-value"}');
+    put("links-state/0000abcd.json", '{"sekret":"value"}');
+    const files = await realProbes(deps()).files();
+    expect(files.find((f) => f.name === "jobs-state/0000abcd.json")).toMatchObject({
+      state: "unreadable",
+      problem: "it does not hold a managed playlist's state",
+      cost: "that playlist forgets what it added and what you removed",
+    });
+    expect(files.find((f) => f.name === "links-state/0000abcd.json")).toMatchObject({
+      state: "unreadable",
+      problem: "it does not hold a linked playlist's state",
+      cost: "the link forgets what both sides held, and may put back songs you removed",
+    });
+  });
+
   it("covers the files kept in sub-folders", async () => {
     put("sessions/spotify.json", "{ no");
-    put("jobs-state/0000abcd.json", "{}");
+    put("jobs-state/0000abcd.json", JSON.stringify(emptyJobState()));
     const files = await realProbes(deps()).files();
     expect(files.find((f) => f.name === "sessions/spotify.json")).toMatchObject({ state: "unreadable", secret: true });
     expect(files.find((f) => f.name === "jobs-state/0000abcd.json")).toMatchObject({ state: "ok" });
@@ -394,12 +416,12 @@ describe("the accounts probe", () => {
 
 describe("the attention probe", () => {
   it("is empty when nothing needs attention", async () => {
-    expect(await realProbes(deps()).attention()).toEqual([]);
+    expect(await realProbes(deps()).attention()).toEqual({ state: "read", lines: [] });
   });
   it("lists what a pass would raise, as jobs digest lists it, each line through oneLine", async () => {
     seedPlaylists();
-    const lines = await realProbes(deps()).attention();
-    expect(lines).toEqual([
+    const answer = await realProbes(deps()).attention();
+    expect(answer.state === "read" && answer.lines).toEqual([
       "Fresh has failed 3 times in a row; see crosstune for why.",
       "Both ways: its copies disagree. Nothing is written until you settle it in crosstune.",
     ]);
@@ -407,13 +429,44 @@ describe("the attention probe", () => {
   it("hides a secret in a playlist's name", async () => {
     put("jobs.json", JSON.stringify({ version: 3, jobs: [{ ...VALID_JOB, name: "Mix token=hunter2" }] }));
     put(`jobs-state/${VALID_JOB.id}.json`, JSON.stringify({ ...emptyJobState(), consecutiveFailures: 3 }));
-    const [line] = await realProbes(deps()).attention();
+    const answer = await realProbes(deps()).attention();
+    const line = answer.state === "read" ? answer.lines[0] : undefined;
     expect(line).toContain("token=...");
     expect(line).not.toContain("hunter2");
   });
-  it("throws when the links cannot be read (its check says it could not check)", async () => {
-    put("links.json", "{ broken");
-    await expect(realProbes(deps()).attention()).rejects.toThrow();
+  it.each([
+    ["links.json", "{ broken"],
+    ["links-state/0000abcd.json", "{}"],
+    ["jobs.json", '{"version":99,"jobs":[]}'],
+  ])("says unreadable when %s cannot be read as it must be", async (name, text) => {
+    put("links.json", JSON.stringify({ version: 1, links: [VALID_LINK] }));
+    put(name, text);
+    expect(await realProbes(deps()).attention()).toEqual(
+      name === "jobs.json" ? { state: "read", lines: [] } : { state: "unreadable" },
+    );
+  });
+});
+
+describe("no advice to remove a file, over real files", () => {
+  it.each([
+    ["an unparseable links.json", () => put("links.json", "{ broken")],
+    ["a link state of the wrong shape", () => {
+      put("links.json", JSON.stringify({ version: 1, links: [VALID_LINK] }));
+      put(`links-state/${VALID_LINK.id}.json`, "{}");
+    }],
+    ["a job state of the wrong shape", () => {
+      put("jobs.json", JSON.stringify({ version: 3, jobs: [VALID_JOB] }));
+      put(`jobs-state/${VALID_JOB.id}.json`, "{}");
+    }],
+    ["a links.json of the wrong shape", () => put("links.json", '{"links": 5}')],
+  ])("%s: the Kept files line names it, and no line says remove", async (_name, seed) => {
+    seed();
+    const report = await runDoctor(realProbes(deps()));
+    expect(report.results.some((r) => r.id.startsWith("file-") && r.status === "fail")).toBe(true);
+    for (const result of report.results) {
+      expect(result.detail).not.toMatch(/\bremove\b/i);
+      expect(result.fix ?? "").not.toMatch(/\bremove\b/i);
+    }
   });
 });
 

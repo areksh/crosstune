@@ -23,11 +23,12 @@ import type { Accounts } from "../accounts/accounts.js";
 import { readBackupConfig } from "../backup/model.js";
 import { fetchBundleTokens } from "../services/qobuz/bundle.js";
 import { hasSavedSignIn } from "./account-store.js";
-import { oneLine, type AccountAnswer, type DoctorProbes, type FileAnswer, type Owner } from "./doctor.js";
+import { parseJobState } from "../jobs/model.js";
+import { oneLine, withoutAdvice, type AccountAnswer, type DoctorProbes, type FileAnswer, type Owner } from "./doctor.js";
 import { processIsAlive, readLock } from "./file-lock.js";
 import { fileJobStore } from "./job-store.js";
 import { fileLastPass } from "./last-pass-store.js";
-import { fileLinkStore } from "./link-store.js";
+import { fileLinkStore, isLinkStateShape } from "./link-store.js";
 import { linksOnDisk, standingAttention } from "./pass-facts.js";
 import { fileSettings } from "./settings-store.js";
 import { DEFAULT_SIGN_IN_PORT } from "./sign-in-listener.js";
@@ -78,8 +79,9 @@ export type FileJudgement = { state: "ok" } | { state: "unreadable"; problem: st
 /**
  * Whether a kept file's content is sound, judged by parsing it as its format
  * requires (not by its store's forgiving reader). A JSON file must be an
- * object; a JSON-lines file is unreadable only when it is not empty and no
- * line parses. The problem never quotes the content.
+ * object; a job's or a link's state must also have the shape its store's
+ * loader accepts (the same validation); a JSON-lines file is unreadable only
+ * when it is not empty and no line parses. The problem never quotes the content.
  */
 export function judgeFile(name: string, text: string): FileJudgement {
   const kind = KEPT_FILES.find((file) => file.name === name)?.kind ?? "json-object";
@@ -89,13 +91,30 @@ export function judgeFile(name: string, text: string): FileJudgement {
   }
   try {
     const value: unknown = JSON.parse(text);
-    return typeof value === "object" && value !== null && !Array.isArray(value)
-      ? { state: "ok" }
-      : { state: "unreadable", problem: "it does not hold a JSON object" };
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      return { state: "unreadable", problem: "it does not hold a JSON object" };
+    }
+    return stateShape(name, value);
   } catch (error) {
     const at = /position (\d+)/.exec(error instanceof Error ? error.message : "")?.[1];
     return { state: "unreadable", problem: `not valid JSON${at === undefined ? "" : ` (at position ${at})`}` };
   }
+}
+
+/** A job's or a link's state judged as its store's loader judges it; any other file is ok here. */
+function stateShape(name: string, value: object): FileJudgement {
+  if (name.startsWith("jobs-state/")) {
+    try {
+      parseJobState(value);
+      return { state: "ok" };
+    } catch {
+      return { state: "unreadable", problem: "it does not hold a managed playlist's state" };
+    }
+  }
+  if (name.startsWith("links-state/") && !isLinkStateShape(value)) {
+    return { state: "unreadable", problem: "it does not hold a linked playlist's state" };
+  }
+  return { state: "ok" };
 }
 
 function parses(line: string): boolean {
@@ -152,10 +171,6 @@ function canAccess(path: string, mode: number): boolean {
   }
 }
 
-/** An error's message, without the stores' own advice to remove the file (the doctor's fix says what to do). */
-function withoutAdvice(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error)).replace(/;\s*fix or remove it\.?$/, "");
-}
 
 /** What a strict reader says of a file its judgement found sound: entries it skips, or that it cannot read it at all. */
 type StrictReading = { skipped: number; reason: string } | { unreadable: string } | undefined;
@@ -174,7 +189,7 @@ function strictReading(dir: string, name: string): StrictReading {
     }
     return undefined;
   } catch (error) {
-    return { unreadable: withoutAdvice(error) };
+    return { unreadable: withoutAdvice(error instanceof Error ? error.message : String(error)) };
   }
 }
 
@@ -326,7 +341,16 @@ export function realProbes(deps: ProbeDeps): DoctorProbes {
     },
 
     // As `jobs digest` gathers them, from the files alone: no pass, no lock, no write, nothing sent.
-    attention: async () => standingAttention(dir, deps.accounts, linksOnDisk(dir)).map((line) => oneLine(line)),
+    // A file they are kept in that cannot be read (the Kept files check names it) is its own answer.
+    attention: async () => {
+      let lines: string[];
+      try {
+        lines = standingAttention(dir, deps.accounts, linksOnDisk(dir));
+      } catch {
+        return { state: "unreadable" as const };
+      }
+      return { state: "read" as const, lines: lines.map((line) => oneLine(line)) };
+    },
 
     schedule: async () => {
       const managed = guarded(0, () => fileJobStore(dir).load().file.jobs.filter((job) => job.enabled).length);
