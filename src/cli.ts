@@ -73,6 +73,18 @@
  *       whose songs were removed also go on your never-list (a /pattern/
  *       line as that pattern).
  *
+ *   crosstune notify
+ *   crosstune notify add ntfy|gotify|discord|webhook <address> [--token <t>] [--header "Name: value"]...
+ *   crosstune notify add desktop
+ *   crosstune notify remove <id>
+ *   crosstune notify events changes|failures|sign-in|conflicts on|off
+ *   crosstune notify test [<id>]
+ *       Where run-due and serve tell you what a pass did (playlists that
+ *       changed, jobs that keep failing, a sign-in needed, linked playlists in
+ *       conflict). Only scheduled passes notify; an address or token is never
+ *       shown again after it is added. `jobs create ... --notify
+ *       failures|off` quiets one managed playlist.
+ *
  *   crosstune settings
  *   crosstune settings never add|remove [--artist | --track | --album] <term>...
  *   crosstune settings never clear
@@ -198,6 +210,7 @@
  */
 
 import { shortId, tagId, type ArtistId, type PlaylistId, type UserId } from "./services/ids.js";
+import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -219,6 +232,7 @@ import {
   parseServeArgs,
   parseNewReleasesArgs,
   parsePlaylistArgs,
+  parseNotifyArgs,
   parseSettingsArgs,
   parseSimilarArgs,
   parseStatsArgs,
@@ -233,6 +247,7 @@ import {
   type ImportTargetArg,
   type UndoArgs,
   type JobsArgs,
+  type NotifyArgs,
   type SettingsArgs,
 } from "./cli/args.js";
 import { clearCredentials } from "./cli/bundle-store.js";
@@ -257,10 +272,11 @@ import {
   formatRunSummary,
   formatSuggestions,
 } from "./jobs/format.js";
-import { emptyJobState, validateJob, type Job } from "./jobs/model.js";
+import { emptyJobState, validateJob, type Job, type JobNotify } from "./jobs/model.js";
 import { runPass } from "./jobs/refresh.js";
 import type { ManagedNever } from "./jobs/recipes/common.js";
-import { acceptNow, runDue, type RunDueDeps } from "./jobs/run-due.js";
+import { acceptNow, runDue, type JobRunReport, type RunDueDeps, type RunSummary } from "./jobs/run-due.js";
+import { randomBytes } from "node:crypto";
 import { scheduleSnippet } from "./jobs/schedule-print.js";
 import { jobsService, type JobsService } from "./jobs/service.js";
 import { openInBrowser } from "./cli/open-browser.js";
@@ -419,6 +435,23 @@ import { fileAccountStore, fileTokenVault, hasSavedSignIn, removeTokens } from "
 import { fileLinkStateStore, fileLinkStore } from "./cli/link-store.js";
 import { fileMatches } from "./cli/match-store.js";
 import { fileSettings } from "./cli/settings-store.js";
+import { fileNotify, fileNotifyState } from "./cli/notify-store.js";
+import { TEST_MESSAGE } from "./notify/message.js";
+import {
+  addChannel,
+  channelName,
+  DEFAULT_NOTIFY,
+  EVENT_NAMES,
+  publicNotify,
+  removeChannel,
+  setEvents,
+  type Channel,
+  type EventName,
+  type PublicChannel,
+} from "./notify/model.js";
+import { notifyAfterPass, type NotifyDeps } from "./notify/pass.js";
+import { send, type SendDeps } from "./notify/send.js";
+import type { PassFacts } from "./notify/notices.js";
 import type { LinkConnect } from "./sync/runner.js";
 import { linksService, type LinksService } from "./sync/service.js";
 import { qobuzConnector } from "./cli/qobuz-connector.js";
@@ -586,6 +619,13 @@ async function main(): Promise<void> {
   // `settings` only reads and writes the settings file.
   if (command === "settings") {
     runSettings(parseSettingsArgs(args.slice(1)));
+    output.flush();
+    return;
+  }
+
+  // `notify` only reads and writes the settings file (and sends a test).
+  if (command === "notify") {
+    await runNotify(parseNotifyArgs(args.slice(1)));
     output.flush();
     return;
   }
@@ -1164,10 +1204,10 @@ function errorMessage(error: unknown): string {
 /** Executor for `run-due`: run the jobs and links that are due, then exit. */
 async function runDueCommand(journal: Journal, dryRun: boolean): Promise<void> {
   const connections = openConnections(journal);
-  const summary = await runDue(jobRunnerDeps(journal, connectThrough(connections)), new Date(), { dryRun });
-  if (!dryRun) {
-    await runLinksNow(openLinks(journal, connections));
-  }
+  const deps = jobRunnerDeps(journal, connectThrough(connections));
+  const summary = dryRun
+    ? await runDue(deps, new Date(), { dryRun })
+    : await runScheduledPass(deps, openLinks(journal, connections), connections.accounts, {});
   output.set("summary", summary);
   logger.info(`${new Date().toISOString()} ${formatRunSummary(summary)}`);
   for (const bad of summary.invalid) {
@@ -1371,11 +1411,14 @@ async function runServe(options: { open: boolean; port?: number }): Promise<void
     }
     running = true;
     try {
-      const summary = await runDue(deps, new Date());
-      if (summary.status !== "nothing-due") {
-        logger.info(`${new Date().toISOString()} ${formatRunSummary(summary)}`);
-      }
-      await runLinksNow(links, { exitCode: false });
+      await runScheduledPass(deps, links, connections.accounts, {
+        exitCode: false,
+        afterJobs: (summary) => {
+          if (summary.status !== "nothing-due") {
+            logger.info(`${new Date().toISOString()} ${formatRunSummary(summary)}`);
+          }
+        },
+      });
     } catch (error) {
       logger.warn(`job run failed: ${errorMessage(error)}`);
     } finally {
@@ -1432,8 +1475,15 @@ function linkConnect(connections: Connections): LinkConnect {
   };
 }
 
+/** What a run of the due links did, for whoever wants to tell of it. */
+interface LinksRun {
+  reports: JobRunReport[];
+  blocked: { service: ServiceName; message: string }[];
+}
+
 /** Sync the links that are due; conflicts are reported and leave a non-zero exit. */
-async function runLinksNow(links: LinksService, options: { all?: boolean; exitCode?: boolean } = {}): Promise<void> {
+async function runLinksNow(links: LinksService, options: { all?: boolean; exitCode?: boolean } = {}): Promise<LinksRun> {
+  const ran: LinksRun = { reports: [], blocked: [] };
   for (const view of links.list().links) {
     const due =
       view.link.enabled &&
@@ -1444,10 +1494,12 @@ async function runLinksNow(links: LinksService, options: { all?: boolean; exitCo
     }
     try {
       const summary = await links.run(view.link.id);
+      ran.reports.push(...summary.reports);
       for (const report of summary.reports) {
         logger.info(`${new Date().toISOString()} ${report.name}: ${describeResult(report.result)}`);
       }
       if (summary.blocked !== undefined) {
+        ran.blocked.push(summary.blocked);
         logger.warn(`${labelOf(summary.blocked.service)}: ${summary.blocked.message}`);
       }
     } catch (error) {
@@ -1461,6 +1513,167 @@ async function runLinksNow(links: LinksService, options: { all?: boolean; exitCo
   // A run of `run-due` or `sync` that leaves a conflict says so in its exit code.
   if (conflicts.length > 0 && options.exitCode !== false) {
     process.exitCode = process.exitCode === undefined || process.exitCode === 0 ? EXIT_CONFLICT : process.exitCode;
+  }
+  return ran;
+}
+
+/**
+ * A scheduled pass, for `run-due` and the `serve` ticker: the jobs that are
+ * due, then the links that are due, then what there is to tell the channels.
+ */
+async function runScheduledPass(
+  deps: RunDueDeps,
+  links: LinksService,
+  accounts: Accounts,
+  options: { exitCode?: boolean; afterJobs?: (summary: RunSummary) => void },
+): Promise<RunSummary> {
+  const summary = await runDue(deps, new Date());
+  options.afterJobs?.(summary);
+  const linksRun = await runLinksNow(links, options.exitCode === false ? { exitCode: false } : {});
+  await notifyAfterPass(passFacts(summary, linksRun, links, accounts), notifyDeps());
+  return summary;
+}
+
+/** What the pass did and what stands, read after it, for `noticesOf`. */
+function passFacts(jobs: RunSummary, linksRun: LinksRun, links: LinksService, accounts: Accounts): PassFacts {
+  const dir = configDir();
+  const jobInfo = new Map<string, { name: string; notify?: JobNotify; failures: number }>();
+  try {
+    const states = fileJobStateStore(dir);
+    for (const job of fileJobStore(dir).load().file.jobs) {
+      let failures = 0;
+      try {
+        failures = states.load(job.id).consecutiveFailures;
+      } catch {
+        // An unreadable state counts as no failures.
+      }
+      jobInfo.set(job.id, { name: job.name, ...(job.notify !== undefined && { notify: job.notify }), failures });
+    }
+  } catch {
+    // An unreadable jobs file: nothing to say about jobs that ran.
+  }
+  return {
+    jobs,
+    jobInfo,
+    links: {
+      reports: linksRun.reports,
+      all: links.list().links.map(({ link, state }) => ({
+        id: link.id,
+        name: link.name,
+        failures: state.consecutiveFailures ?? 0,
+        inConflict: state.conflicts.length > 0,
+      })),
+      blocked: linksRun.blocked,
+    },
+    flags: fileGlobalStore(dir).load(),
+    accounts: accounts.view().map(({ service, endsSoon, endsAt }) => ({ service, endsSoon, ...(endsAt !== undefined && { endsAt }) })),
+  };
+}
+
+/** The real fetch and command runner: no shell, and a notifier that hangs is killed after 10 seconds. */
+function realSendDeps(): SendDeps {
+  return {
+    fetch: (url, init) => globalThis.fetch(url, init),
+    run: (command, args) =>
+      new Promise<void>((resolve, reject) => {
+        execFile(command, [...args], { timeout: 10_000, killSignal: "SIGKILL" }, (error) => (error === null ? resolve() : reject(error)));
+      }),
+    platform: process.platform,
+  };
+}
+
+function notifyDeps(): NotifyDeps {
+  const dir = configDir();
+  const store = fileNotify(dir);
+  return {
+    config: () => store.read(),
+    state: fileNotifyState(dir),
+    send: (channels, message) => send(channels, message, realSendDeps()),
+    now: () => new Date(),
+    warn: (line) => logger.warn(line),
+  };
+}
+
+const EVENT_WORDS: Record<EventName, string> = { changes: "changes", failures: "failures", signIn: "sign-in", conflicts: "conflicts" };
+
+/** A channel as it may be shown: its type, host and id, never its address. */
+function channelLabel(channel: Channel): string {
+  return channelName(publicNotify({ channels: [channel], events: DEFAULT_NOTIFY.events }).channels[0] as PublicChannel);
+}
+
+/** `notify`: show the channels, add or remove one, switch events, or send a test. */
+async function runNotify(args: NotifyArgs): Promise<void> {
+  const store = fileNotify();
+  if (args.action === "show") {
+    const { config, problems } = store.read();
+    const view = publicNotify(config);
+    output.set("notify", view);
+    output.set("problems", problems);
+    for (const problem of problems) {
+      logger.warn(problem);
+    }
+    if (view.channels.length === 0) {
+      logger.info("No channels yet. Add one with: crosstune notify add ...");
+    }
+    for (const channel of view.channels) {
+      const extras = [
+        ...(channel.hasToken === true ? ["token set"] : []),
+        ...(channel.headerNames !== undefined ? [`headers: ${channel.headerNames.join(", ")}`] : []),
+      ];
+      logger.info(`Channel ${channelName(channel)}${extras.length > 0 ? `; ${extras.join("; ")}` : ""}`);
+    }
+    for (const event of EVENT_NAMES) {
+      logger.info(`Notifications of ${EVENT_WORDS[event]}: ${onOff(view.events[event])}`);
+    }
+    return;
+  }
+  if (args.action === "add") {
+    const config = store.update((current) => addChannel(current, args.channel, () => randomBytes(4).toString("hex")));
+    const added = config.channels[config.channels.length - 1] as Channel;
+    output.set("added", publicNotify({ channels: [added], events: config.events }).channels[0]);
+    logger.info(`Added ${channelLabel(added)}.`);
+    return;
+  }
+  if (args.action === "remove") {
+    let removed: Channel | undefined;
+    store.update((current) => {
+      removed = current.channels.find((channel) => channel.id === args.id);
+      return removeChannel(current, args.id);
+    });
+    output.set("removed", args.id);
+    logger.info(`Removed ${channelLabel(removed as Channel)}.`);
+    return;
+  }
+  if (args.action === "events") {
+    store.update((current) => setEvents(current, args.change));
+    for (const [event, on] of Object.entries(args.change) as [EventName, boolean][]) {
+      output.set(event, on);
+      logger.info(`Notifications of ${EVENT_WORDS[event]}: ${onOff(on)}.`);
+    }
+    return;
+  }
+  const { config } = store.read();
+  const channels = args.id === undefined ? config.channels : config.channels.filter((channel) => channel.id === args.id);
+  if (args.id !== undefined && channels.length === 0) {
+    throw new Error(`No channel ${args.id}`);
+  }
+  if (channels.length === 0) {
+    logger.info("No channels yet. Add one with: crosstune notify add ...");
+    return;
+  }
+  const results = await send(channels, TEST_MESSAGE, realSendDeps());
+  output.set("results", results);
+  for (const result of results) {
+    logger.info(
+      result.skipped === true
+        ? `${result.name}: skipped (no desktop notifications on this system)`
+        : result.ok
+          ? `${result.name}: sent`
+          : `${result.name}: failed (${result.error ?? "failed"})`,
+    );
+  }
+  if (results.some((result) => !result.ok)) {
+    process.exitCode = 1;
   }
 }
 
@@ -2861,6 +3074,12 @@ function printUsage(): void {
       "  crosstune logout",
       "  crosstune login [tidal|spotify] [--client-id <id>] [--print-url]",
       "  crosstune accounts",
+      "  crosstune notify",
+      '  crosstune notify add ntfy|gotify|discord|webhook <address> [--token <t>] [--header "Name: value"]...',
+      "  crosstune notify add desktop",
+      "  crosstune notify remove <id>",
+      "  crosstune notify events changes|failures|sign-in|conflicts on|off",
+      "  crosstune notify test [<id>]",
       "  crosstune settings",
       "  crosstune settings never add|remove [--artist | --track | --album] <term>...",
       "  crosstune settings never clear",
@@ -2895,7 +3114,7 @@ function printUsage(): void {
       '  crosstune jobs create smart <playlist|favourites>... --name "<name>" [--hires|--cd] [--decades 1990s,2000s] [--genres jazz,soul] [--favourited-within DAYS] [--min-length M:SS] [--max-length M:SS] [--order as-listed|newest-favourited|newest-release|by-artist|shuffle|spread] [--never-list apply|ignore] [shared options]',
       '  crosstune jobs create discovery ("Artist" ... | --favourites | --playlist <id>) --name "<name>" [--similar N] [--artists-per-rotation M] [--tracks-per-artist K] [--rotation day|week] [--avoid-repeats N] [--keep-favourite-tracks] [--never-list apply|ignore] [shared options]',
       "  crosstune jobs create tidy <playlist|favourites> (--dedupe | --upgrade | --repair)... [shared options]",
-      "    shared options: [--into <playlist>] [--edits respect|mirror] [--every hour|day|week] [--at HH:MM] [--weekday mon..sun] [--dedupe[=every-pass|weekly|monthly]] [--upgrade[=...]] [--repair[=...]] [--repair-remove] [--dedupe-keep <chain>] [--suggest] [--max-tracks N] [--fit <minutes>] [--public] [--apply]",
+      "    shared options: [--into <playlist>] [--edits respect|mirror] [--every hour|day|week] [--at HH:MM] [--weekday mon..sun] [--dedupe[=every-pass|weekly|monthly]] [--upgrade[=...]] [--repair[=...]] [--repair-remove] [--dedupe-keep <chain>] [--suggest] [--max-tracks N] [--fit <minutes>] [--public] [--notify changes|failures|off] [--apply]",
       "  crosstune run-due [--dry-run]",
       "  crosstune serve [--no-open] [--port N]",
       "  crosstune schedule print (--cron | --systemd | --launchd | --windows)",

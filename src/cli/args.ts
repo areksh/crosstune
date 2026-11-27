@@ -63,7 +63,8 @@ import {
   type WordPlaySource,
 } from "../features/word-play.js";
 import type { ReleaseType } from "../services/model.js";
-import { NEVER_CHOICES, SMART_ORDERS, type NeverChoice, type Schedule, type Shape } from "../jobs/model.js";
+import type { EventName } from "../notify/model.js";
+import { JOB_NOTIFY, NEVER_CHOICES, SMART_ORDERS, type JobNotify, type NeverChoice, type Schedule, type Shape } from "../jobs/model.js";
 import type { ScheduleTarget } from "../jobs/schedule-print.js";
 import { DEFAULT_LOG_LEVEL, parseLogLevel, type LogLevel } from "./logger.js";
 
@@ -1904,6 +1905,115 @@ export function parseSettingsArgs(argv: readonly string[]): SettingsArgs {
   }
 }
 
+/** What the `notify` command was asked to do. */
+export type NotifyArgs =
+  | { action: "show" }
+  | { action: "add"; channel: Record<string, unknown> }
+  | { action: "remove"; id: string }
+  | { action: "events"; change: Partial<Record<EventName, boolean>> }
+  | { action: "test"; id?: string };
+
+const EVENT_WORDS: Record<string, EventName> = {
+  changes: "changes",
+  failures: "failures",
+  "sign-in": "signIn",
+  conflicts: "conflicts",
+};
+
+/**
+ * Parse the arguments for the `notify` command: nothing (show), `add ntfy |
+ * gotify | discord | webhook <address> | desktop` (with `--token`, and
+ * `--header "Name: value"` for a webhook), `remove <id>`, `events <changes |
+ * failures | sign-in | conflicts> on|off` and `test [<id>]`. Whether an
+ * address or token is acceptable is for `addChannel` to say, not this.
+ *
+ * @throws {Error} on an unknown action or a missing or malformed value.
+ */
+export function parseNotifyArgs(argv: readonly string[]): NotifyArgs {
+  const [action, ...rest] = argv;
+  switch (action) {
+    case undefined:
+      return { action: "show" };
+    case "add": {
+      const [type, ...args] = rest;
+      if (type !== "ntfy" && type !== "gotify" && type !== "discord" && type !== "webhook" && type !== "desktop") {
+        throw new Error("Use notify add ntfy, gotify, discord, webhook or desktop");
+      }
+      const channel: Record<string, unknown> = { type };
+      const headers: Record<string, string> = {};
+      let url: string | undefined;
+      for (let i = 0; i < args.length; i += 1) {
+        const arg = args[i] ?? "";
+        if (arg === "--token" || arg === "--header") {
+          const given = args[i + 1];
+          i += 1;
+          if (given === undefined) {
+            throw new Error(`${arg} requires a value`);
+          }
+          if (arg === "--token") {
+            if (type !== "ntfy" && type !== "gotify") {
+              throw new Error("--token applies to ntfy and gotify");
+            }
+            channel["token"] = given;
+          } else {
+            const colon = given.indexOf(":");
+            if (type !== "webhook") {
+              throw new Error("--header applies to webhook");
+            }
+            if (colon <= 0) {
+              throw new Error('--header takes "Name: value"');
+            }
+            headers[given.slice(0, colon).trim()] = given.slice(colon + 1).trim();
+          }
+        } else if (arg.startsWith("--")) {
+          throw new Error(`Unknown argument: ${arg}`);
+        } else if (url === undefined && type !== "desktop") {
+          url = arg;
+        } else {
+          throw new Error("notify add takes one address");
+        }
+      }
+      if (type !== "desktop") {
+        if (url === undefined) {
+          throw new Error(`notify add ${type} needs an address`);
+        }
+        channel["url"] = url;
+      }
+      if (Object.keys(headers).length > 0) {
+        channel["headers"] = headers;
+      }
+      return { action: "add", channel };
+    }
+    case "remove": {
+      const [id, ...extra] = rest;
+      if (id === undefined || extra.length > 0) {
+        throw new Error("notify remove takes one channel id");
+      }
+      return { action: "remove", id };
+    }
+    case "events": {
+      const [name, value, ...extra] = rest;
+      const event = name === undefined ? undefined : EVENT_WORDS[name];
+      if (event === undefined) {
+        throw new Error("notify events takes changes, failures, sign-in or conflicts, then on or off");
+      }
+      if ((value !== "on" && value !== "off") || extra.length > 0) {
+        throw new Error(`notify events ${name} takes on or off`);
+      }
+      return { action: "events", change: { [event]: value === "on" } };
+    }
+    case "test": {
+      const [id, ...extra] = rest;
+      if (extra.length > 0) {
+        throw new Error("notify test takes at most one channel id");
+      }
+      return id === undefined ? { action: "test" } : { action: "test", id };
+    }
+    default:
+      throw new Error(`Unknown notify action: ${action}`);
+  }
+}
+
 export interface HistoryArgs {
   /** How many entries to list, newest first. */
   limit: number;
@@ -2216,6 +2326,7 @@ export function parseJobCreate(argv: readonly string[]): JobCreateArgs {
   let smartOrder: string | undefined;
   let archive = false;
   let neverChoice: NeverChoice | undefined;
+  let notify: JobNotify | undefined;
   let minLength: number | undefined;
   let maxLength: number | undefined;
   const filter = new FilterFlags(false, false);
@@ -2411,6 +2522,11 @@ export function parseJobCreate(argv: readonly string[]): JobCreateArgs {
         neverChoice = given as NeverChoice;
         break;
       }
+      case "--notify": {
+        const given = oneOfFlag("--notify", takesValue(), ["changes", ...JOB_NOTIFY] as const);
+        notify = given === "changes" ? undefined : given;
+        break;
+      }
       case "--apply":
         apply = true;
         break;
@@ -2552,6 +2668,7 @@ export function parseJobCreate(argv: readonly string[]): JobCreateArgs {
       edits,
       schedule,
       tidy,
+      ...(notify !== undefined && { notify }),
       ...(source !== undefined && { source }),
       ...(Object.keys(shape).length > 0 && { shape }),
     },

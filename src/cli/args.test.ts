@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { qid } from "../services/ids.test-support.js";
 import {
   parseJobsArgs,
+  parseNotifyArgs,
   parseLoginArgs,
   parseCopyArgs,
   parseRunDueArgs,
@@ -1518,5 +1519,51 @@ describe("parseRemoveArtistsArgs --never", () => {
   it("is false by default and true when given", () => {
     expect(parseRemoveArtistsArgs(["--all-playlists", "A"]).never).toBe(false);
     expect(parseRemoveArtistsArgs(["--all-playlists", "A", "--never"]).never).toBe(true);
+  });
+});
+
+describe("parseNotifyArgs", () => {
+  it.each([
+    [[], { action: "show" }],
+    [["add", "ntfy", "https://ntfy.sh/t", "--token", "tk"], { action: "add", channel: { type: "ntfy", url: "https://ntfy.sh/t", token: "tk" } }],
+    [["add", "gotify", "http://nas:8080", "--token", "k"], { action: "add", channel: { type: "gotify", url: "http://nas:8080", token: "k" } }],
+    [["add", "discord", "https://discord.com/api/webhooks/1/x"], { action: "add", channel: { type: "discord", url: "https://discord.com/api/webhooks/1/x" } }],
+    [["add", "webhook", "https://e.org/h", "--header", "X-Key: v", "--header", "X-B:w"], { action: "add", channel: { type: "webhook", url: "https://e.org/h", headers: { "X-Key": "v", "X-B": "w" } } }],
+    [["add", "desktop"], { action: "add", channel: { type: "desktop" } }],
+    [["remove", "a1b2c3d4"], { action: "remove", id: "a1b2c3d4" }],
+    [["events", "sign-in", "off"], { action: "events", change: { signIn: false } }],
+    [["events", "changes", "on"], { action: "events", change: { changes: true } }],
+    [["test"], { action: "test" }],
+    [["test", "a1b2c3d4"], { action: "test", id: "a1b2c3d4" }],
+  ])("parseNotifyArgs(%j)", (argv, expected) => expect(parseNotifyArgs(argv)).toEqual(expected));
+
+  it.each([
+    [["add"], /notify add ntfy, gotify, discord, webhook or desktop/],
+    [["add", "ntfy"], /an address/],
+    [["add", "webhook", "https://e.org", "--header", "nocolon"], /--header takes "Name: value"/],
+    [["events", "noise", "on"], /changes, failures, sign-in or conflicts/],
+    [["events", "changes", "maybe"], /on or off/],
+    [["frob"], /Unknown notify action: frob/],
+  ])("parseNotifyArgs(%j) throws", (argv, message) => expect(() => parseNotifyArgs(argv)).toThrow(message));
+
+  it("does not echo a token or header value in its errors", () => {
+    expect(() => parseNotifyArgs(["add", "discord", "https://d.example/x", "--token", "sekret"])).toThrow(/^(?!.*sekret)/);
+    expect(() => parseNotifyArgs(["add", "webhook", "https://e.org", "--header", "sekretvalue"])).toThrow(/^(?!.*sekretvalue)/);
+  });
+});
+
+describe("jobs create --notify", () => {
+  const create = (...more: string[]) => parseJobsArgs(["create", "follow", "1", "--name", "x", ...more]);
+  const definition = (parsed: unknown) => (parsed as { definition: Record<string, unknown> }).definition;
+
+  it("takes failures and off, and leaves the key out for changes or nothing", () => {
+    expect(definition(create("--notify", "failures"))).toMatchObject({ notify: "failures" });
+    expect(definition(create("--notify", "off"))).toMatchObject({ notify: "off" });
+    expect(definition(create("--notify", "changes"))).not.toHaveProperty("notify");
+    expect(definition(create())).not.toHaveProperty("notify");
+  });
+
+  it("refuses anything else", () => {
+    expect(() => create("--notify", "loudly")).toThrow(/--notify must be one of changes, failures, off/);
   });
 });
