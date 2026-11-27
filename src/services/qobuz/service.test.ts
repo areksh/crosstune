@@ -118,6 +118,14 @@ describe("QobuzService", () => {
     expect(await service.getTrack(t(12))).toEqual({ id: "qobuz:12", title: "Roads", streamable: false });
   });
 
+  it("passes on the explicit flag the fake gives some tracks, and none where it gives none", async () => {
+    const service = new QobuzService(new FakeQobuz() as never);
+    expect((await service.getTrack(t(1))).explicit).toBe(true);
+    expect((await service.getTrack(t(2))).explicit).toBe(false);
+    expect(await service.getTrack(t(3))).not.toHaveProperty("explicit");
+    expect((await service.findByIsrc(["GBAAA0000001"])).get("GBAAA0000001")?.[0]?.explicit).toBe(true);
+  });
+
   it("says who is signed in", () => {
     expect(
       adapter({ session: { userId: 8, displayName: "Arek", subscriptionLabel: "Studio" } }).account(),

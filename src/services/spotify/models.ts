@@ -107,6 +107,7 @@ export function parseTrack(item: unknown): Track | undefined {
     isrc: isRecord(item["external_ids"]) ? text(item["external_ids"]["isrc"]) : undefined,
     album: text(album["name"]),
     albumId: tagged<AlbumId>(album["id"]),
+    explicit: typeof item["explicit"] === "boolean" ? item["explicit"] : undefined,
     releaseDate: dateOf(album),
     image: coverOf(album["images"]),
     duration: secondsOf(item),

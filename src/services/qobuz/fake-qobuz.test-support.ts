@@ -32,12 +32,25 @@ export class FakeQobuz {
   };
   /** Track ids Qobuz silently refuses to add (no longer playable). */
   readonly unplayable = new Set<number>();
+  /**
+   * Which tracks the service marks explicit (true) or clean (false); every
+   * other track carries no flag. Tests may change it.
+   */
+  readonly explicit = new Map<number, boolean>([
+    [1, true],
+    [2, false],
+  ]);
   /** Every call, as "method:arg0", in order. */
   readonly calls: string[] = [];
   #nextPlaylistId = 100;
   #nextEntryId = 1000;
   /** Method name -> how many more calls succeed before the next one fails. */
   readonly #failAfter = new Map<string, number>();
+
+  #flag(trackId: number): { explicit?: boolean } {
+    const explicit = this.explicit.get(trackId);
+    return explicit === undefined ? {} : { explicit };
+  }
 
   /** Seed a playlist holding `trackIds`; returns its id. */
   seedPlaylist(name: string, trackIds: readonly number[]): number {
@@ -132,6 +145,7 @@ export class FakeQobuz {
     return this.#playlist(playlistId).entries.map((e) => ({
       id: e.trackId,
       title: `Track ${e.trackId}`,
+      ...this.#flag(e.trackId),
       playlistTrackId: e.playlistTrackId,
     }));
   }
@@ -205,17 +219,17 @@ export class FakeQobuz {
     if (trackId > 100_000) {
       throw new QobuzError("api-response", "track/get failed with HTTP 404");
     }
-    return { id: trackId, title: `Track ${trackId}` };
+    return { id: trackId, title: `Track ${trackId}`, ...this.#flag(trackId) };
   }
 
   async searchTracks(query: string): Promise<Track[]> {
     this.#call("searchTracks", query);
-    return query === "GBAAA0000001" ? [{ id: 1, title: "Track 1", isrc: "GBAAA0000001" }] : [];
+    return query === "GBAAA0000001" ? [{ id: 1, title: "Track 1", isrc: "GBAAA0000001", ...this.#flag(1) }] : [];
   }
 
   async getFavoriteTracks(): Promise<Track[]> {
     this.#call("getFavoriteTracks", "");
-    return this.favourites.tracks.map((id) => ({ id, title: `Track ${id}` }));
+    return this.favourites.tracks.map((id) => ({ id, title: `Track ${id}`, ...this.#flag(id) }));
   }
 
   async getFavoriteAlbums(): Promise<Album[]> {

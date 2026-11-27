@@ -30,6 +30,8 @@ export interface FakeTrack {
   isrc?: string;
   album?: string;
   seconds?: number;
+  /** Sent as the track's `explicit` when given; Spotify always sends it, the fake says nothing by default. */
+  explicit?: boolean;
 }
 
 export interface FakeAlbum {
@@ -616,6 +618,7 @@ export class FakeSpotify {
       name: track.name,
       artists: (track.artists ?? []).map((artist) => this.#artistJson(artist)),
       duration_ms: (track.seconds ?? 200) * 1000,
+      ...(track.explicit !== undefined && { explicit: track.explicit }),
       disc_number: 1,
       track_number: 1,
       external_urls: { spotify: `https://open.spotify.com/track/${id}` },

@@ -41,7 +41,9 @@ function setup() {
   for (let n = 1; n <= 120; n += 1) {
     fake.addTrack(String(n), { album: "70" });
   }
-  fake.addTrack("1", { album: "70", isrc: "GBAAA0000001" });
+  // Track 1 says it is explicit and track 2 that it is not; the others say nothing.
+  fake.addTrack("1", { album: "70", isrc: "GBAAA0000001", explicit: true });
+  fake.addTrack("2", { album: "70", explicit: false });
   fake.addTrack("999", { title: "Withdrawn" });
   fake.unavailable.add("tracks:999");
   fake.add("videos", "1", { title: "Glory Box (video)", duration: "PT4M" }, { artists: [{ type: "artists", id: "7" }] });
@@ -65,6 +67,16 @@ describeServiceContract("tidal", () => {
     recording: { isrc: "GBAAA0000001", track: t(1), absent: "GBZZZ9999999" },
     requests: () => fake.requests.length,
   };
+});
+
+describe("TidalService explicit flag", () => {
+  it("passes on what the service says of a track, and nothing where it says nothing", async () => {
+    const { service } = setup();
+    expect((await service.getTrack(t(1))).explicit).toBe(true);
+    expect((await service.getTrack(t(2))).explicit).toBe(false);
+    expect(await service.getTrack(t(3))).not.toHaveProperty("explicit");
+    expect((await service.findByIsrc(["GBAAA0000001"])).get("GBAAA0000001")?.[0]?.explicit).toBe(true);
+  });
 });
 
 describe("TidalService account", () => {

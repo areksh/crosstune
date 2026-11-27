@@ -11,7 +11,9 @@ const s = (native: string) => tagId<never>("spotify", native);
 function world() {
   const fake = new FakeSpotify();
   for (const [i, id] of ["t1", "t2", "t3", "t4"].entries()) {
-    fake.addTrack(id, { name: `Song ${i + 1}`, artists: ["a1"], album: "al1", isrc: `GBAAA000000${i + 1}` });
+    // t1 says it is explicit and t2 that it is not; the others say nothing.
+    const explicit = i < 2 ? { explicit: i === 0 } : {};
+    fake.addTrack(id, { name: `Song ${i + 1}`, artists: ["a1"], album: "al1", isrc: `GBAAA000000${i + 1}`, ...explicit });
   }
   fake.artists.set("a1", "Portishead");
   fake.albums.set("al1", { name: "Dummy", artists: ["a1"], date: "1994", upc: "00042282855328" });
@@ -31,6 +33,21 @@ describeServiceContract("spotify", () => {
     recording: { isrc: "GBAAA0000001", track: s("t1"), absent: "GBZZZ9999999" },
     requests: () => fake.requests,
   };
+});
+
+describe("SpotifyService explicit flag", () => {
+  it("passes on what the service says of a song, and nothing where it says nothing", async () => {
+    const { service } = world();
+    expect((await service.getTrack(s("t1"))).explicit).toBe(true);
+    expect((await service.getTrack(s("t2"))).explicit).toBe(false);
+    expect(await service.getTrack(s("t3"))).not.toHaveProperty("explicit");
+    expect((await service.getAlbumTracks(s("al1"))).map((track) => track.explicit)).toEqual([
+      true,
+      false,
+      undefined,
+      undefined,
+    ]);
+  });
 });
 
 describe("SpotifyService account", () => {

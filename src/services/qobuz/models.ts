@@ -261,6 +261,7 @@ function parseArtistPageTrack(item: unknown): Track | undefined {
   const track: Track = { id: item["id"], title: item["title"] };
   readVersion(item, track);
   readDuration(item, track);
+  readExplicit(item, track);
 
   const artist = item["artist"];
   if (isRecord(artist)) {
@@ -329,6 +330,7 @@ function parseTrack(item: unknown): Track | undefined {
   const track: Track = { id: item["id"], title: item["title"] };
   readVersion(item, track);
   readDuration(item, track);
+  readExplicit(item, track);
   if (typeof item["media_number"] === "number") {
     track.discNumber = item["media_number"];
   }
@@ -470,6 +472,21 @@ function nameBeforeRoles(pieces: readonly string[]): string {
 function readVersion(item: Record<string, unknown>, track: Track): void {
   if (typeof item["version"] === "string" && item["version"].length > 0) {
     track.version = item["version"];
+  }
+}
+
+/**
+ * Copy the explicit flag: the track's `parental_warning`, else its embedded
+ * album's; only a boolean counts.
+ */
+function readExplicit(item: Record<string, unknown>, track: Track): void {
+  // `parental_warning` is from knowledge of the Qobuz API, not a fixture or a live check.
+  const album = item["album"];
+  const flag = [item["parental_warning"], isRecord(album) ? album["parental_warning"] : undefined].find(
+    (value) => typeof value === "boolean",
+  );
+  if (typeof flag === "boolean") {
+    track.explicit = flag;
   }
 }
 

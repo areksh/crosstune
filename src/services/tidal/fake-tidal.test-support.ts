@@ -126,7 +126,7 @@ export class FakeTidal {
   }
 
   /** A track by artists on an album, with the attributes every track has. */
-  addTrack(id: string, options: { title?: string; isrc?: string; artists?: string[]; album?: string } = {}): void {
+  addTrack(id: string, options: { title?: string; isrc?: string; artists?: string[]; album?: string; explicit?: boolean } = {}): void {
     this.add(
       "tracks",
       id,
@@ -134,7 +134,8 @@ export class FakeTidal {
         title: options.title ?? `Track ${id}`,
         isrc: options.isrc ?? null,
         duration: "PT3M",
-        explicit: false,
+        // Present only when asked for, like a service that does not always say.
+        ...(options.explicit !== undefined && { explicit: options.explicit }),
         popularity: 0.5,
         mediaTags: ["LOSSLESS"],
         availability: ["STREAM"],

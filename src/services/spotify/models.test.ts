@@ -54,6 +54,17 @@ describe("parseTrack", () => {
     });
   });
 
+  it("says whether a song is explicit, only when the service says", () => {
+    const flag = (explicit: unknown) => parseTrack({ ...TRACK, explicit });
+    expect(flag(true)?.explicit).toBe(true);
+    expect(flag(false)?.explicit).toBe(false);
+    for (const odd of [undefined, null, "true", 1, 0]) {
+      expect(flag(odd)).not.toHaveProperty("explicit");
+    }
+    expect(parseTrack(TRACK)).not.toHaveProperty("explicit");
+    expect(parsePlaylistItem({ added_at: "2024-01-01T00:00:00Z", track: { ...TRACK, explicit: true } })?.explicit).toBe(true);
+  });
+
   it("keeps a release date as precise as it is given", () => {
     const on = (release_date: string, release_date_precision: string) =>
       parseTrack({ ...TRACK, album: { ...TRACK.album, release_date, release_date_precision } })?.releaseDate;

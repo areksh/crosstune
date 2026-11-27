@@ -53,6 +53,11 @@ export interface Track {
   bitDepth?: number;
   /** Maximum sampling rate in kHz (e.g. 44.1, 96), a quality signal. */
   samplingRate?: number;
+  /**
+   * Whether the track is marked explicit, when the service says; absent when it
+   * does not (unknown is not "clean").
+   */
+  explicit?: boolean;
   /** Whether the track is hi-res. */
   hires?: boolean;
   /** Original release date (YYYY-MM-DD) when available on the embedded album. */

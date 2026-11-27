@@ -84,6 +84,7 @@ describe("parseTrack", () => {
       version: "Live",
       duration: 302,
       isrc: "GBF089400010",
+      explicit: false,
       artist: "Portishead",
       artistId: "tidal:1",
       jointArtists: ["Adrian Utley"],
@@ -95,6 +96,15 @@ describe("parseTrack", () => {
       streamable: true,
       url: "https://tidal.com/track/75413016",
     });
+  });
+
+  it("says whether a track is explicit, only when the service says", () => {
+    const flag = (explicit: unknown) => parseTrack({ ...ROADS, attributes: { ...ROADS.attributes, explicit } }, index);
+    expect(flag(true)?.explicit).toBe(true);
+    expect(flag(false)?.explicit).toBe(false);
+    for (const odd of [undefined, null, "true", 1, 0]) {
+      expect(flag(odd)).not.toHaveProperty("explicit");
+    }
   });
 
   it("leaves out what is missing or malformed", () => {

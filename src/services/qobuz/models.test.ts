@@ -76,6 +76,30 @@ describe("parseTracks", () => {
     expect(parseTracks(json).map((t) => t.duration)).toEqual([0, undefined, undefined, undefined]);
   });
 
+  it("reads whether a track is explicit from its parental warning, or its album's", () => {
+    const flag = (extra: Record<string, unknown>) =>
+      parseTracks({ tracks: { items: [{ id: 1, title: "A", ...extra }] } })[0]!;
+    expect(flag({ parental_warning: true }).explicit).toBe(true);
+    expect(flag({ parental_warning: false }).explicit).toBe(false);
+    expect(flag({ parental_warning: false, album: { parental_warning: true } }).explicit).toBe(false);
+    expect(flag({ album: { parental_warning: true } }).explicit).toBe(true);
+    expect(flag({ parental_warning: null, album: { parental_warning: false } }).explicit).toBe(false);
+    for (const odd of [undefined, null, "true", 1, 0]) {
+      expect(flag({ parental_warning: odd })).not.toHaveProperty("explicit");
+      expect(flag({ album: { parental_warning: odd } })).not.toHaveProperty("explicit");
+    }
+    expect(flag({})).toEqual({ id: 1, title: "A" });
+  });
+
+  it("reads it on an artist page's top tracks too", () => {
+    const top = (extra: Record<string, unknown>) =>
+      parseArtistPageTracks({ top_tracks: [{ id: 1, title: "A", ...extra }] })[0]!;
+    expect(top({ parental_warning: true }).explicit).toBe(true);
+    expect(top({ album: { parental_warning: false } }).explicit).toBe(false);
+    expect(top({ parental_warning: "yes" })).not.toHaveProperty("explicit");
+    expect(top({})).not.toHaveProperty("explicit");
+  });
+
   it("skips malformed track entries", () => {
     const json = { tracks: { items: [{ id: 10, title: "Ok" }, { id: 11 }] } };
     expect(parseTracks(json)).toEqual([{ id: 10, title: "Ok" }]);

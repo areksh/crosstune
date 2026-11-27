@@ -262,6 +262,9 @@ export function parseTrack(resource: unknown, index: Index): Track | undefined {
   if (version !== undefined) {
     track.version = version;
   }
+  if (isTrack && typeof attributes["explicit"] === "boolean") {
+    track.explicit = attributes["explicit"];
+  }
   const artists = artistsOf(resource, index);
   if (artists.name !== undefined) {
     track.artist = artists.name;
