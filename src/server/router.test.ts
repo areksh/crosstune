@@ -27,7 +27,7 @@ import { MemoryNotify } from "./notify-store.test-support.js";
 import { ServiceHub } from "../services/hub.js";
 import type { Accounts } from "../accounts/accounts.js";
 import type { MusicService } from "../services/service.js";
-import { handleApi, type ApiDeps, type QobuzApiService } from "./router.js";
+import { handleApi, queryOf, type ApiDeps, type QobuzApiService } from "./router.js";
 
 const NONCE = "test-nonce";
 const PORT = 4747;
@@ -3058,5 +3058,13 @@ describe("POST /api/health and /api/health/apply", () => {
     expect(account.favourites.albums).toEqual(["qobuz:a2"]);
     expect(account.favourites.artists).toEqual([]);
     expect(journal.items()).toHaveLength(0);
+  });
+});
+
+describe("queryOf", () => {
+  it("gives the query string's parameters, and nothing when there is none", () => {
+    expect(queryOf(new URL("/api/jobs/digest?days=30&x=a%20b", "http://127.0.0.1"))).toEqual({ days: "30", x: "a b" });
+    expect(queryOf(new URL("/api/jobs/digest", "http://127.0.0.1"))).toBeUndefined();
+    expect(queryOf(new URL("/api/jobs/digest?", "http://127.0.0.1"))).toBeUndefined();
   });
 });

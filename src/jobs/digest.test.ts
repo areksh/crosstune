@@ -153,6 +153,31 @@ describe("digestOf", () => {
     expect(digest.rows.map((row) => [row.id, row.kind]).sort()).toEqual([["l", "linked"], ["m", "managed"]]);
   });
 
+  it("counts a record with no name under a fallback name, and skips one with no id", () => {
+    const unnamed = (jobId: string, at: string, over: Partial<RunResultSummary> = {}): RunRecord =>
+      ({ ...record(jobId, at, over), jobName: undefined }) as unknown as RunRecord;
+    const noId = { ...record("x", "2026-11-26T06:00:00.000Z", { added: 50 }), jobId: undefined } as unknown as RunRecord;
+    const digest = digestOf(
+      [
+        unnamed("bbbb", "2026-11-26T06:00:00.000Z", { added: 1 }),
+        unnamed("aaaa", "2026-11-26T06:00:00.000Z", { added: 1 }),
+        noId,
+        record("c", "2026-11-24T06:00:00.000Z", { added: 1 }, "Earlier name"),
+        unnamed("c", "2026-11-26T06:00:00.000Z", { added: 1 }),
+      ],
+      { now: NOW },
+    );
+    expect(digest.rows.map((row) => row.name)).toEqual(["Earlier name", "Playlist aaaa", "Playlist bbbb"]);
+    expect(digest.totals.passes).toBe(4);
+    expect(digest.totals.added).toBe(4);
+  });
+
+  it("takes a days that is not a finite number as the default, and clamps infinity", () => {
+    expect(digestOf([], { now: NOW, days: NaN }).days).toBe(7);
+    expect(digestOf([], { now: NOW, days: Infinity }).days).toBe(90);
+    expect(digestOf([], { now: NOW, days: -Infinity }).days).toBe(1);
+  });
+
   it("clamps days to 1..90", () => {
     expect(digestOf([], { now: NOW }).days).toBe(7);
     expect(digestOf([], { now: NOW, days: 0 }).days).toBe(1);

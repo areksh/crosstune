@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import { hostAllowed } from "./security.js";
 import {
   handleApi,
+  queryOf,
   refusal,
   type ApiDeps,
   type ApiResponse,
@@ -189,6 +190,7 @@ async function handle(
       sendResponse(res, refused, true);
       return;
     }
+    const query = queryOf(url);
     const read = await readJsonBody(req, options.maxBodyBytes ?? MAX_BODY_BYTES);
     if (read.tooLarge) {
       sendResponse(res, { status: 413, body: { error: "request body too large" } }, true);
@@ -200,7 +202,7 @@ async function handle(
         path,
         headers,
         body: read.body,
-        ...(url.searchParams.size > 0 && { query: Object.fromEntries(url.searchParams) }),
+        ...(query !== undefined && { query }),
       },
       {
         service: options.service ?? NO_SERVICE,

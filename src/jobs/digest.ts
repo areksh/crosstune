@@ -55,6 +55,9 @@ interface Reading {
 
 /** The record's time, or undefined when it cannot be read. */
 function readable(record: RunRecord): Reading | undefined {
+  if (typeof record.jobId !== "string" || record.jobId === "") {
+    return undefined;
+  }
   const result = (record as { result?: unknown }).result;
   if (typeof result !== "object" || result === null || !STATUSES.includes((result as { status?: unknown }).status as string)) {
     return undefined;
@@ -89,7 +92,8 @@ export function digestOf(
   records: readonly RunRecord[],
   options: { now: Date; days?: number; linked?: ReadonlySet<string> },
 ): Digest {
-  const days = Math.min(MAX_DIGEST_DAYS, Math.max(1, Math.round(options.days ?? DIGEST_DAYS)));
+  const asked = options.days;
+  const days = Math.min(MAX_DIGEST_DAYS, Math.max(1, typeof asked === "number" && !Number.isNaN(asked) ? Math.round(asked) : DIGEST_DAYS));
   const to = options.now.getTime();
   const from = to - days * DAY_MS;
   const readings = records.flatMap((record) => readable(record) ?? []);
@@ -108,6 +112,8 @@ export function digestOf(
   }
 
   const latest = new Map<string, Reading>();
+  /** The time of the record each row's name came from. */
+  const named = new Map<string, number>();
   const rows = new Map<string, DigestRow>();
   for (const one of readings) {
     if (one.time < from || one.time > to) {
@@ -118,13 +124,17 @@ export function digestOf(
     let row = rows.get(record.jobId);
     if (row === undefined) {
       row = {
-        id: record.jobId, name: record.jobName, kind: options.linked?.has(record.jobId) === true ? "linked" : "managed",
+        id: record.jobId, name: `Playlist ${record.jobId}`, kind: options.linked?.has(record.jobId) === true ? "linked" : "managed",
         passes: 0, ok: 0, failed: 0, paused: 0, conflicts: 0, added: 0, removed: 0, replaced: 0, tidyRemoved: 0, dismissed: 0, waiting: 0,
         last: { at: record.at, status: result.status },
       };
       rows.set(record.jobId, row);
     }
     row.passes += 1;
+    if (typeof record.jobName === "string" && record.jobName !== "" && one.time >= (named.get(record.jobId) ?? -Infinity)) {
+      named.set(record.jobId, one.time);
+      row.name = record.jobName;
+    }
     if (result.status === "ok" || result.status === "partial") {
       row.ok += 1;
     } else if (result.status === "failed") {
@@ -142,7 +152,6 @@ export function digestOf(
     const before = latest.get(record.jobId);
     if (before === undefined || one.time > before.time) {
       latest.set(record.jobId, one);
-      row.name = record.jobName;
       row.waiting = whole(result.suggested);
       row.last = { at: record.at, status: result.status };
     }

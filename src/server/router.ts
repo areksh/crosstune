@@ -312,6 +312,12 @@ export interface ApiRequest {
   query?: Readonly<Record<string, string>>;
 }
 
+/** A URL's query parameters, or undefined when it has none. */
+export function queryOf(url: URL): Record<string, string> | undefined {
+  const entries = [...url.searchParams];
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
 export interface ApiResponse {
   status: number;
   body: unknown;
