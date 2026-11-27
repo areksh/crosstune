@@ -56,6 +56,7 @@ const DESTINATIONS: Destination[] = [
   { words: ["export"], label: toolLabel("export"), route: onSource("export") },
   { words: ["similar artists", "similar"], label: toolLabel("similar"), route: onSource("similar", "similar") },
   { words: ["combine", "merge"], label: toolLabel("combine"), route: onSource("combine", "combine") },
+  { words: ["split"], label: toolLabel("split"), route: onSource("split") },
   { words: ["playlist from artists", "artists"], label: toolLabel("artists"), route: () => ({ kind: "new", tool: "artists" }) },
   { words: ["playlist from albums", "albums"], label: toolLabel("albums"), route: () => ({ kind: "new", tool: "albums" }) },
   { words: ["word play", "wordplay"], label: toolLabel("word-play"), route: () => ({ kind: "new", tool: "word-play" }) },

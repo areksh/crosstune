@@ -47,6 +47,11 @@ describe("askSuggestions", () => {
     expect(askSuggestions("repeats", context)[0]?.hash).toBe("#/favourites/qobuz/repeats");
   });
 
+  it("offers Split on the open playlist, else on the service's Favourites", () => {
+    expect(askSuggestions("split", { ...context, open: techno })[0]).toEqual({ label: "Split", hash: "#/p/71489352/split" });
+    expect(askSuggestions("split", context)[0]).toEqual({ label: "Split", hash: "#/favourites/qobuz/split" });
+  });
+
   it("opens tools that start a playlist, and the pages of their own", () => {
     expect(askSuggestions("word", context)[0]?.hash).toBe("#/new/word-play");
     expect(askSuggestions("history", context)[0]?.hash).toBe("#/history");

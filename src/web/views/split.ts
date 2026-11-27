@@ -5,22 +5,36 @@
  * ticked and renamed; Save makes one playlist for each ticked part. The source
  * is the route's (the tool is hosted), and every request goes to its service.
  * Any change to the way of splitting clears the preview, so what is saved is
- * always what was last previewed. DOM glue; the planning is in
+ * always what was last previewed. After a save a row made is marked, linked
+ * and never sent again; Save offers only the rows never created (afterSave and
+ * toSend decide which). DOM glue; the planning is in
  * src/features/split.ts and what is decided here is in src/ui/split-view.ts.
  */
 
 import { serviceOf, type PlaylistId, type TrackId } from "../../services/ids.js";
 import { CONFIRM_PARTS, SPLIT_WAYS, type SplitBy, type SplitPlan, type SplitResult } from "../../features/split.js";
-import { parseRoute } from "../../ui/routes.js";
-import { byFrom, partLine, saveLabel, unknownLine, wayLabel } from "../../ui/split-view.js";
+import { parseRoute, routeHash } from "../../ui/routes.js";
+import {
+  afterSave,
+  byFrom,
+  leftOutLine,
+  notCopiedLine,
+  partLine,
+  saveLabel,
+  toSend,
+  unknownLine,
+  wayLabel,
+  type RowSaved,
+} from "../../ui/split-view.js";
 import { api } from "../api.js";
 import { openDialog } from "../dialog.js";
 import { el, showError } from "../dom.js";
 import { refreshLibrary } from "../library.js";
-import { isViewShown } from "../route-state.js";
 
 let plan: SplitPlan | undefined;
 let request = 0;
+/** A save is in flight: Save stays off whatever is ticked meanwhile. */
+let saving = false;
 
 interface Chosen {
   source: { type: "favourites" } | { type: "playlist"; playlistId: PlaylistId };
@@ -55,12 +69,6 @@ export function initSplitView(): void {
   }
   el("split-resolve").addEventListener("click", () => void onResolve());
   el("split-commit").addEventListener("click", () => void onCommit());
-  // Another source is another preview.
-  window.addEventListener("hashchange", () => {
-    if (isViewShown("split")) {
-      clearPreview();
-    }
-  });
 }
 
 function showFields(): void {
@@ -133,9 +141,11 @@ async function onResolve(): Promise<void> {
 }
 
 interface Row {
+  item: HTMLLIElement;
   tick: HTMLInputElement;
   name: HTMLInputElement;
   trackIds: TrackId[];
+  saved: RowSaved;
 }
 
 let rows: Row[] = [];
@@ -145,7 +155,8 @@ function render(result: SplitPlan): void {
   const say = (id: string, text: string | undefined): void => showError(el(id), text);
   say("split-note", result.note);
   say("split-unknown", result.unknown > 0 ? unknownLine(result.by, result.unknown) : undefined);
-  say("split-left-out", result.leftOut > 0 ? `${result.leftOut} songs by other artists are left out.` : undefined);
+  say("split-left-out", result.leftOut > 0 ? leftOutLine(result.leftOut) : undefined);
+  say("split-not-copied", result.notCopied > 0 ? notCopiedLine(result.notCopied) : undefined);
   const list = el("split-parts");
   list.textContent = "";
   rows = result.parts.map((part) => {
@@ -157,6 +168,7 @@ function render(result: SplitPlan): void {
     tick.setAttribute("aria-label", `Create ${part.label}`);
     const name = document.createElement("input");
     name.type = "text";
+    name.maxLength = 200;
     name.value = part.name;
     name.setAttribute("aria-label", `Name for ${part.label}`);
     const line = document.createElement("span");
@@ -166,30 +178,64 @@ function render(result: SplitPlan): void {
     list.appendChild(item);
     tick.addEventListener("change", update);
     name.addEventListener("input", update);
-    return { tick, name, trackIds: part.trackIds };
+    return { item, tick, name, trackIds: part.trackIds, saved: { kind: "todo" } };
   });
   el("split-commit").hidden = result.parts.length === 0;
   el("split-public").closest("label")!.hidden = result.parts.length === 0;
   update();
 }
 
+/** What Save would send now: only rows never made (toSend decides). */
+function sendable(): ReturnType<typeof toSend> {
+  return toSend(rows.map((row) => ({ saved: row.saved, ticked: row.tick.checked, name: row.name.value })));
+}
+
 /** The count, the save button and the reason it may be off. */
 function update(): void {
-  const ticked = rows.filter((row) => row.tick.checked);
-  const unnamed = ticked.some((row) => row.name.value.trim() === "");
+  const state = sendable();
   const button = el<HTMLButtonElement>("split-commit");
-  button.textContent = saveLabel(ticked.length);
-  button.disabled = ticked.length === 0 || unnamed;
-  el("split-count").textContent = `${ticked.length} of ${rows.length} ticked`;
-  showError(el("split-hint"), unnamed ? "Every playlist needs a name." : undefined);
+  if (!saving) {
+    button.textContent = state.label;
+    button.disabled = state.disabled;
+  }
+  el("split-count").textContent = `${state.send.length} of ${rows.length} ticked`;
+  showError(el("split-hint"), state.unnamed ? "Every playlist needs a name." : undefined);
+}
+
+/** Show a row as afterSave left it: a made or unfilled one is unticked, off and linked. */
+function showSaved(row: Row): void {
+  const saved = row.saved;
+  if (saved.kind === "todo") {
+    return;
+  }
+  row.tick.checked = false;
+  row.tick.disabled = true;
+  row.name.disabled = true;
+  const link = document.createElement("a");
+  link.href = routeHash({ kind: "playlist", id: saved.playlistId });
+  link.className = "split-made";
+  link.textContent = saved.name;
+  row.name.replaceWith(link);
+  const status = document.createElement("span");
+  if (saved.kind === "made") {
+    status.className = "hint";
+    status.textContent = "Created";
+  } else {
+    status.className = "error";
+    status.textContent = `"${saved.name}" was created but could not be filled: ${saved.error}`;
+  }
+  row.item.appendChild(status);
 }
 
 async function onCommit(): Promise<void> {
   const where = chosen();
-  const ticked = rows.filter((row) => row.tick.checked);
-  if (where === undefined || ticked.length === 0) {
+  const state = sendable();
+  if (where === undefined || saving || state.disabled) {
     return;
   }
+  const ticked = state.send.map((index) => rows[index]!);
+  // The names as sent: what the result is matched by, whatever is typed meanwhile.
+  const sent = new Map(ticked.map((row) => [row, row.name.value]));
   const errorNode = el("split-commit-error");
   const resultNode = el("split-commit-result");
   showError(errorNode, undefined);
@@ -208,6 +254,7 @@ async function onCommit(): Promise<void> {
   }
   const button = el<HTMLButtonElement>("split-commit");
   const mine = request;
+  saving = true;
   button.disabled = true;
   button.textContent = "Saving...";
   try {
@@ -215,7 +262,7 @@ async function onCommit(): Promise<void> {
       "POST",
       "/api/split/commit",
       {
-        parts: ticked.map((row) => ({ name: row.name.value, trackIds: row.trackIds })),
+        parts: ticked.map((row) => ({ name: sent.get(row)!, trackIds: row.trackIds })),
         isPublic: el<HTMLInputElement>("split-public").checked,
       },
       where.service,
@@ -224,25 +271,35 @@ async function onCommit(): Promise<void> {
     if (mine !== request) {
       return;
     }
+    const next = afterSave(
+      rows.map((row) => ({ saved: row.saved, ...(sent.has(row) && { sent: sent.get(row)! }) })),
+      result,
+    );
+    rows.forEach((row, index) => {
+      const was = row.saved.kind;
+      row.saved = next[index]!;
+      // Marked once, when it is first made.
+      if (was === "todo") {
+        showSaved(row);
+      }
+    });
     const n = result.made.length;
     showError(resultNode, `Created ${n} playlist${n === 1 ? "" : "s"}.`);
+    // Those made but not filled are said on their rows.
+    const notCreated = result.failed.filter((part) => part.playlistId === undefined);
     const failed = el("split-failed");
     failed.textContent = "";
-    for (const part of result.failed) {
+    for (const part of notCreated) {
       const item = document.createElement("li");
-      item.textContent =
-        part.playlistId === undefined
-          ? `Could not create "${part.name}": ${part.error}`
-          : `"${part.name}" was created but could not be filled: ${part.error}`;
+      item.textContent = `Could not create "${part.name}": ${part.error}`;
       failed.appendChild(item);
     }
-    failed.hidden = result.failed.length === 0;
-    // Saved: pressing it again would make the same playlists twice.
-    button.textContent = saveLabel(0);
-    return;
+    failed.hidden = notCreated.length === 0;
   } catch (error) {
     showError(errorNode, (error as Error).message);
+  } finally {
+    saving = false;
+    // Also after a newer preview took the rows' place: the button is then its.
+    update();
   }
-  button.disabled = false;
-  update();
 }

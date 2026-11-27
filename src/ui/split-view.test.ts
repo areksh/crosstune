@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { SPLIT_WAYS } from "../features/split.js";
-import { byFrom, partLine, saveLabel, unknownLine, wayLabel } from "./split-view.js";
+import type { PlaylistId } from "../services/ids.js";
+import {
+  afterSave,
+  byFrom,
+  leftOutLine,
+  notCopiedLine,
+  partLine,
+  saveLabel,
+  toSend,
+  unknownLine,
+  wayLabel,
+  type RowSaved,
+} from "./split-view.js";
 
 const fields = { way: "decade", top: "10", rest: true, minutes: "60", tracks: "50" };
 
@@ -66,5 +78,128 @@ describe("unknownLine", () => {
     expect(unknownLine({ way: "decade" }, 2)).toBe("2 songs have no decade and are in the last playlist.");
     expect(unknownLine({ way: "genre" }, 3)).toBe("3 songs have no genre and are in the last playlist.");
     expect(unknownLine({ way: "year-added" }, 4)).toBe("4 songs have no year and are in the last playlist.");
+    expect(unknownLine({ way: "quality" }, 5)).toBe("5 songs have no known quality and are in the last playlist.");
+  });
+
+  it("speaks of one song as one", () => {
+    expect(unknownLine({ way: "decade" }, 1)).toBe("1 song has no decade and is in the last playlist.");
+  });
+});
+
+describe("leftOutLine and notCopiedLine", () => {
+  it("count the songs in no part", () => {
+    expect(leftOutLine(1)).toBe("1 song by another artist, or none, is left out.");
+    expect(leftOutLine(3)).toBe("3 songs by other artists, or none, are left out.");
+    expect(notCopiedLine(1)).toBe("1 local file is left out: it cannot be added to a playlist.");
+    expect(notCopiedLine(2)).toBe("2 local files are left out: they cannot be added to a playlist.");
+  });
+});
+
+const todo: RowSaved = { kind: "todo" };
+const p1 = "qobuz:1" as PlaylistId;
+const p2 = "qobuz:2" as PlaylistId;
+const p3 = "qobuz:3" as PlaylistId;
+
+describe("afterSave", () => {
+  it("marks every row that was sent and made", () => {
+    const rows = [
+      { saved: todo, sent: "Mix: 1990s" },
+      { saved: todo, sent: "Mix: 2000s" },
+    ];
+    const result = {
+      made: [
+        { name: "Mix: 1990s", playlistId: p1, count: 2 },
+        { name: "Mix: 2000s", playlistId: p2, count: 1 },
+      ],
+      failed: [],
+    };
+    expect(afterSave(rows, result)).toEqual([
+      { kind: "made", playlistId: p1, name: "Mix: 1990s" },
+      { kind: "made", playlistId: p2, name: "Mix: 2000s" },
+    ]);
+  });
+
+  it("leaves a row that failed and was never created to be sent again", () => {
+    const rows = [
+      { saved: todo, sent: "A" },
+      { saved: todo, sent: "B" },
+      { saved: todo, sent: "C" },
+    ];
+    const result = {
+      made: [
+        { name: "A", playlistId: p1, count: 1 },
+        { name: "C", playlistId: p3, count: 1 },
+      ],
+      failed: [{ name: "B", error: "name too long" }],
+    };
+    expect(afterSave(rows, result)).toEqual([
+      { kind: "made", playlistId: p1, name: "A" },
+      todo,
+      { kind: "made", playlistId: p3, name: "C" },
+    ]);
+  });
+
+  it("marks a row made but not filled, with its playlist and the error", () => {
+    const rows = [
+      { saved: todo, sent: "A" },
+      { saved: todo, sent: "B" },
+    ];
+    const result = {
+      made: [{ name: "A", playlistId: p1, count: 1 }],
+      failed: [{ name: "B", error: "add failed", playlistId: p2 }],
+    };
+    expect(afterSave(rows, result)).toEqual([
+      { kind: "made", playlistId: p1, name: "A" },
+      { kind: "unfilled", playlistId: p2, name: "B", error: "add failed" },
+    ]);
+  });
+
+  it("matches a row by the name it was sent with, not one it was not sent with", () => {
+    const rows = [
+      { saved: todo, sent: "  Renamed  " },
+      // Not sent, though renamed after the press to the made one's name.
+      { saved: todo },
+    ];
+    const result = { made: [{ name: "Renamed", playlistId: p1, count: 3 }], failed: [] };
+    expect(afterSave(rows, result)).toEqual([{ kind: "made", playlistId: p1, name: "Renamed" }, todo]);
+  });
+
+  it("keeps a row made by an earlier save as it was", () => {
+    const made: RowSaved = { kind: "made", playlistId: p1, name: "A" };
+    const unfilled: RowSaved = { kind: "unfilled", playlistId: p2, name: "B", error: "add failed" };
+    const rows = [{ saved: made }, { saved: unfilled }, { saved: todo, sent: "C" }];
+    const result = { made: [{ name: "C", playlistId: p3, count: 1 }], failed: [] };
+    expect(afterSave(rows, result)).toEqual([made, unfilled, { kind: "made", playlistId: p3, name: "C" }]);
+  });
+});
+
+describe("toSend", () => {
+  const made: RowSaved = { kind: "made", playlistId: p1, name: "A" };
+  const unfilled: RowSaved = { kind: "unfilled", playlistId: p2, name: "B", error: "add failed" };
+
+  it("sends only the ticked rows never made, whatever is ticked or typed in the others", () => {
+    const rows = [
+      { saved: made, ticked: true, name: "A again" },
+      { saved: todo, ticked: true, name: "C" },
+      { saved: unfilled, ticked: true, name: "" },
+      { saved: todo, ticked: false, name: "D" },
+    ];
+    expect(toSend(rows)).toEqual({ send: [1], label: "Create 1 playlist", disabled: false, unnamed: false });
+  });
+
+  it("offers nothing once every row is made", () => {
+    const rows = [
+      { saved: made, ticked: true, name: "A" },
+      { saved: unfilled, ticked: true, name: "B" },
+    ];
+    expect(toSend(rows)).toEqual({ send: [], label: "Nothing to create", disabled: true, unnamed: false });
+  });
+
+  it("is off while a row to send has no name", () => {
+    const rows = [
+      { saved: todo, ticked: true, name: "  " },
+      { saved: todo, ticked: true, name: "B" },
+    ];
+    expect(toSend(rows)).toEqual({ send: [0, 1], label: "Create 2 playlists", disabled: true, unnamed: true });
   });
 });

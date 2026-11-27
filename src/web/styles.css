@@ -4041,6 +4041,12 @@ ul.result .is-failed {
   max-width: 28rem;
 }
 
-.split-part .hint {
+.split-part .hint,
+.split-part .error {
   margin: 0;
+}
+
+.split-part .split-made {
+  flex: 1 1 16rem;
+  max-width: 28rem;
 }

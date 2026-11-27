@@ -4,7 +4,15 @@
  * tested here and the view (src/web/views/split.ts) stays glue.
  */
 
-import type { SplitBy, SplitWay } from "../features/split.js";
+import {
+  leftOutText,
+  notCopiedText,
+  unknownText,
+  type SplitBy,
+  type SplitResult,
+  type SplitWay,
+} from "../features/split.js";
+import type { PlaylistId } from "../services/ids.js";
 
 const WAY_LABELS: Record<SplitWay, string> = {
   decade: "By decade",
@@ -63,6 +71,66 @@ export function saveLabel(n: number): string {
 
 /** Songs that went to the last, "Unknown ..." playlist. */
 export function unknownLine(by: SplitBy, n: number): string {
-  const what = by.way === "decade" ? "decade" : by.way === "genre" ? "genre" : "year";
-  return `${n} songs have no ${what} and are in the last playlist.`;
+  return unknownText(by, n);
+}
+
+/** Songs in no part, when the artist split has no "Other artists" playlist. */
+export function leftOutLine(n: number): string {
+  return leftOutText(n);
+}
+
+/** Local files, in no part. */
+export function notCopiedLine(n: number): string {
+  return notCopiedText(n);
+}
+
+/**
+ * Where a row stands after a save: `made` (a playlist was made and filled),
+ * `unfilled` (made but could not be filled), or `todo` (never created, so it
+ * may be sent). A made or unfilled row is never sent again.
+ */
+export type RowSaved =
+  | { kind: "todo" }
+  | { kind: "made"; playlistId: PlaylistId; name: string }
+  | { kind: "unfilled"; playlistId: PlaylistId; name: string; error: string };
+
+/**
+ * Each row's state after a save, matched by the name the row was sent with
+ * (`sent`, absent for a row that was not sent). A row made by an earlier save
+ * stays as it was.
+ */
+export function afterSave(
+  rows: readonly { saved: RowSaved; sent?: string }[],
+  result: SplitResult,
+): RowSaved[] {
+  return rows.map(({ saved, sent }): RowSaved => {
+    if (saved.kind !== "todo" || sent === undefined) {
+      return saved;
+    }
+    const name = sent.trim();
+    const made = result.made.find((m) => m.name === name);
+    if (made !== undefined) {
+      return { kind: "made", playlistId: made.playlistId, name };
+    }
+    const failed = result.failed.find((f) => f.name === name);
+    return failed?.playlistId !== undefined
+      ? { kind: "unfilled", playlistId: failed.playlistId, name, error: failed.error }
+      : saved;
+  });
+}
+
+/**
+ * What pressing Save would send: the ticked rows never made (their indexes),
+ * the button's label, and whether it is off (nothing to send, or one of them
+ * has no name). Rows made or left unfilled count for nothing, ticked or not.
+ */
+export function toSend(rows: readonly { saved: RowSaved; ticked: boolean; name: string }[]): {
+  send: number[];
+  label: string;
+  disabled: boolean;
+  unnamed: boolean;
+} {
+  const send = rows.flatMap((row, index) => (row.saved.kind === "todo" && row.ticked ? [index] : []));
+  const unnamed = send.some((index) => rows[index]!.name.trim() === "");
+  return { send, label: saveLabel(send.length), disabled: send.length === 0 || unnamed, unnamed };
 }
