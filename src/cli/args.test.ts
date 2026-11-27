@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { qid } from "../services/ids.test-support.js";
 import {
+  parseBackupArgs,
   parseSplitArgs,
   parseJobsArgs,
   parseNotifyArgs,
@@ -1621,5 +1622,28 @@ describe("parseSplitArgs", () => {
     [["--favourites", "--by", "decade", "--wat"], /Unknown argument: --wat/],
   ])("parseSplitArgs(%j) throws", (argv, message) => {
     expect(() => parseSplitArgs(argv)).toThrow(message);
+  });
+});
+
+describe("parseBackupArgs", () => {
+  it.each([
+    [[], { action: "show" }],
+    [["set", "--dir", "/b"], { action: "set", change: { directory: "/b" } }],
+    [["set", "--keep", "30", "--every", "week", "--weekday", "0", "--at", "03:30"], { action: "set", change: { keep: 30, every: "week", weekday: 0, at: "03:30" } }],
+    [["off"], { action: "off" }],
+    [["now"], { action: "now" }],
+  ])("parseBackupArgs(%j)", (argv, expected) => {
+    expect(parseBackupArgs(argv)).toEqual(expected);
+  });
+
+  it.each([
+    [["set"], /nothing to change/],
+    [["set", "--keep", "0"], /--keep must be a whole number from 1 to 365/],
+    [["set", "--every", "hour"], /--every must be day or week/],
+    [["set", "--at", "4"], /--at must be a time such as 04:00/],
+    [["set", "--weekday", "7"], /--weekday must be 0 \(Sunday\) to 6/],
+    [["frob"], /Unknown backup action: frob/],
+  ])("parseBackupArgs(%j) throws", (argv, message) => {
+    expect(() => parseBackupArgs(argv)).toThrow(message);
   });
 });

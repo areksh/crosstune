@@ -40,6 +40,8 @@ export interface PassFacts {
   flags: GlobalFlags;
   /** Each saved sign-in that is known to end; `ended` once it has. */
   accounts: { service: ServiceName; endsSoon: boolean; endsAt?: number; ended?: boolean }[];
+  /** The scheduled backup, when there is one: runs that failed in a row. */
+  backup?: { failures: number };
 }
 
 export type NoticeKind =
@@ -51,7 +53,8 @@ export type NoticeKind =
   | "sign-in"
   | "bundle"
   | "ends-soon"
-  | "conflict";
+  | "conflict"
+  | "backup";
 
 export interface Notice {
   key: string;
@@ -227,6 +230,17 @@ export function noticesOf(facts: PassFacts): Notice[] {
         subject: { id: link.id, name: link.name },
       });
     }
+  }
+
+  if (facts.backup !== undefined && facts.backup.failures >= 1) {
+    notices.push({
+      key: "backup",
+      kind: "backup",
+      event: "failures",
+      standing: true,
+      urgent: true,
+      text: "The scheduled backup has failed; see crosstune for why.",
+    });
   }
 
   return [...notices.filter((notice) => notice.urgent), ...notices.filter((notice) => !notice.urgent)];

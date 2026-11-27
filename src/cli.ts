@@ -79,6 +79,13 @@
  *   crosstune notify remove <id>
  *   crosstune notify events changes|failures|sign-in|conflicts on|off
  *   crosstune notify test [<id>]
+ *
+ *   crosstune backup
+ *   crosstune backup set [--dir <folder>] [--keep N] [--every day|week] [--at HH:MM] [--weekday 0-6]
+ *   crosstune backup off
+ *   crosstune backup now
+ *       A backup of every signed-in service, written to a folder on a schedule
+ *       (kept: the newest N of each), run by `run-due` and `serve`. `now` runs it at once.
  *       Where run-due and serve tell you what a pass did (playlists that
  *       changed, jobs that keep failing, a sign-in needed, linked playlists in
  *       conflict). Only scheduled passes notify; an address or token is never
@@ -221,7 +228,7 @@
 import { shortId, tagId, type ArtistId, type PlaylistId, type UserId } from "./services/ids.js";
 import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 import {
   extractLogLevel,
@@ -242,6 +249,7 @@ import {
   parseNewReleasesArgs,
   parsePlaylistArgs,
   parseNotifyArgs,
+  parseBackupArgs,
   parseSettingsArgs,
   parseSimilarArgs,
   parseSplitArgs,
@@ -258,6 +266,7 @@ import {
   type UndoArgs,
   type JobsArgs,
   type NotifyArgs,
+  type BackupArgs,
   type SettingsArgs,
 } from "./cli/args.js";
 import { clearCredentials } from "./cli/bundle-store.js";
@@ -460,6 +469,16 @@ import {
   type EventName,
   type PublicChannel,
 } from "./notify/model.js";
+import { changedBackup } from "./backup/change.js";
+import { readBackupConfig, type BackupConfig, type BackupOutcome, type UpkeepState } from "./backup/model.js";
+import { afterRun, describeOutcome } from "./backup/plan.js";
+import type { ExportClient } from "./features/import-export.js";
+import { runBackup } from "./backup/run.js";
+import { withUnconnected } from "./backup/unconnected.js";
+import { runUpkeep } from "./backup/upkeep.js";
+import { fileBackupFiles } from "./cli/backup-files.js";
+import { fileUpkeepState } from "./cli/upkeep-store.js";
+import { describeSchedule } from "./jobs/format.js";
 import { notifyAfterPass, onceWarned, type NotifyDeps } from "./notify/pass.js";
 import { send, type SendDeps } from "./notify/send.js";
 import { signInFacts, type JobInfo, type PassFacts } from "./notify/notices.js";
@@ -637,6 +656,13 @@ async function main(): Promise<void> {
   // `notify` only reads and writes the settings file (and sends a test).
   if (command === "notify") {
     await runNotify(parseNotifyArgs(args.slice(1)));
+    output.flush();
+    return;
+  }
+
+  // `backup` shows or sets the scheduled backup; `backup now` signs in from what is saved.
+  if (command === "backup") {
+    await runBackupCommand(parseBackupArgs(args.slice(1)));
     output.flush();
     return;
   }
@@ -1554,8 +1580,55 @@ async function runScheduledPass(
   const summary = await runDue(deps, new Date());
   options.afterJobs?.(summary);
   const linksRun = await runLinksNow(links, options.exitCode === false ? { exitCode: false } : {});
+  await runUpkeep(
+    {
+      config: readBackupSettings,
+      state: upkeepState(),
+      run: (config) => backUpEverything(deps.connect, config),
+      now: () => new Date(),
+      log: (line) => logger.info(line),
+      warn: (line) => logger.warn(line),
+    },
+    summary.status,
+  );
   await notifyAfterPass(() => passFacts(summary, linksRun, links, accounts), notifyDeps(), summary.status);
   return summary;
+}
+
+/** The backup settings, read at each use (a throw: an unreadable settings.json). */
+function readBackupSettings(): { config?: BackupConfig; problems: string[] } {
+  return readBackupConfig(fileSettings(configDir()).section("backup").read(), isAbsolute);
+}
+
+function upkeepState(): { load: () => UpkeepState; save: (state: UpkeepState) => void } {
+  return { load: () => fileUpkeepState(configDir()).load(), save: (state) => fileUpkeepState(configDir()).save(state) };
+}
+
+/**
+ * Back up every service that has a saved sign-in, each connected as an
+ * unattended pass connects it. A service that cannot be connected is a failed
+ * entry of the outcome, not an exception.
+ */
+async function backUpEverything(connect: RunDueDeps["connect"], config: BackupConfig): Promise<BackupOutcome> {
+  const connected: { service: ServiceName; client: ExportClient }[] = [];
+  const unconnected: { service: ServiceName; error: string }[] = [];
+  for (const service of SERVICES.filter((candidate) => hasSavedSignIn(candidate))) {
+    try {
+      const result = await connect([service]);
+      if (result.ok) {
+        connected.push({ service, client: result.client as unknown as ExportClient });
+      } else {
+        unconnected.push({
+          service,
+          error: result.reason === "bundle-broken" ? "Qobuz changed its web player; crosstune needs updating" : "needs you to sign in again",
+        });
+      }
+    } catch (error) {
+      unconnected.push({ service, error: errorMessage(error) });
+    }
+  }
+  const outcome = await runBackup(config, { services: async () => connected, files: fileBackupFiles(), now: () => new Date() });
+  return withUnconnected(outcome, unconnected);
 }
 
 /** What the pass did and what stands, read after it, for `noticesOf`. */
@@ -1594,7 +1667,21 @@ function passFacts(jobs: RunSummary, linksRun: LinksRun, links: LinksService, ac
     },
     flags: fileGlobalStore(dir).load(),
     accounts: signInFacts(accounts.signInEnds(), Date.now()),
+    ...backupFact(dir),
   };
+}
+
+/** The scheduled backup's failures in a row; nothing when none is set up or the state cannot be read. */
+function backupFact(dir: string): { backup?: { failures: number } } {
+  try {
+    if (readBackupConfig(fileSettings(dir).section("backup").read(), isAbsolute).config === undefined) {
+      return {};
+    }
+    const failures = fileUpkeepState(dir).load().backup?.failures;
+    return typeof failures === "number" ? { backup: { failures } } : {};
+  } catch {
+    return {};
+  }
 }
 
 /** The real fetch and command runner: no shell, and a notifier that hangs is killed after 10 seconds. */
@@ -1625,6 +1712,71 @@ function notifyDeps(): NotifyDeps {
     warn: (line) => logger.warn(line),
     platform: process.platform,
   };
+}
+
+/** `backup`: show the scheduled backup, set it up, turn it off, or run it now. */
+async function runBackupCommand(args: BackupArgs): Promise<void> {
+  const section = fileSettings().section("backup");
+  const state = fileUpkeepState();
+  if (args.action === "show") {
+    const { config, problems } = readBackupConfig(section.read(), isAbsolute);
+    const backup = state.load().backup;
+    output.set("backup", config ?? null);
+    output.set("state", backup ?? null);
+    for (const problem of problems) {
+      logger.warn(`The backup settings are not usable: ${problem}`);
+    }
+    if (config === undefined) {
+      logger.info("No scheduled backup. Set one up with: crosstune backup set --dir <folder>");
+      return;
+    }
+    logger.info(`Backups go to ${config.directory}`);
+    logger.info(`Keeping the newest ${config.keep} of each service.`);
+    logger.info(describeSchedule(config.schedule));
+    if (backup?.lastRunAt === undefined) {
+      logger.info("It has not run yet.");
+    } else {
+      logger.info(`Last ran ${backup.lastRunAt}${backup.failures > 0 ? ` (failed ${count(backup.failures, "time")} in a row)` : ""}`);
+      for (const line of backup.last === undefined ? [] : describeOutcome(backup.last)) {
+        logger.info(`  ${line}`);
+      }
+    }
+    logger.info(`Runs next at ${backup?.nextRunAt ?? "the next scheduled pass"}`);
+    return;
+  }
+  if (args.action === "set") {
+    const current = readBackupConfig(section.read(), isAbsolute).config;
+    const change = args.change.directory === undefined ? args.change : { ...args.change, directory: resolve(args.change.directory) };
+    const config = changedBackup(current, change, isAbsolute);
+    section.update(() => ({ directory: config.directory, keep: config.keep, schedule: config.schedule }));
+    output.set("backup", config);
+    logger.info(`Backups go to ${config.directory}, ${describeSchedule(config.schedule).replace(/^Daily/, "daily")}, keeping ${config.keep}.`);
+    return;
+  }
+  if (args.action === "off") {
+    section.update(() => undefined);
+    const { backup: _backup, ...rest } = state.load();
+    state.save(rest);
+    logger.info("Scheduled backup turned off. The files already written stay where they are.");
+    return;
+  }
+  const { config } = readBackupConfig(section.read(), isAbsolute);
+  if (config === undefined) {
+    throw new Error("No scheduled backup. Set one up with: crosstune backup set --dir <folder>");
+  }
+  const journal = openJournal("cli");
+  const connections = openConnections(journal);
+  const now = new Date();
+  const outcome = await backUpEverything(connectThrough(connections), config);
+  const before = state.load();
+  state.save({ ...before, backup: afterRun(before.backup, config, outcome, now) });
+  output.set("outcome", outcome);
+  for (const line of describeOutcome(outcome)) {
+    logger.info(line);
+  }
+  if (outcome.status !== "ok") {
+    process.exitCode = 1;
+  }
 }
 
 /** How each event group is named on the command line and in its output. */
@@ -3163,6 +3315,10 @@ function printUsage(): void {
       "  crosstune notify remove <id>",
       "  crosstune notify events changes|failures|sign-in|conflicts on|off",
       "  crosstune notify test [<id>]",
+      "  crosstune backup",
+      "  crosstune backup set [--dir <folder>] [--keep N] [--every day|week] [--at HH:MM] [--weekday 0-6]",
+      "  crosstune backup off",
+      "  crosstune backup now",
       "  crosstune settings",
       "  crosstune settings never add|remove [--artist | --track | --album] <term>...",
       "  crosstune settings never clear",

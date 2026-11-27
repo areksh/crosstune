@@ -2,6 +2,7 @@
  * Argument parsing for CLI commands.
  */
 
+import type { BackupChange } from "../backup/change.js";
 import { isServiceName, type ServiceName } from "../services/names.js";
 import { serviceOf, type PlaylistId } from "../services/ids.js";
 import {
@@ -2159,6 +2160,82 @@ export function parseNotifyArgs(argv: readonly string[]): NotifyArgs {
     }
     default:
       throw new Error(`Unknown notify action: ${action}`);
+  }
+}
+
+/** What the `backup` command was asked to do. */
+export type BackupArgs =
+  | { action: "show" }
+  | { action: "set"; change: BackupChange }
+  | { action: "off" }
+  | { action: "now" };
+
+/**
+ * Parse the arguments for `backup`: nothing (show), `set [--dir <folder>]
+ * [--keep N] [--every day|week] [--at HH:MM] [--weekday 0-6]`, `off` and `now`.
+ * Whether the result suits the stored settings is for `backupConfig` to say.
+ *
+ * @throws {Error} on an unknown action or argument, a bad value, or `set` with nothing to change.
+ */
+export function parseBackupArgs(argv: readonly string[]): BackupArgs {
+  const [action, ...rest] = argv;
+  switch (action) {
+    case undefined:
+      return { action: "show" };
+    case "off":
+    case "now":
+      if (rest.length > 0) {
+        throw new Error(`backup ${action} takes no arguments`);
+      }
+      return { action };
+    case "set": {
+      const change: BackupChange = {};
+      for (let i = 0; i < rest.length; i += 1) {
+        const flag = rest[i];
+        const value = (): string => optionValue(rest, i);
+        switch (flag) {
+          case "--dir":
+            change.directory = value();
+            break;
+          case "--keep":
+            change.keep = wholeNumber("--keep", value(), 1, 365);
+            break;
+          case "--every": {
+            const every = value();
+            if (every !== "day" && every !== "week") {
+              throw new Error("--every must be day or week");
+            }
+            change.every = every;
+            break;
+          }
+          case "--at": {
+            const at = value();
+            if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(at)) {
+              throw new Error("--at must be a time such as 04:00");
+            }
+            change.at = at;
+            break;
+          }
+          case "--weekday": {
+            const day = value();
+            if (!/^[0-6]$/.test(day)) {
+              throw new Error("--weekday must be 0 (Sunday) to 6");
+            }
+            change.weekday = Number(day);
+            break;
+          }
+          default:
+            throw new Error(`Unknown argument: ${flag}`);
+        }
+        i += 1;
+      }
+      if (Object.keys(change).length === 0) {
+        throw new Error("backup set has nothing to change; give --dir, --keep, --every, --at or --weekday");
+      }
+      return { action: "set", change };
+    }
+    default:
+      throw new Error(`Unknown backup action: ${action}`);
   }
 }
 

@@ -313,3 +313,14 @@ describe("signInFacts", () => {
     ]);
   });
 });
+
+describe("backup notice", () => {
+  it("tells of a failed backup, once it has failed", () => {
+    const text = "The scheduled backup has failed; see crosstune for why.";
+    expect(noticesOf(facts({ backup: { failures: 1 } }))).toEqual([
+      { key: "backup", kind: "backup", event: "failures", standing: true, urgent: true, text },
+    ]);
+    expect(noticesOf(facts({ backup: { failures: 0 } }))).toEqual([]);
+    expect(noticesOf(facts())).toEqual([]);
+  });
+});
