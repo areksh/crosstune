@@ -343,7 +343,7 @@ npm run dev -- playlist-from-albums --name "Shuffled" --order shuffle --fit 80 \
 
 | Option | Artists | Similar artists | Albums |
 | --- | --- | --- | --- |
-| `--order` | `by-artist` (default), `take-turns` (round-robin between the artists), `shuffle` | the same, artists in plan order (each seed, then its similar artists) | `as-listed` (default) or `shuffle` |
+| `--order` | `by-artist` (default), `take-turns` (round-robin between the artists), `shuffle`, `spread` (a shuffle with no artist twice in a row where the songs allow it) | the same, artists in plan order (each seed, then its similar artists) | `as-listed` (default) or `shuffle` |
 | `--skip-favourites` | a track already in your favourite tracks is left out and the next most popular takes its place | the same | the track is left out of its album |
 | `--one-copy` | a later copy of a song already in the playlist (same ISRC, or the same artist and title, remasters included; live takes and remixes stay apart) is left out and replaced | the same, across seeds and similar artists | a song an earlier album already has is left out |
 | `--fit <minutes>` | trims to at most about that length, dropping from the end of each artist's tracks in turn so each keeps its most popular | the same | trims from the end of the list, keeping whole albums from the top |
@@ -545,7 +545,7 @@ B") unless `--name` is given (`--public` makes it public).
 | Option                 | Values                                                                              |
 | ---------------------- | ----------------------------------------------------------------------------------- |
 | `--mode`               | `merge` (every song once, default), `only-first` (in the first input but none of the others), `common` (in all of them) |
-| `--order`              | `sequential` (input 1, then 2, ...; default), `interleave` (take turns), `shuffle`   |
+| `--order`              | `sequential` (input 1, then 2, ...; default), `interleave` (take turns), `shuffle`, `spread` (a shuffle with no artist twice in a row where the songs allow it) |
 | `--keep`               | which copy of a song in several inputs: `highest-quality` (default) or `first`      |
 | `--exact-ids-only`     | count tracks as the same song only when their Qobuz ids match                       |
 
@@ -894,8 +894,9 @@ npm run dev -- jobs create discovery "Air" "Bonobo" --artists-per-rotation 10 --
 ```
 
 Combined takes `--mode merge|only-first|common`, `--order
-sequential|interleave|shuffle` (a shuffle that stays put as tracks come and
-go), `--keep highest-quality|first` and `--exact-ids-only`, like
+sequential|interleave|shuffle|spread` (a shuffle that stays put as tracks come
+and go; `spread` also keeps an artist from playing twice in a row where the
+songs allow it, and stays put the same way), `--keep highest-quality|first` and `--exact-ids-only`, like
 [Combine](#commands); with `only-first` or `common`, a pass that cannot read
 every input fails and retries rather than guessing. Smart rules (all must hold):
 `--hires`/`--cd`, `--decades 1990s,2000s`, `--genres jazz,soul`,
@@ -1226,7 +1227,8 @@ remembered in this browser.
    above") -- are replaced by the next most popular, and listed
    unticked with the reason where they rank, so you can tick one back on in
    its place. Above the list, choose the *Order* (by artist, take turns -- the
-   default -- or shuffle; "Plays as ..." previews the first few tracks) and
+   default -- shuffle, or shuffle with artists apart; "Plays as ..."
+   previews the first few tracks) and
    *Fit to length* (any length, or about 30 to 120 minutes), which unticks
    tracks from the end of each artist's list in turn. The save bar shows the
    ticked tracks' count and total length. Names that matched
@@ -1320,9 +1322,9 @@ remembered in this browser.
    and "all" then means what is shown.
 3. Edit: remove; move or copy to another playlist; make a new playlist of them;
    favourite; drag by the handle (a selection moves together); top, bottom or a
-   given place; *Sort* for sorting, shuffling or spreading out artists -- the
-   whole playlist or just the selected songs. *Taken out* lists what you removed,
-   to put any of it back.
+   given place; *Sort* for sorting, shuffling (also with artists apart) or
+   spreading out artists -- the whole playlist or just the selected songs.
+   *Taken out* lists what you removed, to put any of it back.
    Keys: arrows move, Space selects, Shift+arrows extend, Ctrl+A selects all
    shown, Delete removes, Alt+Up/Down moves, Ctrl+Z and Ctrl+Shift+Z undo and
    redo, Escape clears the selection.
@@ -1362,7 +1364,8 @@ playlist tells you what its next refresh will do to your edits.
    alone.
 2. Combine: a bar shows how the playlists overlap (only in the first, shared,
    only in the others), above the resulting tracks. Choose the order (playlist
-   1 then 2, taking turns, or shuffled) and, for a song in more than one,
+   1 then 2, taking turns, shuffled, or shuffled with artists apart) and, for
+   a song in more than one,
    whether to keep its highest-quality or its first copy. Untick any track you
    do not want.
 3. Save to a new playlist (named "A + B" until you change it) or add to an

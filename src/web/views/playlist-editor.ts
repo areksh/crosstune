@@ -42,6 +42,7 @@ import {
   reorder,
   retarget,
   searchIds,
+  shuffledApartIds,
   shuffleIds,
   sortIds,
   spreadArtists,
@@ -1187,6 +1188,7 @@ function renderSortMenu(): void {
     ]),
     arrange("Reverse", (entries) => entries.map((e) => e.playlistTrackId).reverse()),
     arrange("Shuffle", (entries) => shuffleIds(entries)),
+    arrange("Shuffle, artists apart", (entries) => shuffledApartIds(entries)),
     arrange("Spread out artists", (entries) => spreadArtists(entries)),
   );
 }

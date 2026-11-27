@@ -358,6 +358,12 @@ export function shuffleIds(entries: readonly Entry[], random: () => number = Mat
   );
 }
 
+/** A shuffle of the entries with no artist twice in a row where that can be done. */
+export function shuffledApartIds(entries: readonly Entry[], random: () => number = Math.random): EntryId[] {
+  const byId = new Map(entries.map((entry) => [entry.playlistTrackId, entry]));
+  return spreadArtists(shuffleIds(entries, random).map((id) => byId.get(id)!));
+}
+
 /**
  * Entry ids with no artist twice in a row where that can be done, otherwise
  * changing the order as little as it can: the next entry is the first left by

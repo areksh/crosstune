@@ -224,6 +224,10 @@
                       <input type="radio" name="playlist-order" value="shuffle" />
                       Shuffle
                     </label>
+                    <label>
+                      <input type="radio" name="playlist-order" value="spread" />
+                      Shuffle, artists apart
+                    </label>
                   </div>
                 </div>
                 <label class="field">
@@ -690,6 +694,10 @@
                     <label>
                       <input type="radio" name="similar-order" value="shuffle" />
                       Shuffle
+                    </label>
+                    <label>
+                      <input type="radio" name="similar-order" value="spread" />
+                      Shuffle, artists apart
                     </label>
                   </div>
                 </div>
@@ -1317,6 +1325,7 @@
                   <option value="sequential">Playlist 1 first, then 2</option>
                   <option value="interleave">Take turns</option>
                   <option value="shuffle">Shuffle</option>
+                  <option value="spread">Shuffle, artists apart</option>
                 </select>
               </label>
               <label class="field">
@@ -1835,6 +1844,7 @@
                         <option value="sequential">One after another</option>
                         <option value="interleave">Taking turns</option>
                         <option value="shuffle">Shuffled (stays put as tracks come and go)</option>
+                        <option value="spread">Shuffled, artists apart</option>
                       </select>
                     </label>
                     <label class="field">
@@ -1904,6 +1914,7 @@
                         <option value="newest-release">Newest releases first</option>
                         <option value="by-artist">By artist</option>
                         <option value="shuffle">Shuffled</option>
+                        <option value="spread">Shuffled, artists apart</option>
                       </select>
                     </label>
                   </div>

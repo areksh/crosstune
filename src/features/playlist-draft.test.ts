@@ -18,6 +18,7 @@ import {
   reorder,
   retarget,
   searchIds,
+  shuffledApartIds,
   shuffleIds,
   sortIds,
   spreadArtists,
@@ -298,5 +299,18 @@ describe("picking entries", () => {
     expect(searchIds(entries, "bjork")).toEqual([1, 2]);
     expect(searchIds(entries, "  homo JOGA ")).toEqual([1]);
     expect(searchIds(entries, "")).toEqual([1, 2]);
+  });
+});
+
+describe("shuffledApartIds", () => {
+  it("shuffles the entries, then keeps artists apart in that order", () => {
+    const entries = [1, 2, 3, 4, 5, 6].map((id) => entry(id, { artist: id <= 3 ? "A" : "B" }));
+    // A random source of 0 reverses nothing predictable, so check the outcome rather than the order.
+    for (const random of [() => 0, () => 0.99, Math.random]) {
+      const ids = shuffledApartIds(entries, random);
+      expect([...ids].sort()).toEqual([1, 2, 3, 4, 5, 6]);
+      const artists = ids.map((id) => entries.find((e) => e.playlistTrackId === id)!.artist);
+      artists.forEach((artist, i) => expect(artist).not.toBe(artists[i - 1]));
+    }
   });
 });

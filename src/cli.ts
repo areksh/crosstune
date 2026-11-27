@@ -20,7 +20,7 @@
  *
  *   crosstune playlist-from-artists --name "<name>" [--tracks N] [--public] \
  *       [--exclude-track <term>]... [--exclude-album <term>]... \
- *       [--exclude-artist <name>]... [--order by-artist|take-turns|shuffle] \
+ *       [--exclude-artist <name>]... [--order by-artist|take-turns|shuffle|spread] \
  *       [--skip-favourites] [--one-copy] [--fit <minutes>] "Artist One" ...
  *       Build a playlist from the given artists' top tracks. Artist names (or
  *       artist links) may also be piped on stdin, one per line. Tracks whose title, album's
@@ -141,7 +141,7 @@
  *       as for playlist-from-artists.
  *
  *   crosstune combine --playlist <id> --playlist <id> [...] [--favourites] \
- *       [--mode merge|only-first|common] [--order sequential|interleave|shuffle] \
+ *       [--mode merge|only-first|common] [--order sequential|interleave|shuffle|spread] \
  *       [--keep highest-quality|first] [--exact-ids-only] [--name <name>] \
  *       [--public] [--apply]
  *       Merge two or more playlists (and/or your favourites) into a new
@@ -2883,16 +2883,16 @@ function printUsage(): void {
       "  crosstune export (--favourites | --favourite-albums | --favourite-artists | --playlist <id> | --account) [--format <json|csv|text|m3u>] [--out <file>]",
       "  crosstune export --all-playlists --out-dir <dir> [--format <json|csv|text|m3u>]",
       "  crosstune import (--favourites | --favourite-albums | --favourite-artists | --playlist <id> | --new-playlist <name> | --account) [--format <json|csv|text|m3u|spotify>] [--public] [--apply] [--accept-likely] <file>",
-      "  crosstune combine --playlist <id> --playlist <id> [...] [--favourites] [--mode merge|only-first|common] [--order sequential|interleave|shuffle] [--keep highest-quality|first] [--exact-ids-only] [--name <name>] [--public] [--apply]",
+      "  crosstune combine --playlist <id> --playlist <id> [...] [--favourites] [--mode merge|only-first|common] [--order sequential|interleave|shuffle|spread] [--keep highest-quality|first] [--exact-ids-only] [--name <name>] [--public] [--apply]",
       "  crosstune stats (--favourites | --playlist <id> | --everything) [--json] [--decade-playlist <decade> [--name <name>] [--public] [--apply]]",
       "  crosstune history [--limit N]",
       "  crosstune undo [<id>] [--apply]",
       "  crosstune jobs [list | show <id> | pause <id> | resume <id> | run <id> [--dry-run] | remove <id> [--delete-playlist]]",
       "  crosstune jobs [suggestions <id> | accept <id> <key...>|--all | ignore <id> <key...>|--all]",
       '  crosstune jobs create new-releases ("Artist" ... | --favourites | --playlist <id>) --name "<name>" [--similar N] [--window last-days:N|since:YYYY-MM-DD|latest:N] [--include albums,eps,live,compilations] [--max-releases N] [--hide-favourites] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [--never-list apply|ignore] [shared options]',
-      '  crosstune jobs create combined <playlist|favourites>... --name "<name>" [--mode merge|only-first|common] [--order sequential|interleave|shuffle] [--keep highest-quality|first] [--exact-ids-only] [shared options]',
+      '  crosstune jobs create combined <playlist|favourites>... --name "<name>" [--mode merge|only-first|common] [--order sequential|interleave|shuffle|spread] [--keep highest-quality|first] [--exact-ids-only] [shared options]',
       '  crosstune jobs create follow <playlist> --name "<name>" [--archive] [shared options]',
-      '  crosstune jobs create smart <playlist|favourites>... --name "<name>" [--hires|--cd] [--decades 1990s,2000s] [--genres jazz,soul] [--favourited-within DAYS] [--min-length M:SS] [--max-length M:SS] [--order as-listed|newest-favourited|newest-release|by-artist|shuffle] [--never-list apply|ignore] [shared options]',
+      '  crosstune jobs create smart <playlist|favourites>... --name "<name>" [--hires|--cd] [--decades 1990s,2000s] [--genres jazz,soul] [--favourited-within DAYS] [--min-length M:SS] [--max-length M:SS] [--order as-listed|newest-favourited|newest-release|by-artist|shuffle|spread] [--never-list apply|ignore] [shared options]',
       '  crosstune jobs create discovery ("Artist" ... | --favourites | --playlist <id>) --name "<name>" [--similar N] [--artists-per-rotation M] [--tracks-per-artist K] [--rotation day|week] [--avoid-repeats N] [--keep-favourite-tracks] [--never-list apply|ignore] [shared options]',
       "  crosstune jobs create tidy <playlist|favourites> (--dedupe | --upgrade | --repair)... [shared options]",
       "    shared options: [--into <playlist>] [--edits respect|mirror] [--every hour|day|week] [--at HH:MM] [--weekday mon..sun] [--dedupe[=every-pass|weekly|monthly]] [--upgrade[=...]] [--repair[=...]] [--repair-remove] [--dedupe-keep <chain>] [--suggest] [--max-tracks N] [--fit <minutes>] [--public] [--apply]",
@@ -2915,7 +2915,7 @@ function printUsage(): void {
       "--exclude-artist matches the whole artist name, ignoring case and accents (\"Drake\" skips Drake, not Nick Drake); /pattern/ is a regex on the name. similar-artists never walks to an excluded artist.",
       "--no-never-list leaves your never-list out of that run (it applies to these commands by default; see crosstune settings).",
       "--discs keeps only the listed discs of each album, e.g. 1 or 1,3-4.",
-      "Plan options (playlist-from-artists, similar-artists, playlist-from-albums): --order by-artist|take-turns|shuffle (albums: as-listed|shuffle; default by-artist/as-listed), --skip-favourites (leave out tracks already in your favourites), --one-copy (one copy of each song, remasters included), --fit <minutes> (trim to at most about that length).",
+      "Plan options (playlist-from-artists, similar-artists, playlist-from-albums): --order by-artist|take-turns|shuffle|spread (albums: as-listed|shuffle; default by-artist/as-listed), --skip-favourites (leave out tracks already in your favourites), --one-copy (one copy of each song, remasters included), --fit <minutes> (trim to at most about that length).",
       "similar-artists defaults: --similar 3, --depth 1, --max-artists 100 (no upper limits), --tracks 3 (1-30), --seed-tracks 5 (0-100), --seeds 10 (1-50); --playlist adds only with --apply; very large runs need --yes.",
       "Keep strategies: first-added (default), last-added, highest-quality, oldest, newest; join several with commas to break ties (e.g. highest-quality,oldest).",
       "deduplicate reports only unless --apply is given; songs held in other versions (live, acoustic, remixes) are listed and kept, unless --include-versions counts them as duplicates.",
