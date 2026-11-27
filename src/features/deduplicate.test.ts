@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it, vi } from "vitest";
 
 import type { Track } from "../services/model.js";
@@ -12,6 +14,7 @@ import {
   otherVersions,
   findDuplicateGroups,
   formatResolutionReport,
+  KEEP_LABELS,
   KEEP_STRATEGIES,
   normalise,
   removePlaylistEntries,
@@ -730,5 +733,15 @@ describe("keeping one of several copies of the very same track", () => {
     expect(toDedupTrack({ id: 1, title: "A", addedAt: "2024-05-01T00:00:00Z" } as Track).addedAt).toBe(
       "2024-05-01T00:00:00Z",
     );
+  });
+});
+
+describe("KEEP_LABELS", () => {
+  it("has a label for every strategy, the same words as the Deduplicator's form", () => {
+    expect(Object.keys(KEEP_LABELS).sort()).toEqual([...KEEP_STRATEGIES].sort());
+    const html = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+    const select = /<select id="dedup-keep">([\s\S]*?)<\/select>/.exec(html)?.[1] ?? "";
+    const options = [...select.matchAll(/<option value="([^"]*)">([^<]*)<\/option>/g)].map((m) => [m[1], m[2]]);
+    expect(options).toEqual(KEEP_STRATEGIES.map((strategy) => [strategy, KEEP_LABELS[strategy]]));
   });
 });
