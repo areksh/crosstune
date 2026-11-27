@@ -1009,7 +1009,7 @@ async function exportData(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
     };
   }
   if (source.type === "account") {
-    const backup = await buildBackup(deps.service);
+    const backup = await buildBackup(deps.service, deps.ownerId === undefined ? {} : { owner: deps.ownerId });
     return {
       status: 200,
       body: {

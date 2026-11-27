@@ -2777,7 +2777,8 @@ function planExport(argv: string[]): (client: MusicService) => Promise<void> {
     let content: string;
     if (source.type === "account") {
       note("Backing up your account...");
-      const backup = await buildBackup(client);
+      const owner = client.account()?.id;
+      const backup = await buildBackup(client, owner === undefined ? {} : { owner });
       content = serializeBackup(backup);
       output.assign({
         format: "json",
@@ -2787,6 +2788,7 @@ function planExport(argv: string[]): (client: MusicService) => Promise<void> {
           artists: backup.favourites.artists.length,
         },
         playlists: backup.playlists.length,
+        followed: backup.followed?.length ?? 0,
       });
       note(
         `  ${backup.favourites.tracks.length} favourite tracks, ` +
@@ -2794,6 +2796,9 @@ function planExport(argv: string[]): (client: MusicService) => Promise<void> {
           `${count(backup.favourites.artists.length, "artist")}, ` +
           `${backup.playlists.length} playlists`,
       );
+      if (backup.followed !== undefined && backup.followed.length > 0) {
+        note(`  ${count(backup.followed.length, "followed playlist")} listed by name only`);
+      }
     } else {
       const format = resolveExportFormat(args);
       const collection = await collectCollection(client, source);
@@ -2973,6 +2978,9 @@ function planRestore(
       if (playlist.missing.length > 0) {
         logger.info(`  ${playlist.name}: ${count(playlist.missing.length, "song")} did not arrive.`);
       }
+    }
+    if (result.followed > 0) {
+      logger.info(`  ${count(result.followed, "followed playlist")} not restored: a backup lists them by name only.`);
     }
   };
 }

@@ -35,6 +35,7 @@ import {
   type ArtistId,
   type PlaylistId,
   type TrackId,
+  type UserId,
 } from "../services/ids.js";
 import type { Album, Artist, Playlist, Track } from "../services/model.js";
 import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
@@ -103,16 +104,30 @@ export type Collection =
   | { kind: "albums"; items: ExportAlbum[] }
   | { kind: "artists"; items: ExportArtist[] };
 
-/** A full-account backup: every favourite collection plus every playlist. */
+/** A playlist the user follows but does not own: in a backup by name only, and never restored. */
+export interface FollowedPlaylist {
+  /** The service-tagged id. */
+  id: string;
+  name: string;
+}
+
+/**
+ * A full-account backup: every favourite collection plus the user's playlists.
+ * `account` and `followed` are absent from files written before they were.
+ */
 export interface LibraryBackup {
   formatVersion: number;
   exportedAt: string;
+  /** Whose library it is: the service-tagged user id, when the backup was made knowing it. */
+  account?: { id: string };
   favourites: {
     tracks: ExportTrack[];
     albums: ExportAlbum[];
     artists: ExportArtist[];
   };
   playlists: ExportPlaylist[];
+  /** Playlists the user only follows, listed and not read. */
+  followed?: FollowedPlaylist[];
 }
 
 // --- Domain -> portable ----------------------------------------------------
@@ -167,7 +182,7 @@ export function serializeCollection(
 
 /** Serialise a full backup (JSON only -- it is the lossless format). */
 export function serializeBackup(backup: LibraryBackup): string {
-  const { favourites, playlists, ...rest } = backup;
+  const { favourites, playlists, followed, ...rest } = backup;
   const document = {
     ...rest,
     favourites: {
@@ -176,6 +191,7 @@ export function serializeBackup(backup: LibraryBackup): string {
       artists: favourites.artists.map(toFileItem),
     },
     playlists: playlists.map(({ tracks, ...playlist }) => ({ ...playlist, tracks: tracks.map(toFileItem) })),
+    ...(followed !== undefined && followed.length > 0 && { followed }),
   };
   return `${JSON.stringify(document, null, 2)}\n`;
 }
@@ -582,11 +598,13 @@ export function parseBackup(content: string): LibraryBackup {
   }
   const favourites = data["favourites"];
   const playlistsRaw = Array.isArray(data["playlists"]) ? data["playlists"] : [];
-  return {
+  const account = data["account"];
+  const backup: LibraryBackup = {
     formatVersion:
       typeof data["formatVersion"] === "number" ? data["formatVersion"] : 0,
     exportedAt:
       typeof data["exportedAt"] === "string" ? data["exportedAt"] : "",
+    ...(isRecord(account) && typeof account["id"] === "string" && { account: { id: account["id"] } }),
     favourites: {
       tracks: arrayOf(favourites["tracks"]).flatMap(exportTrackFromJson),
       albums: arrayOf(favourites["albums"]).flatMap(exportAlbumFromJson),
@@ -594,6 +612,10 @@ export function parseBackup(content: string): LibraryBackup {
     },
     playlists: playlistsRaw.map(exportPlaylistFromJson),
   };
+  if (Array.isArray(data["followed"])) {
+    backup.followed = data["followed"].flatMap(followedFromJson);
+  }
+  return backup;
 }
 
 // --- Resolution (phase one) ------------------------------------------------
@@ -1176,17 +1198,44 @@ export async function collectCollection(
   }
 }
 
-/** Read every favourite collection and every owned playlist into a backup. */
+/** What {@link buildBackup} is told: the clock, and whose library it is. */
+export interface BackupOptions {
+  now?: () => Date;
+  /**
+   * The signed-in user. With it, a playlist is read only when it is the
+   * user's: no owner given, this one, or collaborative; the others are listed
+   * in `followed` (a service may not let them be read), and the backup names
+   * the account. Without it every playlist listed is read, as before.
+   */
+  owner?: UserId;
+}
+
+/** Whether a playlist is the user's own or one the user shares in. */
+function isOwnPlaylist(playlist: Playlist, owner: UserId): boolean {
+  return playlist.ownerId === undefined || playlist.ownerId === owner || playlist.isCollaborative === true;
+}
+
+/**
+ * Read every favourite collection and the user's playlists into a backup.
+ *
+ * @param options the clock alone (as older callers pass it), or {@link BackupOptions}.
+ */
 export async function buildBackup(
   client: ExportClient,
-  now: () => Date = () => new Date(),
+  options: (() => Date) | BackupOptions = {},
 ): Promise<LibraryBackup> {
-  const [tracks, albums, artists, playlists] = await Promise.all([
+  const { now = () => new Date(), owner } = typeof options === "function" ? { now: options } : options;
+  const [tracks, albums, artists, listed] = await Promise.all([
     client.getFavoriteTracks(),
     client.getFavoriteAlbums(),
     client.getFavoriteArtists(),
     client.getUserPlaylists(),
   ]);
+  const playlists = owner === undefined ? listed : listed.filter((playlist) => isOwnPlaylist(playlist, owner));
+  const followed: FollowedPlaylist[] =
+    owner === undefined
+      ? []
+      : listed.filter((playlist) => !isOwnPlaylist(playlist, owner)).map((playlist) => ({ id: String(playlist.id), name: playlist.name }));
   const exportPlaylists: ExportPlaylist[] = [];
   for (const playlist of playlists) {
     const playlistTracks = await client.getPlaylistTracks(playlist.id);
@@ -1198,12 +1247,14 @@ export async function buildBackup(
   return {
     formatVersion: BACKUP_FORMAT_VERSION,
     exportedAt: now().toISOString(),
+    ...(owner !== undefined && { account: { id: String(owner) } }),
     favourites: {
       tracks: tracks.map(toExportTrack),
       albums: albums.map(toExportAlbum),
       artists: artists.map(toExportArtist),
     },
     playlists: exportPlaylists,
+    ...(followed.length > 0 && { followed }),
   };
 }
 
@@ -1304,6 +1355,8 @@ export interface RestoreResult {
    * and the backup's songs that did not arrive, counting repeats.
    */
   playlists: Array<{ name: string; trackCount: number; missing: TrackId[] }>;
+  /** Playlists the backup lists as only followed, which are not restored. */
+  followed: number;
 }
 
 /**
@@ -1342,6 +1395,7 @@ export async function restoreBackup(
     favouriteAlbums: albumIds.length,
     favouriteArtists: artistIds.length,
     playlists,
+    followed: backup.followed?.length ?? 0,
   };
 }
 
@@ -1511,9 +1565,17 @@ function exportAlbumFromJson(item: unknown): ExportAlbum[] {
   return [out];
 }
 
+/** A backup's artist: its id read as a track's is, so that every service's comes back. */
 function exportArtistFromJson(item: unknown): ExportArtist[] {
   const parsed = parsedArtistFromJson(item);
-  return parsed.id === undefined ? [] : [{ id: parsed.id, name: parsed.name ?? "" }];
+  const id = isRecord(item) ? readId<ArtistId>(item["id"]) : undefined;
+  return id === undefined ? [] : [{ id, name: parsed.name ?? "" }];
+}
+
+function followedFromJson(item: unknown): FollowedPlaylist[] {
+  return isRecord(item) && typeof item["id"] === "string" && typeof item["name"] === "string"
+    ? [{ id: item["id"], name: item["name"] }]
+    : [];
 }
 
 function exportPlaylistFromJson(item: unknown): ExportPlaylist {

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ServiceError } from "../services/errors.js";
 import { qid } from "../services/ids.test-support.js";
-import { tagId, type AlbumId, type ArtistId, type TrackId } from "../services/ids.js";
+import { tagId, type AlbumId, type AnyId, type ArtistId, type PlaylistId, type TrackId, type UserId } from "../services/ids.js";
 import type { Album, Artist, Playlist, Track } from "../services/model.js";
 import {
   buildBackup,
@@ -1087,5 +1087,119 @@ describe("ids in files from elsewhere", () => {
     };
     await expect(restoreBackup(writer, backup)).rejects.toMatchObject({ kind: "bad-id" });
     expect(writer.calls).toEqual({});
+  });
+});
+
+describe("a backup of the user's own playlists, and the ones only followed", () => {
+  const me = tagId<UserId>("spotify", "me");
+  const them = tagId<UserId>("spotify", "them");
+  const sid = <T extends AnyId>(native: string): T => tagId<T>("spotify", native);
+
+  function followingClient() {
+    const getPlaylistTracks = vi.fn(async (id: PlaylistId): Promise<Track[]> => {
+      if (id === sid("theirs")) {
+        throw new Error("Spotify does not let crosstune read another user's playlist");
+      }
+      return [{ id: sid<TrackId>(`t-${String(id).slice(8)}`), title: "Song" }];
+    });
+    const client: ExportClient = {
+      getFavoriteTracks: async () => [{ id: sid<TrackId>("fav"), title: "Fav" }],
+      getFavoriteAlbums: async () => [],
+      getFavoriteArtists: async () => [],
+      getUserPlaylists: async () => [
+        { id: sid<PlaylistId>("mine"), name: "Mine", ownerId: me },
+        { id: sid<PlaylistId>("theirs"), name: "Theirs", ownerId: them },
+        { id: sid<PlaylistId>("shared"), name: "Shared", ownerId: them, isCollaborative: true },
+        { id: sid<PlaylistId>("unknown"), name: "No owner said" },
+      ],
+      getPlaylistTracks,
+    };
+    return { client, getPlaylistTracks };
+  }
+
+  it("holds the songs of the user's own playlists, and only lists one the user follows, without reading it", async () => {
+    const { client, getPlaylistTracks } = followingClient();
+    const backup = await buildBackup(client, { now: () => new Date("2026-11-27T00:00:00Z"), owner: me });
+    expect(backup.playlists.map((playlist) => playlist.name)).toEqual(["Mine", "Shared", "No owner said"]);
+    expect(backup.followed).toEqual([{ id: "spotify:theirs", name: "Theirs" }]);
+    expect(backup.account).toEqual({ id: "spotify:me" });
+    expect(backup.exportedAt).toBe("2026-11-27T00:00:00.000Z");
+    expect(getPlaylistTracks).not.toHaveBeenCalledWith(sid("theirs"));
+    expect(getPlaylistTracks).toHaveBeenCalledTimes(3);
+  });
+
+  it("backs up a collaborative playlist of someone else's with its songs", async () => {
+    const { client } = followingClient();
+    const backup = await buildBackup(client, { owner: me });
+    expect(backup.playlists.find((playlist) => playlist.name === "Shared")?.tracks).toEqual([
+      { id: sid("t-shared"), title: "Song" },
+    ]);
+  });
+
+  it("without an owner reads every playlist, as before, and names no account", async () => {
+    const client = fakeExportClient();
+    client.getUserPlaylists = async () => [{ id: qid(7), name: "Chill", ownerId: tagId<UserId>("qobuz", 99) }];
+    const backup = await buildBackup(client, () => new Date("2026-07-07T00:00:00Z"));
+    expect(backup.playlists).toHaveLength(1);
+    expect(backup).not.toHaveProperty("followed");
+    expect(backup).not.toHaveProperty("account");
+    await expect(buildBackup(followingClient().client)).rejects.toThrow(/another user's playlist/);
+  });
+
+  it("leaves out an empty list of followed playlists", async () => {
+    const backup = await buildBackup(fakeExportClient(), { owner: tagId<UserId>("qobuz", 1) });
+    expect(backup).not.toHaveProperty("followed");
+    expect(JSON.parse(serializeBackup(backup))).not.toHaveProperty("followed");
+    expect(JSON.parse(serializeBackup({ ...backup, followed: [] }))).not.toHaveProperty("followed");
+  });
+
+  it("round-trips the followed playlists and the account through a file", async () => {
+    const backup = await buildBackup(followingClient().client, { owner: me });
+    const text = serializeBackup(backup);
+    expect(JSON.parse(text)).toMatchObject({
+      account: { id: "spotify:me" },
+      followed: [{ id: "spotify:theirs", name: "Theirs" }],
+    });
+    expect(parseBackup(text)).toEqual(backup);
+  });
+
+  it("reads a file without them as before, and skips a followed entry that is not one", () => {
+    const old = parseBackup(JSON.stringify({ formatVersion: 1, exportedAt: "", favourites: {}, playlists: [] }));
+    expect(old).not.toHaveProperty("followed");
+    expect(old).not.toHaveProperty("account");
+    const odd = parseBackup(
+      JSON.stringify({ favourites: {}, account: { id: 5 }, followed: [{ id: "spotify:x", name: "X" }, { id: 3 }, "y"] }),
+    );
+    expect(odd.followed).toEqual([{ id: "spotify:x", name: "X" }]);
+    expect(odd).not.toHaveProperty("account");
+  });
+
+  it("restores no followed playlist, and says how many it did not", async () => {
+    const writer = fakeWriter();
+    readBackFrom(writer);
+    const backup = parseBackup(serializeBackup(await buildBackup(followingClient().client, { owner: me })));
+    const result = await restoreBackup(writer, backup);
+    expect((writer.calls["createPlaylist"] ?? []).map((call) => (call as unknown[])[0])).toEqual(["Mine", "Shared", "No owner said"]);
+    expect(result.followed).toBe(1);
+    const none = await restoreBackup(fakeWriter(), { ...backup, playlists: [], followed: undefined as never });
+    expect(none.followed).toBe(0);
+  });
+});
+
+describe("a backup of each service's ids", () => {
+  it.each(["qobuz", "tidal", "spotify"] as const)("gives back every collection of a %s backup whole", (service) => {
+    const native = service === "qobuz" ? ["12", "0060254735156", "7", "13"] : ["a12", "b0060", "c7", "d13"];
+    const [track, album, artist, other] = native as [string, string, string, string];
+    const backup: LibraryBackup = {
+      formatVersion: 1,
+      exportedAt: "2026-11-27T00:00:00.000Z",
+      favourites: {
+        tracks: [{ id: tagId<TrackId>(service, track), title: "Roads" }],
+        albums: [{ id: tagId<AlbumId>(service, album), title: "Dummy" }],
+        artists: [{ id: tagId<ArtistId>(service, artist), name: "Portishead" }],
+      },
+      playlists: [{ name: "Mix", tracks: [{ id: tagId<TrackId>(service, other), title: "Glory Box" }] }],
+    };
+    expect(parseBackup(serializeBackup(backup))).toEqual(backup);
   });
 });

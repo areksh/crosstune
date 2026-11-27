@@ -1402,6 +1402,31 @@ describe("POST /api/export", () => {
     expect(JSON.parse(body.content)).toMatchObject({ formatVersion: 1 });
   });
 
+  it("backs up only the signed-in user's playlists, listing one the user follows without reading it", async () => {
+    const getPlaylistTracks = vi.fn(async (id: unknown) => {
+      if (id === qid(4)) throw new Error("not yours");
+      return [{ id: qid(1), title: "R" }];
+    });
+    const svc = service({
+      getUserPlaylists: vi.fn(async () => [
+        { id: qid(3), name: "Mine", ownerId: qid(10) },
+        { id: qid(4), name: "Theirs", ownerId: qid(11) },
+      ]) as never,
+      getPlaylistTracks: getPlaylistTracks as never,
+    });
+    const res = await handleApi(
+      request("POST", "/api/export", { source: { type: "account" } }),
+      deps({ service: svc, ownerId: qid(10) as never }),
+    );
+    expect(res.status).toBe(200);
+    expect(JSON.parse((res.body as { content: string }).content)).toMatchObject({
+      account: { id: "qobuz:10" },
+      playlists: [{ name: "Mine" }],
+      followed: [{ id: "qobuz:4", name: "Theirs" }],
+    });
+    expect(getPlaylistTracks).not.toHaveBeenCalledWith(qid(4));
+  });
+
   it("rejects an unknown source type", async () => {
     const res = await handleApi(
       request("POST", "/api/export", { source: { type: "nope" }, format: "csv" }),

@@ -398,6 +398,7 @@ async function onCommit(): Promise<void> {
         favouriteAlbums: number;
         favouriteArtists: number;
         playlists: Array<{ name: string; missing: unknown[] }>;
+        followed?: number;
       }>("POST", "/api/restore", { content });
       resultNode.hidden = false;
       resultNode.textContent =
@@ -407,7 +408,10 @@ async function onCommit(): Promise<void> {
         result.playlists
           .filter((p) => p.missing.length > 0)
           .map((p) => ` "${p.name}": ${p.missing.length} songs did not arrive.`)
-          .join("");
+          .join("") +
+        (result.followed !== undefined && result.followed > 0
+          ? ` ${result.followed} followed playlists not restored: a backup lists them by name only.`
+          : "");
     } else {
       if (currentPlan === undefined) {
         return;
