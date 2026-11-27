@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { channelDetail, eventLabel, fieldsFor, parseHeaders, resultLine } from "./notify-view.js";
+import { channelDetail, eventLabel, fieldsFor, parseHeaders, resultLine, urlPlaceholder } from "./notify-view.js";
 
 describe("notify-view", () => {
   it("words each event", () => {
@@ -21,6 +21,13 @@ describe("notify-view", () => {
     expect(fieldsFor("discord")).toEqual({ url: true, token: false, headers: false });
     expect(fieldsFor("webhook")).toEqual({ url: true, token: false, headers: true });
     expect(fieldsFor("desktop")).toEqual({ url: false, token: false, headers: false });
+  });
+  it("shows an example address for each type", () => {
+    expect(urlPlaceholder("ntfy")).toBe("https://ntfy.sh/your-topic");
+    expect(urlPlaceholder("gotify")).toBe("https://gotify.example.com");
+    expect(urlPlaceholder("discord")).toBe("https://discord.com/api/webhooks/…");
+    expect(urlPlaceholder("webhook")).toBe("https://…");
+    expect(urlPlaceholder("desktop")).toBe("");
   });
   it("words a send result", () => {
     expect(resultLine({ id: "a", name: "ntfy at ntfy.sh (a)", ok: true })).toBe("ntfy at ntfy.sh (a): sent");

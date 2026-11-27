@@ -8,7 +8,7 @@
 
 import { channelName, type PublicChannel, type PublicNotify, EVENT_NAMES, type EventName } from "../../notify/model.js";
 import type { SendResult } from "../../notify/send.js";
-import { channelDetail, eventLabel, fieldsFor, parseHeaders, resultLine } from "../../ui/notify-view.js";
+import { channelDetail, eventLabel, fieldsFor, parseHeaders, resultLine, urlPlaceholder } from "../../ui/notify-view.js";
 import { api } from "../api.js";
 import { openDialog } from "../dialog.js";
 import { el, showError } from "../dom.js";
@@ -94,6 +94,10 @@ async function load(): Promise<void> {
     setLines(el("notify-problems"), read.problems ?? []);
     render(read.notify);
   } catch (error) {
+    // Show no channel that could not be confirmed.
+    current = undefined;
+    el("notify-channels").replaceChildren();
+    setLines(el("notify-problems"), []);
     showError(el("notify-error"), (error as Error).message);
   }
 }
@@ -102,6 +106,7 @@ function showFields(): void {
   const type = el<HTMLSelectElement>("notify-type").value as PublicChannel["type"];
   const fields = fieldsFor(type);
   el("notify-url-field").hidden = !fields.url;
+  el<HTMLInputElement>("notify-url").placeholder = urlPlaceholder(type);
   el("notify-token-field").hidden = fields.token === false;
   el("notify-token-label").textContent = fields.token === "optional" ? "Token (optional)" : "Token";
   el("notify-headers-field").hidden = !fields.headers;

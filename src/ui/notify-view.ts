@@ -41,6 +41,22 @@ export function fieldsFor(type: Channel["type"]): { url: boolean; token: "requir
   }
 }
 
+/** An example address for a type of channel, for the empty field; none for the desktop. */
+export function urlPlaceholder(type: Channel["type"]): string {
+  switch (type) {
+    case "ntfy":
+      return "https://ntfy.sh/your-topic";
+    case "gotify":
+      return "https://gotify.example.com";
+    case "discord":
+      return "https://discord.com/api/webhooks/…";
+    case "webhook":
+      return "https://…";
+    case "desktop":
+      return "";
+  }
+}
+
 /** One line for the outcome of a test send. */
 export function resultLine(result: SendResult): string {
   if (result.skipped === true) {
