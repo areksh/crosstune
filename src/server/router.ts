@@ -137,6 +137,7 @@ import {
   type CombineOrder,
   type CombineSource,
 } from "../features/combine.js";
+import { commitHealth, resolveHealth, type HealthFix } from "../features/health.js";
 import { collectLibrary, computeStats, type StatsSource } from "../features/stats.js";
 import {
   MAX_PARTS,
@@ -447,6 +448,7 @@ export const WRITE_ROUTES: Record<string, string> = {
   "/api/word-play/commit": "word-play",
   "/api/split/commit": "split",
   [TRANSFER_COMMIT]: "transfer",
+  "/api/health/apply": "health",
   ...Object.fromEntries(MANAGER_WRITES.map((path) => [path, "playlist-manager"])),
 };
 
@@ -572,6 +574,12 @@ async function route(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
   }
   if (req.method === "POST" && req.path === "/api/split/commit") {
     return withWriteLock(deps, () => splitCommit(req.body, deps));
+  }
+  if (req.method === "POST" && req.path === "/api/health") {
+    return { status: 200, body: await resolveHealth(deps.service, deps.ownerId === undefined ? {} : { owner: deps.ownerId }) };
+  }
+  if (req.method === "POST" && req.path === "/api/health/apply") {
+    return withWriteLock(deps, () => healthApply(req.body, deps));
   }
   if (req.method === "POST" && req.path === "/api/stats") {
     return libraryStats(req.body, deps);
@@ -2214,6 +2222,28 @@ async function libraryStats(body: unknown, deps: ApiDeps): Promise<ApiResponse> 
     ...(duration !== undefined && { duration }),
   }));
   return { status: 200, body: { ...computeStats(library), songs } };
+}
+
+/** Add the albums / follow the artists of a health report: `{ type, albumIds }` or `{ type, artistIds }`. */
+async function healthApply(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
+  const bad = (error: string): ApiResponse => ({ status: 400, body: { error } });
+  if (!isRecord(body)) {
+    return bad("expected a JSON object");
+  }
+  const keys = Object.keys(body).sort().join();
+  let fix: HealthFix;
+  if (body["type"] === "favourite-albums" && keys === "albumIds,type") {
+    const ids = Array.isArray(body["albumIds"]) ? body["albumIds"].map((id: unknown) => readAlbumId(id)) : [];
+    if (!ids.every((id): id is AlbumId => id !== undefined)) return bad("albumIds must be a list of album ids");
+    fix = { type: "favourite-albums", albumIds: ids };
+  } else if (body["type"] === "follow-artists" && keys === "artistIds,type") {
+    const ids = Array.isArray(body["artistIds"]) ? body["artistIds"].map((id: unknown) => readId<ArtistId>(id)) : [];
+    if (!ids.every((id): id is ArtistId => id !== undefined)) return bad("artistIds must be a list of artist ids");
+    fix = { type: "follow-artists", artistIds: ids };
+  } else {
+    return bad("expected { type: favourite-albums, albumIds } or { type: follow-artists, artistIds }");
+  }
+  return { status: 200, body: await commitHealth(deps.service, fix) };
 }
 
 function isKeepStrategy(value: unknown): value is KeepStrategy {

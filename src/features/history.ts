@@ -882,6 +882,7 @@ const TOOL_NAMES: Record<string, string> = {
   combine: "Combine playlists",
   upgrade: "Upgrade & repair",
   stats: "Library stats",
+  health: "Library health",
   split: "Split",
   "new-releases": "New releases",
   managed: "Managed playlist",

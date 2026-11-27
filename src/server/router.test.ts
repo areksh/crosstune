@@ -12,6 +12,7 @@ import {
 import { ServiceError } from "../services/model.js";
 import { QobuzError } from "../services/qobuz/index.js";
 import { FakeAccount, MemoryStore } from "../features/fake-account.test-support.js";
+import { toolName } from "../features/history.js";
 import { Journal, recordingClient } from "../features/journal.js";
 import { emptyJobState, type JobsFile, type JobState } from "../jobs/model.js";
 import type { RefreshPreview } from "../jobs/refresh.js";
@@ -2399,6 +2400,10 @@ function historyDeps() {
     deletePlaylist: (id) => account.deletePlaylist(id),
     addFavoriteTracks: (ids) => account.addFavoriteTracks(ids),
     removeFavoriteTracks: (ids) => account.removeFavoriteTracks(ids),
+    getFavoriteAlbums: async () => (await account.getFavoriteAlbums()) as Album[],
+    getFavoriteArtists: async () => (await account.getFavoriteArtists()) as Artist[],
+    addFavoriteAlbums: (ids) => account.addFavoriteAlbums(ids),
+    addFavoriteArtists: (ids) => account.addFavoriteArtists(ids),
   });
   return {
     journal,
@@ -2944,5 +2949,86 @@ describe("split routes", () => {
       expect(res.status, JSON.stringify(body).slice(0, 60)).toBe(400);
     }
     expect(createPlaylist).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/health and /api/health/apply", () => {
+  it("answers the report, reading the user's own playlists by the signed-in owner", async () => {
+    const svc = service({
+      getFavoriteTracks: vi.fn(async () => [{ id: qid(1), title: "Loose", artist: "A" }] as Track[]),
+      getUserPlaylists: vi.fn(async () => [{ id: qid(7), name: "Theirs", ownerId: qid(99) }] as Playlist[]),
+    });
+    const res = await handleApi(request("POST", "/api/health", {}), deps({ service: svc, ownerId: qid(10) as never }));
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      counts: { favouriteTracks: 1, playlists: 0, followed: 1 },
+      orphans: { total: 1, trackIds: [qid(1)] },
+    });
+    expect(svc.getPlaylistTracks).not.toHaveBeenCalled();
+    expect((await handleApi(request("POST", "/api/health"), deps({ service: svc }))).status).toBe(200);
+  });
+
+  function applyDeps() {
+    const h = historyDeps();
+    h.account.favourites.albums = [tagId("qobuz", "a2") as never];
+    return h;
+  }
+
+  it("adds the albums as one History entry called Library health", async () => {
+    const { journal, account, deps: d } = applyDeps();
+    const res = await handleApi(
+      request("POST", "/api/health/apply", { type: "favourite-albums", albumIds: ["qobuz:a1", "qobuz:a2", "qobuz:a3"] }),
+      d,
+    );
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ added: 2 });
+    expect(account.favourites.albums).toEqual(["qobuz:a2", "qobuz:a1", "qobuz:a3"]);
+    expect(journal.items()).toHaveLength(1);
+    expect(journal.items()[0]).toMatchObject({ tool: "health", source: "web" });
+    expect(JSON.stringify(journal.items()[0])).toContain("qobuz:a1");
+    expect(JSON.stringify(journal.items()[0])).toContain("qobuz:a3");
+    expect(JSON.stringify(journal.items()[0])).not.toContain("qobuz:a2\"");
+  });
+
+  it("follows the artists", async () => {
+    const { journal, account, deps: d } = applyDeps();
+    const res = await handleApi(request("POST", "/api/health/apply", { type: "follow-artists", artistIds: [qid(5), qid(6)] }), d);
+    expect(res.body).toEqual({ added: 2 });
+    expect(account.favourites.artists).toEqual([qid(5), qid(6)]);
+    expect(journal.items()[0]).toMatchObject({ tool: "health" });
+  });
+
+  it("records a commit that names the health tool as Library health", async () => {
+    const { journal, deps: d } = historyDeps();
+    const res = await handleApi(
+      request("POST", "/api/commit", { tool: "health", target: { type: "new", name: "Loose" }, trackIds: [qid(5)] }),
+      d,
+    );
+    expect(res.status).toBe(200);
+    expect(toolName(journal.items()[0]!.tool)).toBe("Library health");
+  });
+
+  it("refuses malformed bodies, writing nothing", async () => {
+    const { journal, account, deps: d } = applyDeps();
+    const bodies: unknown[] = [
+      undefined,
+      {},
+      { type: "nope", albumIds: ["qobuz:a1"] },
+      { type: "favourite-albums" },
+      { type: "favourite-albums", albumIds: [] },
+      { type: "favourite-albums", albumIds: [1] },
+      { type: "favourite-albums", albumIds: ["qobuz:a1"], artistIds: [qid(1)] },
+      { type: "favourite-albums", artistIds: [qid(1)] },
+      { type: "follow-artists", artistIds: "x" },
+      { type: "follow-artists", artistIds: [qid(1)], extra: true },
+      { type: "favourite-albums", albumIds: Array.from({ length: 501 }, (_, i) => `qobuz:a${i}`) },
+    ];
+    for (const body of bodies) {
+      const res = await handleApi(request("POST", "/api/health/apply", body), d);
+      expect(res.status, JSON.stringify(body)?.slice(0, 80)).toBe(400);
+    }
+    expect(account.favourites.albums).toEqual(["qobuz:a2"]);
+    expect(account.favourites.artists).toEqual([]);
+    expect(journal.items()).toHaveLength(0);
   });
 });

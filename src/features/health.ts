@@ -14,7 +14,8 @@
  * label ({@link SongSet}).
  */
 
-import type { AlbumId, ArtistId, PlaylistId, TrackId, UserId } from "../services/ids.js";
+import { ServiceError } from "../services/errors.js";
+import { checkAllOn, type AlbumId, type ArtistId, type PlaylistId, type ServiceName, type TrackId, type UserId } from "../services/ids.js";
 import { normaliseIsrc } from "../services/isrc.js";
 import type { Album, Artist, Playlist, Track } from "../services/model.js";
 import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
@@ -418,29 +419,100 @@ export async function resolveHealth(client: HealthClient, options: { owner?: Use
   return healthOf(library);
 }
 
-/** The report as text for the CLI: up to ten lines a finding. */
-export function formatHealth(report: HealthReport): string {
+/** The findings a report lists, by their key in the {@link HealthReport}. */
+export type FindingKey =
+  | "orphans"
+  | "partAlbums"
+  | "quietArtists"
+  | "unfollowedArtists"
+  | "doubleAlbums"
+  | "emptyPlaylists"
+  | "twinPlaylists";
+
+const FINDING_KEYS: readonly FindingKey[] = [
+  "orphans",
+  "partAlbums",
+  "quietArtists",
+  "unfollowedArtists",
+  "doubleAlbums",
+  "emptyPlaylists",
+  "twinPlaylists",
+];
+
+/** One finding as text: its heading with the total, and up to ten lines. */
+export function formatFinding(report: HealthReport, key: FindingKey): string {
   const lines: string[] = [];
-  if (report.unread.length > 0) {
-    lines.push(`${report.unread.length} playlists could not be read; songs only in them may be listed as in no playlist.`, "");
-  }
-  const section = <T>(heading: string, finding: Listed<T>, line: (item: T) => string): void => {
+  const section = <T>(heading: string, finding: Listed<T>, line: (item: T) => string): string => {
     lines.push(`${heading} (${finding.total})`);
     if (finding.total === 0) lines.push("  Nothing to tidy here.");
     for (const item of finding.items.slice(0, CLI_LINES)) lines.push(`  ${line(item)}`);
     if (finding.total > CLI_LINES) lines.push(`  ... and ${finding.total - CLI_LINES} more`);
-    lines.push("");
+    return lines.join("\n");
   };
-  section("Favourite songs in no playlist", report.orphans, (s) => [s.artist, s.title].filter(Boolean).join(" - "));
-  section("Albums mostly saved song by song", report.partAlbums, (a) =>
-    `${a.artist} - ${a.title}: ${a.saved}${a.of !== undefined ? ` of ${a.of}` : ""} songs`,
+  switch (key) {
+    case "orphans":
+      return section("Favourite songs in no playlist", report.orphans, (s) => [s.artist, s.title].filter(Boolean).join(" - "));
+    case "partAlbums":
+      return section("Albums mostly saved song by song", report.partAlbums, (a) =>
+        `${a.artist} - ${a.title}: ${a.saved}${a.of !== undefined ? ` of ${a.of}` : ""} songs`,
+      );
+    case "quietArtists":
+      return section("Followed artists with nothing saved", report.quietArtists, (a) => a.name);
+    case "unfollowedArtists":
+      return section("Artists with many songs, not followed", report.unfollowedArtists, (a) => `${a.name}: ${a.saved} songs`);
+    case "doubleAlbums":
+      return section("Albums favourited twice", report.doubleAlbums, (a) => `${a.artist} - ${a.title}: ${a.editions.length} editions`);
+    case "emptyPlaylists":
+      return section("Empty playlists", report.emptyPlaylists, (p) => p.name);
+    case "twinPlaylists":
+      return section("Playlists that are nearly the same", report.twinPlaylists, (t) =>
+        `${t.a.name} and ${t.b.name}: ${t.shared} songs shared${t.identical ? " (identical)" : ""}`,
+      );
+  }
+}
+
+/** The report as text for the CLI: up to ten lines a finding. */
+export function formatHealth(report: HealthReport): string {
+  const parts: string[] = [];
+  if (report.unread.length > 0) {
+    parts.push(`${report.unread.length} playlists could not be read; songs only in them may be listed as in no playlist.`);
+  }
+  for (const key of FINDING_KEYS) parts.push(formatFinding(report, key));
+  return parts.join("\n\n").trimEnd();
+}
+
+/** What {@link commitHealth} needs of a service. */
+export interface HealthFixClient {
+  readonly name?: ServiceName;
+  getFavoriteAlbums(): Promise<{ id: AlbumId }[]>;
+  getFavoriteArtists(): Promise<{ id: ArtistId }[]>;
+  addFavoriteAlbums(albumIds: readonly AlbumId[]): Promise<void>;
+  addFavoriteArtists(artistIds: readonly ArtistId[]): Promise<void>;
+}
+
+export type HealthFix = { type: "favourite-albums"; albumIds: AlbumId[] } | { type: "follow-artists"; artistIds: ArtistId[] };
+
+/** The most ids one fix takes. */
+export const FIX_LIMIT = 500;
+
+/**
+ * Add the albums to the favourite albums, or follow the artists: only those
+ * not already there, in one call (none when nothing is left).
+ *
+ * @throws {ServiceError} kind `bad-id`, before any read or write, on an empty
+ *   list, more than {@link FIX_LIMIT} ids, or an id of another service.
+ */
+export async function commitHealth(client: HealthFixClient, fix: HealthFix): Promise<{ added: number }> {
+  const ids: readonly (AlbumId | ArtistId)[] = fix.type === "favourite-albums" ? fix.albumIds : fix.artistIds;
+  if (ids.length === 0) throw new ServiceError(client.name, "bad-id", "Nothing to add.");
+  if (ids.length > FIX_LIMIT) throw new ServiceError(client.name, "bad-id", `Too many at once (the most is ${FIX_LIMIT}).`);
+  checkAllOn(client, ids);
+  const have = new Set<string>(
+    (fix.type === "favourite-albums" ? await client.getFavoriteAlbums() : await client.getFavoriteArtists()).map((x) => x.id),
   );
-  section("Followed artists with nothing saved", report.quietArtists, (a) => a.name);
-  section("Artists with many songs, not followed", report.unfollowedArtists, (a) => `${a.name}: ${a.saved} songs`);
-  section("Albums favourited twice", report.doubleAlbums, (a) => `${a.artist} - ${a.title}: ${a.editions.length} editions`);
-  section("Empty playlists", report.emptyPlaylists, (p) => p.name);
-  section("Playlists that are nearly the same", report.twinPlaylists, (t) =>
-    `${t.a.name} and ${t.b.name}: ${t.shared} songs shared${t.identical ? " (identical)" : ""}`,
-  );
-  return lines.join("\n").trimEnd();
+  const fresh = [...new Set(ids)].filter((id) => !have.has(id));
+  if (fresh.length === 0) return { added: 0 };
+  if (fix.type === "favourite-albums") await client.addFavoriteAlbums(fresh as AlbumId[]);
+  else await client.addFavoriteArtists(fresh as ArtistId[]);
+  return { added: fresh.length };
 }

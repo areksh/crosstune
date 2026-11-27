@@ -17,6 +17,7 @@ import {
   parseCombineArgs,
   parseDedupeArgs,
   parseExportArgs,
+  parseHealthArgs,
   parseHistoryArgs,
   parseImportArgs,
   parseNewReleasesArgs,
@@ -1710,5 +1711,47 @@ describe("parseBackupArgs", () => {
     [["frob"], /Unknown backup action: frob/],
   ])("parseBackupArgs(%j) throws", (argv, message) => {
     expect(() => parseBackupArgs(argv)).toThrow(message);
+  });
+});
+
+describe("parseHealthArgs", () => {
+  it("reports only by default", () => {
+    expect(parseHealthArgs([])).toEqual({ isPublic: false, apply: false });
+  });
+
+  it("accepts each fix, with its options", () => {
+    expect(parseHealthArgs(["--orphans-playlist"])).toEqual({ fix: "orphans-playlist", isPublic: false, apply: false });
+    expect(parseHealthArgs(["--orphans-playlist", "--name", "Loose", "--public", "--apply"])).toEqual({
+      fix: "orphans-playlist",
+      name: "Loose",
+      isPublic: true,
+      apply: true,
+    });
+    expect(parseHealthArgs(["--favourite-albums", "--apply"])).toEqual({ fix: "favourite-albums", isPublic: false, apply: true });
+    expect(parseHealthArgs(["--favorite-albums"])).toMatchObject({ fix: "favourite-albums" });
+    expect(parseHealthArgs(["--follow-artists"])).toMatchObject({ fix: "follow-artists", apply: false });
+  });
+
+  it("refuses two fixes", () => {
+    expect(() => parseHealthArgs(["--favourite-albums", "--follow-artists"])).toThrow(
+      "Give one of --orphans-playlist, --favourite-albums or --follow-artists.",
+    );
+  });
+
+  it("refuses --name and --public without --orphans-playlist", () => {
+    expect(() => parseHealthArgs(["--name", "x"])).toThrow("--name only applies with --orphans-playlist");
+    expect(() => parseHealthArgs(["--follow-artists", "--public"])).toThrow("--public only applies with --orphans-playlist");
+  });
+
+  it("refuses --apply without a fix", () => {
+    expect(() => parseHealthArgs(["--apply"])).toThrow(
+      "--apply needs one of --orphans-playlist, --favourite-albums or --follow-artists",
+    );
+  });
+
+  it("refuses a missing name, a positional argument and unknown flags", () => {
+    expect(() => parseHealthArgs(["--orphans-playlist", "--name"])).toThrow("--name requires a playlist name");
+    expect(() => parseHealthArgs(["extra"])).toThrow("Unknown argument: extra");
+    expect(() => parseHealthArgs(["--nope"])).toThrow("Unknown argument: --nope");
   });
 });

@@ -174,6 +174,14 @@
  *       by decade and the most-saved artists and albums. --decade-playlist
  *       (e.g. 1990s) makes a playlist of one decade's tracks (with --apply).
  *
+ *   crosstune health [--orphans-playlist [--name <name>] [--public] |
+ *       --favourite-albums | --follow-artists] [--apply]
+ *       Report what the library has that wants tidying: favourite songs in
+ *       no playlist, albums mostly saved song by song, artists with many
+ *       songs but not followed, empty or near-identical playlists. A fix flag
+ *       shows that finding only; with --apply it makes a playlist of the loose
+ *       songs, adds the albums to your favourites or follows the artists.
+ *
  *   crosstune split (--favourites | --playlist <id or link>) \
  *       --by <decade|genre|artist|year-added|quality|length|count> \
  *       [--top N] [--no-rest] [--minutes N] [--tracks N] \
@@ -254,6 +262,7 @@ import {
   parseSimilarArgs,
   parseSplitArgs,
   parseStatsArgs,
+  parseHealthArgs,
   parseUndoArgs,
   parseWordPlayArgs,
   parseRemoveArtistsArgs,
@@ -274,6 +283,7 @@ import { fileHistoryStore } from "./cli/history-store.js";
 import { configDir } from "./cli/config-dir.js";
 import { fileCredentialStore, initClientWithCache } from "./cli/init.js";
 import { count, shellWord } from "./cli/text.js";
+import { commitHealth, formatFinding, formatHealth, resolveHealth, type FindingKey } from "./features/health.js";
 import { createLogger, DEFAULT_LOG_LEVEL, defaultSinks, type Logger } from "./cli/logger.js";
 import { authenticateByPaste, authenticateViaBrowser } from "./cli/oauth-login.js";
 import { acquireLockWithin, tryAcquireLock } from "./cli/file-lock.js";
@@ -766,6 +776,11 @@ async function main(): Promise<void> {
     }
     case "stats": {
       const plan = planStats(args.slice(1));
+      run = (client) => plan(client);
+      break;
+    }
+    case "health": {
+      const plan = planHealth(args.slice(1));
       run = (client) => plan(client);
       break;
     }
@@ -3179,6 +3194,82 @@ function planStats(argv: string[]): (client: MusicService) => Promise<void> {
   };
 }
 
+/** What each `health` fix acts on, its dry-run line and what it prints when done. */
+const HEALTH_FIXES: Record<"favourite-albums" | "follow-artists", { finding: FindingKey; dryRun: string }> = {
+  "favourite-albums": { finding: "partAlbums", dryRun: "add these albums to your favourites" },
+  "follow-artists": { finding: "unfollowedArtists", dryRun: "follow these artists" },
+};
+
+/**
+ * Validate the health command's arguments up front, returning an executor that
+ * prints the library's report (or, with a fix flag, only that finding) and,
+ * with --apply, makes the fix on what the report just found.
+ */
+function planHealth(argv: string[]): (client: MusicService) => Promise<void> {
+  const args = parseHealthArgs(argv);
+  return async (client: MusicService): Promise<void> => {
+    const owner = client.account()?.id;
+    const report = await resolveHealth(client, owner === undefined ? {} : { owner });
+    output.assign({ ...report, applied: false });
+    const fix = args.fix;
+    if (fix === undefined) {
+      logger.info(formatHealth(report));
+      return;
+    }
+    if (fix === "orphans-playlist") {
+      logger.info(formatFinding(report, "orphans"));
+      const trackIds = report.orphans.trackIds;
+      if (trackIds.length === 0) {
+        logger.info("\nNothing to add.");
+        return;
+      }
+      if (args.apply && report.unread.length > 0) {
+        logger.error(
+          "Some playlists could not be read, so the list of favourites in no playlist may be too long; nothing was created.",
+        );
+        process.exitCode = 1;
+        return;
+      }
+      if (!args.apply) {
+        logger.info("\n(dry run -- pass --apply to create the playlist)");
+        return;
+      }
+      const playlist = await createPlaylistWithTracks(client, {
+        name: args.name ?? "Favourites in no playlist",
+        trackIds,
+        isPublic: args.isPublic,
+      });
+      output.set("applied", true);
+      output.set("playlist", playlist);
+      logger.info(`\nCreated "${playlist.name}" (id ${shortId(playlist.id)}) with ${count(trackIds.length, "track")}.`);
+      return;
+    }
+    const { finding, dryRun } = HEALTH_FIXES[fix];
+    logger.info(formatFinding(report, finding));
+    const ids = fix === "favourite-albums" ? report.partAlbums.albumIds : report.unfollowedArtists.artistIds;
+    if (ids.length === 0) {
+      logger.info("\nNothing to add.");
+      return;
+    }
+    if (!args.apply) {
+      logger.info(`\n(dry run -- pass --apply to ${dryRun})`);
+      return;
+    }
+    const { added } =
+      fix === "favourite-albums"
+        ? await commitHealth(client, { type: "favourite-albums", albumIds: report.partAlbums.albumIds })
+        : await commitHealth(client, { type: "follow-artists", artistIds: report.unfollowedArtists.artistIds });
+    output.assign({ applied: true, added });
+    logger.info(
+      added === 0
+        ? "\nNothing to add."
+        : fix === "favourite-albums"
+          ? `\nAdded ${count(added, "album")} to your favourites.`
+          : `\nNow following ${count(added, "artist")}.`,
+    );
+  };
+}
+
 /**
  * Validate the new-releases command's arguments up front, returning an
  * executor that reports the new releases and, with --apply, writes them.
@@ -3427,6 +3518,7 @@ function printUsage(): void {
       "  crosstune combine --playlist <id> --playlist <id> [...] [--favourites] [--mode merge|only-first|common] [--order sequential|interleave|shuffle|spread] [--keep highest-quality|first] [--exact-ids-only] [--name <name>] [--public] [--apply]",
       "  crosstune split (--favourites | --playlist <id or link>) --by <decade|genre|artist|year-added|quality|length|count> [--top N] [--no-rest] [--minutes N] [--tracks N] [--name-template <t>] [--public] [--yes] [--apply]",
       "  crosstune stats (--favourites | --playlist <id> | --everything) [--json] [--decade-playlist <decade> [--name <name>] [--public] [--apply]]",
+      "  crosstune health [--orphans-playlist [--name <name>] [--public] | --favourite-albums | --follow-artists] [--apply]",
       "  crosstune history [--limit N]",
       "  crosstune undo [<id>] [--apply]",
       "  crosstune jobs [list | show <id> | pause <id> | resume <id> | run <id> [--dry-run] | remove <id> [--delete-playlist]]",

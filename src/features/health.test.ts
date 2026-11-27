@@ -5,10 +5,13 @@ import { seededRandom } from "./combine.js";
 import {
   ALBUM_READS,
   LIST_LIMIT,
+  commitHealth,
+  formatFinding,
   formatHealth,
   healthOf,
   resolveHealth,
   type HealthClient,
+  type HealthFixClient,
   type HealthLibrary,
 } from "./health.js";
 
@@ -385,5 +388,82 @@ describe("formatHealth", () => {
   it("shows ten lines of a long finding and says how many more", () => {
     const text = formatHealth(healthOf(lib({ favouriteTracks: songs(0, 25) })));
     expect(text).toContain("... and 15 more");
+  });
+});
+
+describe("commitHealth", () => {
+  function fixClient(have: { albums?: AlbumId[]; artists?: ArtistId[] } = {}, name: "qobuz" | "tidal" = "qobuz") {
+    return {
+      name,
+      getFavoriteAlbums: vi.fn(async () => (have.albums ?? []).map((id) => ({ id }))),
+      getFavoriteArtists: vi.fn(async () => (have.artists ?? []).map((id) => ({ id }))),
+      addFavoriteAlbums: vi.fn(async (_ids: readonly AlbumId[]) => {}),
+      addFavoriteArtists: vi.fn(async (_ids: readonly ArtistId[]) => {}),
+    } satisfies HealthFixClient;
+  }
+
+  it("adds only the albums that are not already favourite, in one call", async () => {
+    const client = fixClient({ albums: [aid(2)] });
+    const out = await commitHealth(client, { type: "favourite-albums", albumIds: [aid(1), aid(2), aid(3), aid(1)] });
+    expect(out).toEqual({ added: 2 });
+    expect(client.addFavoriteAlbums).toHaveBeenCalledTimes(1);
+    expect(client.addFavoriteAlbums).toHaveBeenCalledWith([aid(1), aid(3)]);
+  });
+
+  it("follows only the artists not already followed", async () => {
+    const client = fixClient({ artists: [rid(1)] });
+    const out = await commitHealth(client, { type: "follow-artists", artistIds: [rid(1), rid(2)] });
+    expect(out).toEqual({ added: 1 });
+    expect(client.addFavoriteArtists).toHaveBeenCalledWith([rid(2)]);
+  });
+
+  it("makes no write when everything is already there", async () => {
+    const client = fixClient({ albums: [aid(1)] });
+    expect(await commitHealth(client, { type: "favourite-albums", albumIds: [aid(1)] })).toEqual({ added: 0 });
+    expect(client.addFavoriteAlbums).not.toHaveBeenCalled();
+  });
+
+  it("refuses an empty list, 501 ids, and an id of another service, before any read or write", async () => {
+    const client = fixClient();
+    await expect(commitHealth(client, { type: "favourite-albums", albumIds: [] })).rejects.toThrow("Nothing to add.");
+    const many = Array.from({ length: 501 }, (_, i) => aid(i));
+    await expect(commitHealth(client, { type: "favourite-albums", albumIds: many })).rejects.toThrow(
+      "Too many at once (the most is 500).",
+    );
+    await expect(
+      commitHealth(client, { type: "follow-artists", artistIds: [rid(1), "tidal:5" as ArtistId] }),
+    ).rejects.toThrow("tidal:5 is not on Qobuz");
+    expect(client.getFavoriteAlbums).not.toHaveBeenCalled();
+    expect(client.getFavoriteArtists).not.toHaveBeenCalled();
+    expect(client.addFavoriteAlbums).not.toHaveBeenCalled();
+    expect(client.addFavoriteArtists).not.toHaveBeenCalled();
+  });
+
+  it("accepts exactly 500 ids", async () => {
+    const client = fixClient();
+    const ids = Array.from({ length: 500 }, (_, i) => aid(i));
+    expect(await commitHealth(client, { type: "favourite-albums", albumIds: ids })).toEqual({ added: 500 });
+  });
+});
+
+describe("formatFinding", () => {
+  it("prints one finding's heading with its total and its lines", () => {
+    const report = healthOf(
+      lib({
+        playlists: [playlist(1, [])],
+        favouriteTracks: [track(1), track(2)],
+      }),
+    );
+    const text = formatFinding(report, "orphans");
+    expect(text).toContain("Favourite songs in no playlist (2)");
+    expect(text).toContain("Artist 1 - Song 1");
+    expect(text).not.toContain("Empty playlists");
+    expect(formatHealth(report)).toContain(text);
+  });
+
+  it("says there is nothing to tidy for an empty finding", () => {
+    expect(formatFinding(healthOf(lib()), "partAlbums")).toBe(
+      "Albums mostly saved song by song (0)\n  Nothing to tidy here.",
+    );
   });
 });

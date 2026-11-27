@@ -1340,6 +1340,76 @@ export function parseStatsArgs(argv: readonly string[]): StatsArgs {
   };
 }
 
+/** Arguments for the `health` command. */
+export interface HealthArgs {
+  /** The fix to offer (applied only with `apply`); without one the command reports. */
+  fix?: "orphans-playlist" | "favourite-albums" | "follow-artists";
+  /** The playlist's name for `orphans-playlist`; undefined uses the default. */
+  name?: string;
+  isPublic: boolean;
+  apply: boolean;
+}
+
+const HEALTH_FIXES = "--orphans-playlist, --favourite-albums or --follow-artists";
+
+/**
+ * Parse the arguments for the `health` command: at most one fix flag;
+ * `--name` and `--public` only with `--orphans-playlist`; `--apply` only with
+ * a fix. (`--json` is taken by the global option before this sees it.)
+ *
+ * @throws {Error} on two fixes, a flag without its fix, or an unknown argument.
+ */
+export function parseHealthArgs(argv: readonly string[]): HealthArgs {
+  const fixes: NonNullable<HealthArgs["fix"]>[] = [];
+  let name: string | undefined;
+  let isPublic = false;
+  let apply = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]!;
+    switch (arg) {
+      case "--orphans-playlist":
+        fixes.push("orphans-playlist");
+        break;
+      case "--favourite-albums":
+      case "--favorite-albums":
+        fixes.push("favourite-albums");
+        break;
+      case "--follow-artists":
+        fixes.push("follow-artists");
+        break;
+      case "--name": {
+        const value = argv[i + 1];
+        if (value === undefined || value.trim().length === 0) {
+          throw new Error("--name requires a playlist name");
+        }
+        name = value;
+        i += 1;
+        break;
+      }
+      case "--public":
+        isPublic = true;
+        break;
+      case "--apply":
+        apply = true;
+        break;
+      default:
+        throw new Error(`Unknown argument: ${arg}`);
+    }
+  }
+  if (fixes.length > 1) {
+    throw new Error(`Give one of ${HEALTH_FIXES}.`);
+  }
+  const fix = fixes[0];
+  if (fix !== "orphans-playlist") {
+    if (name !== undefined) throw new Error("--name only applies with --orphans-playlist");
+    if (isPublic) throw new Error("--public only applies with --orphans-playlist");
+  }
+  if (fix === undefined && apply) {
+    throw new Error(`--apply needs one of ${HEALTH_FIXES}`);
+  }
+  return { isPublic, apply, ...(fix !== undefined && { fix }), ...(name !== undefined && { name }) };
+}
+
 /** `value` if it is one of `allowed`, else an error naming `flag`. */
 function oneOf<T extends string>(
   flag: string,
