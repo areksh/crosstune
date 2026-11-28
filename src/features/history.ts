@@ -890,6 +890,7 @@ const TOOL_NAMES: Record<string, string> = {
   "remove-artists": "Remove artists",
   import: "Import",
   restore: "Restore backup",
+  snapshots: "Restore a version",
   undo: "Undo",
   playlist: "Playlist",
   other: "Other",

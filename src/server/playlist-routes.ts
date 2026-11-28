@@ -50,7 +50,7 @@ export const MANAGER_WRITES: readonly string[] = [
 ].map((name) => `${MANAGER_PREFIX}${name}`);
 
 /** A request that cannot be carried out, with the status to answer. */
-class RouteError extends Error {
+export class RouteError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
     super(message);

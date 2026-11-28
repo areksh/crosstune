@@ -131,7 +131,7 @@ function present(info: SongInfo): SongInfo {
   return Object.fromEntries(Object.entries(info).filter(([, value]) => value !== undefined)) as SongInfo;
 }
 
-function trackInfo(track: Track): SongInfo {
+export function trackInfo(track: Track): SongInfo {
   return present({ title: withVersion(track.title, track.version), artist: track.artist, album: track.album, isrc: track.isrc });
 }
 

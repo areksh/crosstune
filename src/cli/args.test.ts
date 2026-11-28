@@ -1867,6 +1867,12 @@ describe("parseSnapshotsArgs", () => {
     [["diff", "123", "1"], { action: "diff", list: { kind: "playlist", id: "qobuz:123" }, from: "1" }],
     [["diff", "123", "2", "0"], { action: "diff", list: { kind: "playlist", id: "qobuz:123" }, from: "2", to: "0" }],
     [["diff", "favourites", "2026-03-01", "--service", "tidal"], { action: "diff", list: { kind: "favourite-tracks", service: "tidal" }, from: "2026-03-01" }],
+    [["restore", "123"], { action: "restore", list: { kind: "playlist", id: "qobuz:123" }, apply: false }],
+    [["restore", "123", "1", "--apply"], { action: "restore", list: { kind: "playlist", id: "qobuz:123" }, version: "1", apply: true }],
+    [["restore", "--apply", "123", "2026-03-01"], { action: "restore", list: { kind: "playlist", id: "qobuz:123" }, version: "2026-03-01", apply: true }],
+    [["restore", "123", "--as-new"], { action: "restore", list: { kind: "playlist", id: "qobuz:123" }, apply: false, asNew: {} }],
+    [["restore", "123", "--as-new", "--name", "Copy of mix", "--apply"], { action: "restore", list: { kind: "playlist", id: "qobuz:123" }, apply: true, asNew: { name: "Copy of mix" } }],
+    [["restore", "favourites", "--service", "tidal", "3"], { action: "restore", list: { kind: "favourite-tracks", service: "tidal" }, version: "3", apply: false }],
   ])("parseSnapshotsArgs(%j)", (argv, expected) => {
     expect(parseSnapshotsArgs(argv)).toEqual(expected);
   });
@@ -1885,6 +1891,15 @@ describe("parseSnapshotsArgs", () => {
     [["list", "favourites", "--service", "nowhere"], /--service must be qobuz, tidal or spotify/],
     [["diff"], /needs a playlist/],
     [["diff", "123", "1", "2", "3"], /at most two versions/],
+    [["restore"], /needs a playlist/],
+    [["restore", "123", "1", "2"], /at most one version/],
+    [["restore", "123", "--name", "Copy"], /--name goes with --as-new/],
+    [["restore", "123", "--as-new", "--name"], /--name requires a value/],
+    [["restore", "123", "--as-new", "--name", "  "], /--name must not be empty/],
+    [["restore", "favourites", "--as-new"], /--as-new applies to a playlist/],
+    [["restore", "123", "--force"], /Unknown argument: --force/],
+    [["list", "123", "--apply"], /Unknown argument: --apply/],
+    [["diff", "123", "--as-new"], /Unknown argument: --as-new/],
     [["frobnicate"], /Unknown snapshots action/],
   ])("parseSnapshotsArgs(%j) throws", (argv, message) => {
     expect(() => parseSnapshotsArgs(argv)).toThrow(message);

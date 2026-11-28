@@ -3319,7 +3319,8 @@ export type SnapshotsArgs =
   | { action: "forget"; yes: boolean }
   | { action: "on"; at?: string }
   | { action: "list"; list?: ListRef }
-  | { action: "diff"; list: ListRef; from?: string; to?: string };
+  | { action: "diff"; list: ListRef; from?: string; to?: string }
+  | { action: "restore"; list: ListRef; version?: string; apply: boolean; asNew?: { name?: string } };
 
 const FAVOURITE_WORDS: Record<string, "favourite-tracks" | "favourite-albums" | "favourite-artists"> = {
   favourites: "favourite-tracks",
@@ -3333,8 +3334,9 @@ const FAVOURITE_WORDS: Record<string, "favourite-tracks" | "favourite-albums" | 
 
 /**
  * Parse the arguments for `snapshots`: nothing or `show`, `on [--at HH:MM]`,
- * `off`, `now`, `forget [--yes]`, `list [<playlist>]` and `diff <playlist> [<version>
- * [<version>]]`. A `<playlist>` is an id or link, or `favourites`,
+ * `off`, `now`, `forget [--yes]`, `list [<playlist>]`, `diff <playlist> [<version>
+ * [<version>]]` and `restore <playlist> [<version>] [--apply] [--as-new [--name
+ * <name>]]`. A `<playlist>` is an id or link, or `favourites`,
  * `favourite-albums` or `favourite-artists` (with `--service <name>` when more
  * than one service has that list).
  *
@@ -3371,11 +3373,25 @@ export function parseSnapshotsArgs(argv: readonly string[]): SnapshotsArgs {
       return at === undefined ? { action } : { action, at };
     }
     case "list":
-    case "diff": {
+    case "diff":
+    case "restore": {
       let service: ServiceName | undefined;
+      let apply = false;
+      let asNew = false;
+      let name: string | undefined;
       const words: string[] = [];
       for (let i = 0; i < rest.length; i += 1) {
-        if (rest[i] === "--service") {
+        if (action === "restore" && rest[i] === "--apply") {
+          apply = true;
+        } else if (action === "restore" && rest[i] === "--as-new") {
+          asNew = true;
+        } else if (action === "restore" && rest[i] === "--name") {
+          name = optionValue(rest, i);
+          i += 1;
+          if (name.trim() === "") {
+            throw new Error("--name must not be empty");
+          }
+        } else if (rest[i] === "--service") {
           const given = optionValue(rest, i);
           if (!isServiceName(given)) {
             throw new Error("--service must be qobuz, tidal or spotify");
@@ -3390,8 +3406,8 @@ export function parseSnapshotsArgs(argv: readonly string[]): SnapshotsArgs {
       }
       const [which, ...versions] = words;
       if (which === undefined) {
-        if (action === "diff") {
-          throw new Error("snapshots diff needs a playlist (an id or link) or favourites");
+        if (action !== "list") {
+          throw new Error(`snapshots ${action} needs a playlist (an id or link) or favourites`);
         }
         return { action };
       }
@@ -3415,6 +3431,25 @@ export function parseSnapshotsArgs(argv: readonly string[]): SnapshotsArgs {
         }
         return { action, list };
       }
+      if (action === "restore") {
+        if (versions.length > 1) {
+          throw new Error("snapshots restore takes at most one version");
+        }
+        if (name !== undefined && !asNew) {
+          throw new Error("--name goes with --as-new");
+        }
+        if (asNew && list.kind !== "playlist") {
+          throw new Error("--as-new applies to a playlist");
+        }
+        const [version] = versions;
+        return {
+          action,
+          list,
+          ...(version !== undefined && { version }),
+          apply,
+          ...(asNew && { asNew: name === undefined ? {} : { name } }),
+        };
+      }
       if (versions.length > 2) {
         throw new Error("snapshots diff takes at most two versions");
       }
@@ -3422,6 +3457,6 @@ export function parseSnapshotsArgs(argv: readonly string[]): SnapshotsArgs {
       return { action, list, ...(from !== undefined && { from }), ...(to !== undefined && { to }) };
     }
     default:
-      throw new Error(`Unknown snapshots action: ${action} (show, on, off, now, forget, list, diff)`);
+      throw new Error(`Unknown snapshots action: ${action} (show, on, off, now, forget, list, diff, restore)`);
   }
 }

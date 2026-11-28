@@ -57,6 +57,16 @@ describe("Journal", () => {
     ]);
   });
 
+  it("lets the action name its entry once it knows what it did, and not outside an action", async () => {
+    const { store, journal } = setup();
+    journal.label("ignored: no action is open");
+    await journal.run({ tool: "snapshots" }, async () => {
+      journal.record(createOp);
+      journal.label('Restored "Mix" to its version of 2026-03-02');
+    });
+    expect(entriesOf(store).map((entry) => entry.label)).toEqual(['Restored "Mix" to its version of 2026-03-02']);
+  });
+
   it("keeps a link id on the entry, and reads it back", async () => {
     const { store, journal } = setup();
     await journal.run({ tool: "link", label: "Synced Mix", link: "aaaaaaaa" }, async () => {

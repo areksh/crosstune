@@ -174,6 +174,14 @@ export class Journal {
     this.#write(newDraft(this.#newId(), { tool: "other" }, [op]));
   }
 
+  /** Name the open action's entry, once it knows what it did; nothing outside an action. */
+  label(text: string): void {
+    const draft = this.#open.getStore();
+    if (draft !== undefined) {
+      draft.meta = { ...draft.meta, label: text };
+    }
+  }
+
   /** The open action's scratch, or a throwaway one outside any action. */
   scope(): RecordingScope {
     return this.#open.getStore() ?? { names: new Map(), snapshots: new Map() };

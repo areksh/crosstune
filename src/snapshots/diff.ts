@@ -151,11 +151,11 @@ export function diffVersions(before: Version, after: Version, songs: Record<stri
 const SHOWN = 3;
 
 /** Control characters (C0, DEL, C1) become spaces and runs of whitespace one, so text cannot reshape a line. */
-function clean(text: string): string {
+export function clean(text: string): string {
   return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim();
 }
 
-function label(id: string, info?: SongInfo): string {
+export function songLabel(id: string, info?: SongInfo): string {
   const title = clean(info?.title ?? "");
   if (title === "") {
     return clean(id);
@@ -168,7 +168,7 @@ function listLine(verb: string, items: VersionDiff["added"]): string {
   const total = items.reduce((sum, item) => sum + item.count, 0);
   const shown = items.slice(0, SHOWN);
   const more = total - shown.reduce((sum, item) => sum + item.count, 0);
-  const names = shown.map((item) => label(item.id, item.info)).join(", ");
+  const names = shown.map((item) => songLabel(item.id, item.info)).join(", ");
   return `${verb} ${total} ${total === 1 ? "song" : "songs"}: ${names}${more > 0 ? `, and ${more} more` : ""}.`;
 }
 

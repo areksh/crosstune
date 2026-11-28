@@ -108,10 +108,15 @@
  *   crosstune snapshots off | now | forget
  *   crosstune snapshots list [<playlist> | favourites | favourite-albums | favourite-artists] [--service <name>]
  *   crosstune snapshots diff <playlist | favourites ...> [<version> [<version>]] [--service <name>]
+ *   crosstune snapshots restore <playlist | favourites> [<version>] [--apply] [--as-new [--name <name>]]
  *       Versions of every playlist of yours and of each favourites list, kept
  *       when one changed (read daily by `run-due` and `serve` when on; `now`
- *       reads at once). Only reads the services. `list` and `diff` work
- *       offline; a version is a date or a number counted back from the newest.
+ *       reads at once). Capturing only reads the services. `list` and `diff`
+ *       work offline; a version is a date or a number counted back from the
+ *       newest. `restore` shows what putting the list (or a deleted playlist)
+ *       back as a version would add, remove and move, and with --apply does it
+ *       as one History entry you can undo; --as-new makes a new playlist
+ *       instead and leaves the existing one alone.
  *
  *   crosstune settings
  *   crosstune settings never add|remove [--artist | --track | --album] <term>...
@@ -521,6 +526,7 @@ import {
 } from "./notify/model.js";
 import { changedBackup } from "./backup/change.js";
 import { BackupBusy, type BackupDeps } from "./server/backup-routes.js";
+import type { SnapshotsDeps as SnapshotsApi } from "./server/snapshot-routes.js";
 import { backupConfig, BackupError, readBackupConfig, type BackupConfig, type BackupOutcome, type UpkeepState } from "./backup/model.js";
 import { afterScheduleChange, describeOutcome, sameSchedule } from "./backup/plan.js";
 import type { ExportClient } from "./features/import-export.js";
@@ -541,6 +547,7 @@ import { fileSnapshotStore } from "./cli/snapshot-store.js";
 import { fileSnapshotsLock, fileSnapshotsState, forgetSnapshots, runForget } from "./cli/snapshots-state-store.js";
 import { readOnly, type CaptureClient } from "./snapshots/capture.js";
 import { diffVersions, formatDiff } from "./snapshots/diff.js";
+import { commitRestore, formatRestorePlan, resolveRestore, restoreLabel, resultLine, type RestoreClient } from "./features/restore-version.js";
 import { pickVersion, resolveList, rowLine, rowsOf, versionLines } from "./snapshots/list.js";
 import { captureNow, runSnapshots, type PassResult, type SnapshotsDeps, type SnapshotsMemo } from "./snapshots/pass.js";
 import { DEFAULT_SNAPSHOT_SCHEDULE, readSnapshotsConfig, snapshotsConfig, type SnapshotsConfig } from "./snapshots/settings.js";
@@ -1176,6 +1183,7 @@ async function startUi(
       test: (channels) => send(channels, TEST_MESSAGE, realSendDeps()),
     },
     backup: backupApi(jobs.connect),
+    snapshots: snapshotsApi(jobs.connect, hub),
     // One run at a time; the port is the server's own while a sign-in holds it.
     doctor: shared(() => doctorReport(false, listener.listening())),
     jobs: jobsApi(jobs, hub),
@@ -1960,6 +1968,22 @@ function snapshotsDeps(connect: RunDueDeps["connect"], config: SnapshotsDeps["co
   };
 }
 
+/** The web page's view of the snapshots: the files kept, the settings, a capture at once, and a service to restore on. */
+function snapshotsApi(connect: RunDueDeps["connect"], hub: ServiceHub): SnapshotsApi {
+  const dir = configDir();
+  const section = () => fileSettings(dir).section("snapshots");
+  return {
+    store: fileSnapshotStore(dir),
+    read: readSnapshotSettings,
+    set: (config) => section().update(() => config),
+    off: () => section().update(() => undefined),
+    state: () => fileSnapshotsState(dir).load(),
+    capture: () => captureNow(snapshotsDeps(connect), snapshotsMemo),
+    // Connected services record each change into History.
+    client: (service) => hub.scoped(service),
+  };
+}
+
 /** What a capture found, as lines. */
 function describeCapture(result: PassResult): string[] {
   const lines = result.outcomes.map((outcome) => {
@@ -2073,6 +2097,10 @@ async function runSnapshotsCommand(args: SnapshotsArgs): Promise<void> {
     logger.info(formatDiff(diff));
     return;
   }
+  if (args.action === "restore") {
+    await restoreCommand(args, store);
+    return;
+  }
   // now
   if (readSnapshotsConfig(section.read()).config === undefined) {
     throw new Error("Snapshots are off. Switch them on with: crosstune snapshots on");
@@ -2092,6 +2120,47 @@ async function runSnapshotsCommand(args: SnapshotsArgs): Promise<void> {
     logger.info(line);
   }
   if (!result.outcomes.some((outcome) => outcome.ok)) {
+    process.exitCode = 1;
+  }
+}
+
+/**
+ * `snapshots restore`: plan putting a list back as one of its versions; with
+ * `--apply`, write it as one History entry.
+ */
+async function restoreCommand(args: Extract<SnapshotsArgs, { action: "restore" }>, store: ReturnType<typeof fileSnapshotStore>): Promise<void> {
+  const key = resolveList(args.list, store.keys());
+  const history = store.load(key);
+  if (history === undefined) {
+    throw new Error("No versions of that list are kept.");
+  }
+  const last = history.versions.length - 1;
+  const picked = history.versions[args.version === undefined ? Math.max(last - 1, 0) : pickVersion(history, args.version)];
+  if (picked === undefined) {
+    throw new Error("No such version.");
+  }
+  const journal = openJournal("cli");
+  const connections = openConnections(journal);
+  const connected = await connectThrough(connections)([key.service]);
+  if (!connected.ok) {
+    throw new Error(connected.message);
+  }
+  const client = connected.client as unknown as RestoreClient;
+  const asNew = args.asNew === undefined ? undefined : { name: args.asNew.name ?? `${history.versions[last]?.name ?? picked.name} (restored)` };
+  const plan = await resolveRestore(client, store, key, picked.at, asNew === undefined ? {} : { asNew });
+  output.set("plan", plan);
+  logger.info(formatRestorePlan(plan));
+  if (plan.same) {
+    return;
+  }
+  if (!args.apply) {
+    logger.info("\n(dry run -- pass --apply to restore)");
+    return;
+  }
+  const result = await journal.run({ tool: "snapshots", label: restoreLabel(plan) }, () => commitRestore(client, plan));
+  output.set("result", result);
+  logger.info(resultLine(plan, result));
+  if (result.failed !== undefined) {
     process.exitCode = 1;
   }
 }
@@ -3785,6 +3854,7 @@ function printUsage(): void {
       "  crosstune snapshots off | now | forget",
       "  crosstune snapshots list [<playlist> | favourites | favourite-albums | favourite-artists] [--service <name>]",
       "  crosstune snapshots diff <playlist | favourites ...> [<version> [<version>]] [--service <name>]",
+      "  crosstune snapshots restore <playlist | favourites> [<version>] [--apply] [--as-new [--name <name>]]",
       "  crosstune settings",
       "  crosstune settings never add|remove [--artist | --track | --album] <term>...",
       "  crosstune settings never clear",

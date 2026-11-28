@@ -15,6 +15,7 @@ import {
   summarise,
   timeAgo,
   toolName,
+  HISTORY_TOOLS,
   type HistoryEntry,
   type HistoryItem,
   type HistoryRecord,
@@ -398,6 +399,8 @@ describe("time and tool labels", () => {
   it("names the tools", () => {
     expect(toolName("deduplicate")).toBe("Deduplicator");
     expect(toolName("upgrade")).toBe("Upgrade & repair");
+    expect(toolName("snapshots")).toBe("Restore a version");
+    expect(HISTORY_TOOLS).toContain("snapshots");
     expect(toolName("something-new")).toBe("something-new");
   });
 });

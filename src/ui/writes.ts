@@ -15,6 +15,7 @@ const WRITES = new Set([
   "/api/restore",
   "/api/word-play/commit",
   "/api/split/commit",
+  "/api/snapshots/restore/commit",
   "/api/transfer/commit",
   "/api/health/apply",
   "/api/history/undo",

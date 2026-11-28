@@ -29,7 +29,7 @@ import {
 } from "../services/ids.js";
 import type { DoctorReport } from "../cli/doctor.js";
 import type { MatchMemory } from "../features/match.js";
-import { MANAGER_PREFIX, MANAGER_WRITES, playlistRoutes, withWriteLock } from "./playlist-routes.js";
+import { MANAGER_PREFIX, MANAGER_WRITES, playlistRoutes, RouteError, withWriteLock } from "./playlist-routes.js";
 import type { LinksService } from "../sync/service.js";
 import { LINKS_PREFIX, linkRoutes } from "./link-routes.js";
 import { BACKUP_PREFIX, backupRoutes, type BackupDeps } from "./backup-routes.js";
@@ -191,6 +191,7 @@ import { UnknownJobError, type JobsService } from "../jobs/service.js";
 import type { RunRecord } from "../jobs/stores.js";
 import { accountRoutes, ACCOUNTS_PREFIX, type AccountDeps } from "./account-routes.js";
 import { authorise, type RequestHeaders } from "./security.js";
+import { SNAPSHOTS_COMMIT, SNAPSHOTS_PREFIX, snapshotRoutes, type SnapshotsDeps } from "./snapshot-routes.js";
 
 /** The Qobuz client capabilities the API needs; QobuzClient satisfies it. */
 export interface QobuzApiService {
@@ -273,6 +274,8 @@ export interface ApiDeps {
   notify?: NotifyDeps;
   /** The scheduled backup (its settings are in `settings.json`); without it the backup routes answer 404. */
   backup?: BackupDeps;
+  /** The versions kept of every list, and restoring one; without it the snapshot routes answer 404. */
+  snapshots?: SnapshotsDeps;
   /** The signed-in user's id on each service (with `accounts`). */
   ownerIds?: ReadonlySet<UserId>;
   nonce: string;
@@ -426,6 +429,8 @@ const FOR_ALL = [
   SETTINGS_PREFIX,
   NOTIFY_PREFIX,
   BACKUP_PREFIX,
+  // A list names its own service.
+  SNAPSHOTS_PREFIX,
   MANAGER_PREFIX,
   TRANSFER_PREFIX,
 ];
@@ -473,6 +478,7 @@ export const WRITE_ROUTES: Record<string, string> = {
   "/api/restore": "restore",
   "/api/word-play/commit": "word-play",
   "/api/split/commit": "split",
+  [SNAPSHOTS_COMMIT]: "snapshots",
   [TRANSFER_COMMIT]: "transfer",
   "/api/health/apply": "health",
   ...Object.fromEntries(MANAGER_WRITES.map((path) => [path, "playlist-manager"])),
@@ -503,6 +509,22 @@ async function route(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
   }
   if ((req.path === BACKUP_PREFIX || req.path.startsWith(`${BACKUP_PREFIX}/`)) && deps.backup !== undefined) {
     return backupRoutes(req, deps.backup);
+  }
+  if ((req.path === SNAPSHOTS_PREFIX || req.path.startsWith(`${SNAPSHOTS_PREFIX}/`)) && deps.snapshots !== undefined) {
+    const { snapshots } = deps;
+    const label = (text: string): void => deps.history?.journal.label(text);
+    if (req.method !== "POST" || req.path !== SNAPSHOTS_COMMIT) {
+      return snapshotRoutes(req, snapshots, label);
+    }
+    try {
+      return await withWriteLock(deps, () => snapshotRoutes(req, snapshots, label));
+    } catch (error) {
+      // The lock is busy.
+      if (error instanceof RouteError) {
+        return { status: error.status, body: { error: error.message } };
+      }
+      throw error;
+    }
   }
   if (req.path === "/api/jobs" || req.path.startsWith("/api/jobs/")) {
     return jobsRoute(req, deps);
