@@ -406,13 +406,68 @@ describe("POST /api/snapshots/restore/commit", () => {
     expect([...w.fake.playlists.values()].find((playlist) => playlist.name === "Old mix")?.isPublic).toBe(false);
   });
 
-  it("makes it public only when the body says so", async () => {
+  it("has no way to ask for a public playlist: visibility is not restored", async () => {
     const w = await setup({});
     keep(w.store, playlistKey("gone"), [{ letters: "ab", name: "Old" }]);
     const key = { ...KEY, id: t("gone") };
     const plan = (await w.call("POST", "/api/snapshots/restore/resolve", { key, version: V1 })).body;
-    await w.call("POST", "/api/snapshots/restore/commit", { plan, isPublic: true });
-    expect([...w.fake.playlists.values()].find((playlist) => playlist.name === "Old")?.isPublic).toBe(true);
+    expect((await w.call("POST", "/api/snapshots/restore/commit", { plan, isPublic: true })).status).toBe(400);
+    expect([...w.fake.playlists.values()].find((playlist) => playlist.name === "Old")).toBeUndefined();
+    await w.call("POST", "/api/snapshots/restore/commit", { plan });
+    expect([...w.fake.playlists.values()].find((playlist) => playlist.name === "Old")?.isPublic).toBe(false);
+  });
+
+  it("brings a playlist back once: a second commit of the same plan is refused with 409 and makes no second copy", async () => {
+    const w = await setup({});
+    keep(w.store, playlistKey("gone"), [{ letters: "cab", name: "Old mix" }]);
+    const key = { ...KEY, id: t("gone") };
+    const plan = (await w.call("POST", "/api/snapshots/restore/resolve", { key, version: V1 })).body;
+    expect((await w.call("POST", "/api/snapshots/restore/commit", { plan })).status).toBe(200);
+    const again = await w.call("POST", "/api/snapshots/restore/commit", { plan });
+    expect(again.status).toBe(409);
+    expect([...w.fake.playlists.values()].filter((playlist) => playlist.name === "Old mix")).toHaveLength(1);
+    expect(w.entries()).toHaveLength(1);
+  });
+
+  it("makes a playlist without asking again about every song, and refuses a plan with a song that is not the version's", async () => {
+    const w = await setup({});
+    keep(w.store, playlistKey("gone"), [{ letters: "cab", name: "Old mix" }]);
+    const key = { ...KEY, id: t("gone") };
+    const plan = (await w.call("POST", "/api/snapshots/restore/resolve", { key, version: V1 })).body as Record<string, unknown>;
+    const before = w.fake.calls().filter((call) => /^GET \/(v1\/)?tracks\/[^/?]+$/.test(call)).length;
+
+    const forged = { ...plan, result: [...(plan["result"] as string[]), t("g")], add: [...(plan["add"] as unknown[]), { id: t("g"), count: 1 }] };
+    expect((await w.call("POST", "/api/snapshots/restore/commit", { plan: forged })).status).toBe(409);
+    expect([...w.fake.playlists.values()].find((playlist) => playlist.name === "Old mix")).toBeUndefined();
+
+    expect((await w.call("POST", "/api/snapshots/restore/commit", { plan })).status).toBe(200);
+    expect(w.fake.calls().filter((call) => /^GET \/(v1\/)?tracks\/[^/?]+$/.test(call)).length).toBe(before);
+  });
+
+  it("answers 404 to a resolve or commit for a list with no history", async () => {
+    const w = await setup();
+    expect((await w.call("POST", "/api/snapshots/restore/resolve", { key: KEY, version: V1 })).status).toBe(404);
+  });
+
+  it("accepts a plan with the longest name and song texts the store holds", async () => {
+    const w = await setup({});
+    const long = "n".repeat(2000);
+    keep(w.store, playlistKey("gone"), [{ letters: "ab", name: long }]);
+    const history = w.store.load(playlistKey("gone"))!;
+    history.songs[t("a")] = { title: long, artist: long, album: long, isrc: long };
+    w.store.save(history);
+    const key = { ...KEY, id: t("gone") };
+    const plan = (await w.call("POST", "/api/snapshots/restore/resolve", { key, version: V1 })).body;
+    const res = await w.call("POST", "/api/snapshots/restore/commit", { plan });
+    expect(res.status).toBe(200);
+  });
+
+  it("marks the History entry as not finished when the restore only went in part", async () => {
+    const w = await previewed();
+    const failing = counting(w.service as RestoreClient, { removeTracksFromPlaylist: new Error("remove failed") });
+    w.snapshots.client.mockReturnValue(recordingClient(failing.client as unknown as MusicService, w.journal) as unknown as RestoreClient);
+    await w.call("POST", "/api/snapshots/restore/commit", { plan: w.plan });
+    expect(w.entries()[0]?.error).toBe("Remove songs: remove failed");
   });
 
   it("answers what was and was not done when the remove step fails after the adds", async () => {
@@ -443,7 +498,7 @@ describe("POST /api/snapshots/restore/commit", () => {
       { plan: "x" },
       { plan: {} },
       { plan, extra: 1 },
-      { plan, isPublic: "yes" },
+      { plan, isPublic: false },
       { plan: { ...plan, key: undefined } },
       { plan: { ...plan, version: 5 } },
       { plan: { ...plan, basis: "elsewhere" } },

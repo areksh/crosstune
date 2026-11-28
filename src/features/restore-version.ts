@@ -24,6 +24,7 @@
 
 import { isNotFound, labelOf } from "../services/errors.js";
 import { checkAllOn, tagId, type EntryId, type PlaylistId, type TrackId, type UserId } from "../services/ids.js";
+import { normaliseIsrc } from "../services/isrc.js";
 import { SERVICES } from "../services/names.js";
 import type { Playlist, Track } from "../services/model.js";
 import type { SnapshotStore } from "../cli/snapshot-store.js";
@@ -31,7 +32,7 @@ import { trackInfo } from "../snapshots/capture.js";
 import { clean, diffVersions, songLabel } from "../snapshots/diff.js";
 import type { ListHistory, ListKey, SongInfo, Version } from "../snapshots/model.js";
 import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
-import { matchTracks, MemoryMatches, type MatchClient } from "./match.js";
+import { matchTracks, MemoryMatches, sameArtist, sameTitle, type MatchClient } from "./match.js";
 import { addInOrder, missingFrom, type ConfirmedAddClient } from "./playlist-add.js";
 import { stayingIds } from "./playlist-order.js";
 import { savePlaylist, toEntries, type PlaylistReadClient, type SaveClient } from "./playlist-manager.js";
@@ -72,6 +73,8 @@ export interface RestorePlan {
   /** The ordered ids the playlist will hold. */
   result: string[];
   same: boolean;
+  /** A playlist that is to be made already exists with this name and exactly these songs: it is not made again. */
+  already?: { playlistId: string };
 }
 
 export interface RestoreResult {
@@ -88,14 +91,16 @@ export interface RestoreResult {
   unverified?: true;
 }
 
-/** A restore that is refused; `stale`: the plan no longer matches the list, so it is made again, not corrected. */
+/** A restore that is refused; `status` 409 (`stale`): the plan no longer matches the list, so it is made again, not corrected; 404: nothing is kept of the list. */
 export class RestoreError extends Error {
+  readonly status: 400 | 404 | 409;
   readonly stale: boolean;
 
-  constructor(message: string, stale = false) {
+  constructor(message: string, status: 400 | 404 | 409 = 400) {
     super(message);
     this.name = "RestoreError";
-    this.stale = stale;
+    this.status = status;
+    this.stale = status === 409;
   }
 }
 
@@ -260,7 +265,7 @@ export async function resolveRestore(
 ): Promise<RestorePlan> {
   const history = store.load(key);
   if (history === undefined) {
-    throw new RestoreError("No versions of that list are kept.");
+    throw new RestoreError("No versions of that list are kept.", 404);
   }
   if (key.kind === "favourite-albums" || key.kind === "favourite-artists") {
     throw new RestoreError("Only playlists and favourite tracks can be restored; favourite albums and artists are shown only.");
@@ -282,8 +287,15 @@ export async function resolveRestore(
 
   let basis: RestorePlan["basis"];
   let current: Track[] = [];
+  // An as-new restore never writes the playlist; one read of it says which of the version's songs the service still has.
+  let readIds = new Set<string>();
   if (asNew !== undefined) {
     basis = "new";
+    try {
+      readIds = new Set((await client.getPlaylistTracks(key.id as PlaylistId)).map((track) => track.id));
+    } catch {
+      // Gone, or unreadable: each song is then asked about.
+    }
   } else if (key.kind === "favourite-tracks") {
     current = await client.getFavoriteTracks();
     basis = { name: picked.name, ids: current.map((track) => track.id) };
@@ -301,15 +313,21 @@ export async function resolveRestore(
   const infoOf = (id: string): { info: SongInfo } | Record<string, never> => (songs[id] === undefined ? {} : { info: songs[id] });
 
   const diff = diffVersions({ at: picked.at, name: "", ids: currentIds }, { at: picked.at, name: "", ids: picked.ids }, songs);
-  // A song the service swapped for another copy of the same recording stays as it is.
+  // A song the service swapped for another copy of the same recording stays as it is: same ISRC, and the same title and artist.
+  const live = Object.fromEntries(current.map((track) => [track.id, trackInfo(track)]));
   let result = [...picked.ids];
   for (const swap of diff.swapped) {
-    result = replaceLast(result, swap.to, swap.from, 1);
+    if (sameSong(live[swap.from], songs[swap.to])) {
+      result = replaceLast(result, swap.to, swap.from, 1);
+    } else {
+      bump(diff.added, swap.to, songs);
+      bump(diff.removed, swap.from, songs);
+    }
   }
 
   // The songs the playlist lacks: does the service still have each?
   const have = counts(currentIds);
-  const unknown = diff.added.filter((item) => (have.get(item.id) ?? 0) === 0);
+  const unknown = diff.added.filter((item) => (have.get(item.id) ?? 0) === 0 && !readIds.has(item.id));
   const checked = await mapWithConcurrency(unknown, DEFAULT_CONCURRENCY, async (item) => ({ item, there: await stillThere(client, item.id) }));
   const gone = checked.filter(({ there }) => !there).map(({ item }) => item);
   const found = await findAgain(client, gone, songs);
@@ -344,6 +362,7 @@ export async function resolveRestore(
   const remove: RestorePlan["remove"] = [...changes.extra].map(([id, count]) => ({ id, ...infoOf(id), count }));
 
   const favourites = key.kind === "favourite-tracks";
+  const already = typeof basis === "string" ? await findCopy(client, asNew?.name ?? picked.name, result) : undefined;
   const moved = favourites ? 0 : changes.moved;
   const rename = !favourites && typeof basis === "object" && basis.name !== picked.name ? { from: basis.name, to: picked.name } : undefined;
   return {
@@ -358,8 +377,40 @@ export async function resolveRestore(
     missing,
     result,
     same: typeof basis === "object" && add.length === 0 && remove.length === 0 && moved === 0 && rename === undefined,
+    ...(already !== undefined && { already: { playlistId: already } }),
   };
 }
+
+/** Whether two stored songs are one recording: the same ISRC, and the same title and artist as the app compares songs. */
+function sameSong(a: SongInfo | undefined, b: SongInfo | undefined): boolean {
+  if (a?.title === undefined || b?.title === undefined || a.isrc === undefined || b.isrc === undefined || normaliseIsrc(a.isrc) !== normaliseIsrc(b.isrc)) {
+    return false;
+  }
+  const asTrack = (info: SongInfo): Track => ({ id: "probe" as TrackId, title: info.title ?? "", ...(info.artist !== undefined && { artist: info.artist }) });
+  return sameTitle(asTrack(a), asTrack(b)) && sameArtist(asTrack(a), asTrack(b));
+}
+
+/** One more of `id` in a diff's list. */
+function bump(list: { id: string; info?: SongInfo; count: number }[], id: string, songs: Record<string, SongInfo>): void {
+  const found = list.find((item) => item.id === id);
+  if (found !== undefined) {
+    found.count += 1;
+  } else {
+    list.push({ id, ...(songs[id] !== undefined && { info: songs[id] }), count: 1 });
+  }
+}
+
+/** The playlist of the account with this name and exactly these songs in this order, if there is one. */
+async function findCopy(client: RestoreClient, name: string, result: readonly string[]): Promise<string | undefined> {
+  for (const playlist of (await client.getUserPlaylists()).filter((candidate) => candidate.name === name)) {
+    if (sameIds((await client.getPlaylistTracks(playlist.id)).map((track) => track.id), result)) {
+      return playlist.id;
+    }
+  }
+  return undefined;
+}
+
+const existsMessage = (name: string): string => `A playlist called "${name}" with exactly these songs already exists.`;
 
 /** For each song the service no longer has under its id, the id of the same song there, or undefined. */
 async function findAgain(
@@ -382,8 +433,8 @@ async function findAgain(
   const answers = new Map(asked.map((item, i) => [item.id, matches[i]]));
   return gone.map((item): [typeof item, string | undefined] => {
     const match = answers.get(item.id);
-    const usable = match?.track !== undefined && (match.grade === "exact" || (match.grade === "likely" && match.reason !== "It is another version."));
-    return [item, usable ? match.track?.id : undefined];
+    // Only the same recording: a match by name is a guess, and the song is then left out.
+    return [item, match?.grade === "exact" ? match.track?.id : undefined];
   });
 }
 
@@ -408,6 +459,70 @@ function planProblem(plan: RestorePlan): string | undefined {
   return undefined;
 }
 
+const PREVIEW_AGAIN = "The plan does not match the version; preview it again.";
+
+/**
+ * Why a plan that makes a playlist (basis "deleted" or "new") is not what the
+ * stored version gives, or undefined. Pure: the result must be the version's
+ * ids in order, each either itself or the `foundAs` of an add for it, the songs
+ * in `missing` left out, and nothing else; the rest of the plan follows from it.
+ */
+export function createPlanProblem(version: Pick<Version, "at" | "name" | "ids">, plan: RestorePlan): string | undefined {
+  if (plan.basis !== "deleted" && plan.basis !== "new") {
+    return PREVIEW_AGAIN;
+  }
+  const named = plan.basis === "deleted" ? plan.name === version.name : plan.name.trim() !== "" && plan.name.length <= 200;
+  if (plan.key.kind !== "playlist" || plan.version !== version.at || !named || plan.rename !== undefined || plan.remove.length > 0 || plan.moved !== 0 || plan.same) {
+    return PREVIEW_AGAIN;
+  }
+  const occurrences = counts(version.ids);
+  const putInPlace = new Map<string, string>();
+  for (const item of plan.add) {
+    if (item.foundAs !== undefined) {
+      if (putInPlace.has(item.id) || item.count !== occurrences.get(item.id)) {
+        return PREVIEW_AGAIN;
+      }
+      putInPlace.set(item.id, item.foundAs);
+    }
+  }
+  const missing = new Set(plan.missing.map((item) => item.id));
+  if (missing.size !== plan.missing.length || [...missing, ...putInPlace.keys()].some((id) => !occurrences.has(id)) || [...putInPlace.keys()].some((id) => missing.has(id))) {
+    return PREVIEW_AGAIN;
+  }
+  const expected = version.ids.filter((id) => !missing.has(id)).map((id) => putInPlace.get(id) ?? id);
+  return sameIds(expected, plan.result) ? planProblem(plan) : PREVIEW_AGAIN;
+}
+
+/**
+ * Check a plan that makes a playlist against the stored version, without
+ * asking the service about every song again: the plan must be what the
+ * version gives, and each song put in place of a vanished one must still be
+ * what the matcher finds for that song.
+ *
+ * @throws {RestoreError} (409 when the plan is not right) for a plan that is not the version's.
+ */
+export async function verifyCreatePlan(client: RestoreClient, store: SnapshotStore, plan: RestorePlan): Promise<void> {
+  const history = store.load(plan.key);
+  if (history === undefined) {
+    throw new RestoreError("No versions of that list are kept.", 404);
+  }
+  const version = versionOf(history, plan.version);
+  if (plan.key.service !== client.name) {
+    throw new RestoreError(`That list is on ${labelOf(plan.key.service)}, not ${labelOf(client.name)}.`);
+  }
+  refuseAnotherAccount(client, history);
+  const problem = createPlanProblem(version, plan);
+  if (problem !== undefined) {
+    throw new RestoreError(problem, 409);
+  }
+  const replaced = plan.add.filter((item) => item.foundAs !== undefined);
+  for (const [item, found] of await findAgain(client, replaced, history.songs)) {
+    if (found !== replaced.find((candidate) => candidate.id === item.id)?.foundAs) {
+      throw new RestoreError("A song that was found again is not what is found now; preview it again.", 409);
+    }
+  }
+}
+
 function sameIds(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((id, i) => id === b[i]);
 }
@@ -421,12 +536,11 @@ const songs = (n: number): string => `${n} ${n === 1 ? "song" : "songs"}`;
  * removals, then the name. It re-reads the playlist and refuses when it is not
  * as the plan was made from.
  *
- * @param options `isPublic`: only for a playlist that is made; a restore does not restore visibility.
  * @throws {Error} when there is nothing to restore, the plan does not add up,
  *   or the playlist changed since the plan. A failure part-way is returned in
  *   `failed`: what was done stays done.
  */
-export async function commitRestore(client: RestoreClient, plan: RestorePlan, options: { isPublic?: boolean } = {}): Promise<RestoreResult> {
+export async function commitRestore(client: RestoreClient, plan: RestorePlan): Promise<RestoreResult> {
   if (plan.same) {
     throw new RestoreError(NOTHING);
   }
@@ -441,17 +555,17 @@ export async function commitRestore(client: RestoreClient, plan: RestorePlan, op
     return commitFavourites(client, plan);
   }
   if (plan.basis === "new") {
-    return commitMade(client, plan, options);
+    return commitMade(client, plan);
   }
   const now = await readNow(client, plan.key);
   if (plan.basis === "deleted") {
     if (now !== "deleted") {
-      throw new RestoreError(CHANGED, true);
+      throw new RestoreError(CHANGED, 409);
     }
-    return commitMade(client, plan, options);
+    return commitMade(client, plan);
   }
   if (now === "deleted" || now.name !== plan.basis.name || !sameIds(now.tracks.map((track) => track.id), plan.basis.ids)) {
-    throw new RestoreError(CHANGED, true);
+    throw new RestoreError(CHANGED, 409);
   }
   return commitInPlace(client, plan, now.tracks);
 }
@@ -460,7 +574,7 @@ async function commitFavourites(client: RestoreClient, plan: RestorePlan): Promi
   const result: RestoreResult = { playlistId: "", added: 0, removed: 0, moved: 0, created: false, renamed: false };
   const before = (await client.getFavoriteTracks()).map((track) => track.id as string);
   if (plan.basis === "new" || plan.basis === "deleted" || !sameIds(before, plan.basis.ids)) {
-    throw new RestoreError(CHANGED, true);
+    throw new RestoreError(CHANGED, 409);
   }
   const changes = changesBetween(before, plan.result);
   const adding = [...new Set(changes.appended)] as TrackId[];
@@ -489,9 +603,14 @@ async function commitFavourites(client: RestoreClient, plan: RestorePlan): Promi
 }
 
 /** A playlist that is gone, or a new one: made, filled in order and read back. */
-async function commitMade(client: RestoreClient, plan: RestorePlan, options: { isPublic?: boolean }): Promise<RestoreResult> {
+async function commitMade(client: RestoreClient, plan: RestorePlan): Promise<RestoreResult> {
   checkAllOn(client, plan.result as TrackId[]);
-  const made = await client.createPlaylist(plan.name, { isPublic: options.isPublic ?? false });
+  // A second commit of the same plan (a double submit, a retry) must not make a second copy.
+  if ((await findCopy(client, plan.name, plan.result)) !== undefined) {
+    throw new RestoreError(existsMessage(plan.name), 409);
+  }
+  // Restore does not restore visibility: it is made private.
+  const made = await client.createPlaylist(plan.name, { isPublic: false });
   const result: RestoreResult = { playlistId: made.id, added: 0, removed: 0, moved: 0, created: true, renamed: false };
   try {
     if (plan.result.length > 0) {
@@ -535,10 +654,20 @@ async function commitInPlace(client: RestoreClient, plan: RestorePlan, before: T
       result.failed ??= { step: "Add songs", reason: "the playlist could not be read to see that the songs arrived; nothing was removed" };
       return result;
     }
-    const lost = missingFrom([...base, ...changes.appended] as TrackId[], tracks.map((track) => track.id)).length;
-    result.added = changes.appended.length - lost;
-    if (lost > 0 || result.failed !== undefined) {
-      result.failed ??= { step: "Add songs", reason: `${songs(lost)} did not arrive (the service no longer offers ${lost === 1 ? "it" : "them"}); nothing was removed` };
+    const now = tracks.map((track) => track.id as string);
+    result.added = changes.appended.length - missingFrom(changes.appended as TrackId[], now as TrackId[]).length;
+    const arrived = now.slice(base.length);
+    const onlyAdds = sameIds(now.slice(0, base.length), base) && missingFrom(arrived as TrackId[], changes.appended as TrackId[]).length === 0;
+    const lost = changes.appended.length - arrived.length;
+    if (onlyAdds && lost > 0 && result.failed === undefined) {
+      result.failed = { step: "Add songs", reason: `${songs(lost)} did not arrive (the service no longer offers ${lost === 1 ? "it" : "them"}); nothing was removed` };
+    }
+    if (result.failed !== undefined) {
+      return result;
+    }
+    // Anything else on the playlist than what was there and what was added is somebody else's change: it is not for this restore to take out.
+    if (!onlyAdds || !sameIds(arrived, changes.appended)) {
+      result.failed = { step: "Remove songs", reason: "the playlist changed while it was being restored; nothing was removed" };
       return result;
     }
   }
@@ -557,7 +686,14 @@ async function commitInPlace(client: RestoreClient, plan: RestorePlan, before: T
   const arranged = order as EntryId[];
   const inPlace = remove.length === 0 && sameIds(entries.map((entry) => entry.playlistTrackId), arranged);
   if (!inPlace) {
-    const saved = await savePlaylist(client, { playlistId: id, base: entries.map((entry) => entry.playlistTrackId), order: arranged, remove, moves: [] });
+    let saved: Awaited<ReturnType<typeof savePlaylist>>;
+    try {
+      saved = await savePlaylist(client, { playlistId: id, base: entries.map((entry) => entry.playlistTrackId), order: arranged, remove, moves: [] });
+    } catch (error) {
+      // The writer could not read the playlist: nothing of it was written.
+      result.failed = { step: "Remove songs", reason: messageOf(error) };
+      return result;
+    }
     if (saved.status === "changed") {
       result.failed = { step: "Remove songs", reason: "the playlist changed while it was being restored; nothing was removed" };
       return result;
@@ -608,6 +744,9 @@ export function formatRestorePlan(plan: RestorePlan): string {
   ];
   if (plan.same) {
     lines.push(NOTHING);
+  }
+  if (plan.already !== undefined) {
+    lines.push(existsMessage(clean(plan.name)));
   }
   const total = (items: { count: number }[]): number => items.reduce((sum, item) => sum + item.count, 0);
   if (plan.add.length > 0) {

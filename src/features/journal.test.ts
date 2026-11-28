@@ -67,6 +67,16 @@ describe("Journal", () => {
     expect(entriesOf(store).map((entry) => entry.label)).toEqual(['Restored "Mix" to its version of 2026-03-02']);
   });
 
+  it("marks an entry as not finished when the action says so without throwing, and not outside an action", async () => {
+    const { store, journal } = setup();
+    journal.failed("ignored: no action is open");
+    await journal.run({ tool: "snapshots" }, async () => {
+      journal.record(createOp);
+      journal.failed("Remove songs: the service said no");
+    });
+    expect(entriesOf(store).map((entry) => entry.error)).toEqual(["Remove songs: the service said no"]);
+  });
+
   it("keeps a link id on the entry, and reads it back", async () => {
     const { store, journal } = setup();
     await journal.run({ tool: "link", label: "Synced Mix", link: "aaaaaaaa" }, async () => {

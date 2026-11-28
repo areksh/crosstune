@@ -211,7 +211,7 @@ function titlesOf(track: Track): string[] {
   return [track.title, ...(track.version === undefined ? [] : [`${track.title} ${track.version}`])].flatMap(titleKeys);
 }
 
-function sameTitle(a: Track, b: Track): boolean {
+export function sameTitle(a: Track, b: Track): boolean {
   const titles = new Set(titlesOf(a));
   return titlesOf(b).some((title) => titles.has(title));
 }
@@ -223,7 +223,7 @@ function artistsOf(track: Track): string[][] {
 }
 
 /** Whether they share an artist; an unknown one contradicts nothing. */
-function sameArtist(a: Track, b: Track): boolean {
+export function sameArtist(a: Track, b: Track): boolean {
   const [mine, theirs] = [artistsOf(a), artistsOf(b)];
   return mine.length === 0 || theirs.length === 0 || mine.some((x) => theirs.some((y) => tokensOverlap(x, y)));
 }

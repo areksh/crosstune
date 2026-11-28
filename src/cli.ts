@@ -327,6 +327,7 @@ import { commitHealthAll, fixIds, formatFixPlan, formatFixResult, formatHealth, 
 import { createLogger, DEFAULT_LOG_LEVEL, defaultSinks, type Logger } from "./cli/logger.js";
 import { authenticateByPaste, authenticateViaBrowser } from "./cli/oauth-login.js";
 import { acquireLockWithin, tryAcquireLock } from "./cli/file-lock.js";
+import { underLock } from "./cli/under-lock.js";
 import {
   fileGlobalStore,
   fileJobStateStore,
@@ -2157,7 +2158,17 @@ async function restoreCommand(args: Extract<SnapshotsArgs, { action: "restore" }
     logger.info("\n(dry run -- pass --apply to restore)");
     return;
   }
-  const result = await journal.run({ tool: "snapshots", label: restoreLabel(plan) }, () => commitRestore(client, plan));
+  // Under the lock that keeps a command's writes apart from a managed playlist's refresh and the web page's saves.
+  const result = await underLock(() => acquireLockWithin(jobsLockPath(), WRITE_LOCK_WAIT_MS), () =>
+    journal.run({ tool: "snapshots", label: restoreLabel(plan) }, async () => {
+      const done = await commitRestore(client, plan);
+      if (done.failed !== undefined) {
+        // History shows that it did not finish.
+        journal.failed(`${done.failed.step}: ${done.failed.reason}`);
+      }
+      return done;
+    }),
+  );
   output.set("result", result);
   logger.info(resultLine(plan, result));
   if (result.failed !== undefined) {

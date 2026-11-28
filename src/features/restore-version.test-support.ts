@@ -76,3 +76,49 @@ export function counting(service: RestoreClient, fail: Partial<Record<keyof Rest
 
 export const WRITES = ["createPlaylist", "updatePlaylist", "deletePlaylist", "addTracksToPlaylist", "removeTracksFromPlaylist", "movePlaylistTracks", "addFavoriteTracks", "removeFavoriteTracks"];
 export const wrote = (calls: string[]): string[] => calls.filter((call) => WRITES.includes(call));
+
+/** The service, with `change` made once, right after the first songs are added to a playlist: somebody else editing meanwhile. */
+export function changedAfterAdd(service: RestoreClient, change: () => void | Promise<void>): RestoreClient {
+  let done = false;
+  return new Proxy(service, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target) as unknown;
+      if (typeof value !== "function") {
+        return value;
+      }
+      if (property !== "addTracksToPlaylist") {
+        return (value as (...a: unknown[]) => unknown).bind(target);
+      }
+      return async (...args: unknown[]) => {
+        await (value as (...a: unknown[]) => Promise<unknown>).apply(target, args);
+        if (!done) {
+          done = true;
+          await change();
+        }
+      };
+    },
+  }) as RestoreClient;
+}
+
+/** The service, whose `method` fails on its `nth` call (1-based) and on no other. */
+export function failingOnCall(service: RestoreClient, method: keyof RestoreClient, nth: number, error = new Error(`${String(method)} failed`)): RestoreClient {
+  let calls = 0;
+  return new Proxy(service, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target) as unknown;
+      if (typeof value !== "function") {
+        return value;
+      }
+      if (property !== method) {
+        return (value as (...a: unknown[]) => unknown).bind(target);
+      }
+      return (...args: unknown[]) => {
+        calls += 1;
+        if (calls === nth) {
+          throw error;
+        }
+        return (value as (...a: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  }) as RestoreClient;
+}

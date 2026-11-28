@@ -114,6 +114,8 @@ interface Draft extends RecordingScope {
   meta: EntryMeta;
   ops: Operation[];
   extras: EntryExtras;
+  /** Set when the action says it did not finish without throwing. */
+  error?: string;
 }
 
 function newDraft(id: string, meta: EntryMeta, ops: Operation[] = []): Draft {
@@ -182,6 +184,14 @@ export class Journal {
     }
   }
 
+  /** Mark the open action's entry as not finished, though the action did not throw; nothing outside an action. */
+  failed(reason: string): void {
+    const draft = this.#open.getStore();
+    if (draft !== undefined) {
+      draft.error = reason;
+    }
+  }
+
   /** The open action's scratch, or a throwaway one outside any action. */
   scope(): RecordingScope {
     return this.#open.getStore() ?? { names: new Map(), snapshots: new Map() };
@@ -216,6 +226,8 @@ export class Journal {
     }
     if (failure !== undefined) {
       entry.error = failure.error instanceof Error ? failure.error.message : String(failure.error);
+    } else if (draft.error !== undefined) {
+      entry.error = draft.error;
     }
     if (draft.extras.renamed !== undefined && draft.extras.renamed.length > 0) {
       entry.renamed = draft.extras.renamed;

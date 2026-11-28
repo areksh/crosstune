@@ -12,7 +12,7 @@
  */
 
 import type { SnapshotStore } from "../cli/snapshot-store.js";
-import { commitRestore, resolveRestore, restoreLabel, RestoreError, samePlan, type RestoreClient, type RestorePlan, type RestoreResult } from "../features/restore-version.js";
+import { commitRestore, resolveRestore, restoreLabel, RestoreError, samePlan, verifyCreatePlan, type RestoreClient, type RestorePlan, type RestoreResult } from "../features/restore-version.js";
 import { parseId } from "../services/ids.js";
 import { isServiceName, type ServiceName } from "../services/names.js";
 import { diffVersions, type VersionDiff } from "../snapshots/diff.js";
@@ -41,6 +41,8 @@ export interface SnapshotsDeps {
 }
 
 const KINDS: readonly ListKind[] = ["playlist", "favourite-tracks", "favourite-albums", "favourite-artists"];
+/** As long as a name or a song's text the store holds. */
+const MAX_TEXT = 2000;
 const MAX_NAME = 200;
 const MAX_ID = 400;
 
@@ -93,7 +95,7 @@ function parseInfo(value: unknown): Parsed<SongInfo | undefined> {
   if (value === undefined) {
     return { ok: true, value: undefined };
   }
-  if (!isRecord(value) || onlyKeys(value, ["title", "artist", "album", "isrc"]) !== undefined || Object.values(value).some((part) => typeof part !== "string" || part.length > 500)) {
+  if (!isRecord(value) || onlyKeys(value, ["title", "artist", "album", "isrc"]) !== undefined || Object.values(value).some((part) => typeof part !== "string" || part.length > MAX_TEXT)) {
     return bad("a song's info must be { title?, artist?, album?, isrc? }, all text");
   }
   return { ok: true, value: value as SongInfo };
@@ -127,7 +129,7 @@ function parseSongs<T>(value: unknown, what: string, shape: { count: boolean; fo
   return { ok: true, value: out as T[] };
 }
 
-const PLAN_PROPERTIES = ["key", "version", "name", "basis", "rename", "add", "remove", "moved", "missing", "result", "same"];
+const PLAN_PROPERTIES = ["key", "version", "name", "basis", "rename", "add", "remove", "moved", "missing", "result", "same", "already"];
 
 /** The plan a commit is sent: exactly what `resolve` answers, nothing more. */
 function parsePlan(value: unknown): Parsed<RestorePlan> {
@@ -146,8 +148,8 @@ function parsePlan(value: unknown): Parsed<RestorePlan> {
   if (typeof version !== "string" || Number.isNaN(Date.parse(version))) {
     return bad("plan.version must be the time of a version");
   }
-  if (typeof name !== "string" || name.length === 0 || name.length > MAX_NAME) {
-    return bad("plan.name must be a name of 1 to 200 characters");
+  if (typeof name !== "string" || name.length === 0 || name.length > MAX_TEXT) {
+    return bad("plan.name must be a name of 1 to 2000 characters");
   }
   if (typeof moved !== "number" || !Number.isInteger(moved) || moved < 0) {
     return bad("plan.moved must be a whole number");
@@ -159,7 +161,7 @@ function parsePlan(value: unknown): Parsed<RestorePlan> {
   const raw = value["basis"];
   if (raw === "deleted" || raw === "new") {
     basis = raw;
-  } else if (isRecord(raw) && onlyKeys(raw, ["name", "ids"]) === undefined && typeof raw["name"] === "string" && Array.isArray(raw["ids"]) && raw["ids"].length <= 20_000 && raw["ids"].every(isId)) {
+  } else if (isRecord(raw) && onlyKeys(raw, ["name", "ids"]) === undefined && typeof raw["name"] === "string" && raw["name"].length <= MAX_TEXT && Array.isArray(raw["ids"]) && raw["ids"].length <= 20_000 && raw["ids"].every(isId)) {
     basis = { name: raw["name"], ids: raw["ids"] as string[] };
   } else {
     return bad('plan.basis must be { name, ids }, "deleted" or "new"');
@@ -179,10 +181,18 @@ function parsePlan(value: unknown): Parsed<RestorePlan> {
   let rename: RestorePlan["rename"];
   if (value["rename"] !== undefined) {
     const given = value["rename"];
-    if (!isRecord(given) || onlyKeys(given, ["from", "to"]) !== undefined || typeof given["from"] !== "string" || typeof given["to"] !== "string") {
+    if (!isRecord(given) || onlyKeys(given, ["from", "to"]) !== undefined || typeof given["from"] !== "string" || typeof given["to"] !== "string" || given["from"].length > MAX_TEXT || given["to"].length > MAX_TEXT) {
       return bad("plan.rename must be { from, to }");
     }
     rename = { from: given["from"], to: given["to"] };
+  }
+  let already: RestorePlan["already"];
+  if (value["already"] !== undefined) {
+    const given = value["already"];
+    if (!isRecord(given) || onlyKeys(given, ["playlistId"]) !== undefined || !isId(given["playlistId"])) {
+      return bad("plan.already must be { playlistId }");
+    }
+    already = { playlistId: given["playlistId"] };
   }
   return {
     ok: true,
@@ -198,6 +208,7 @@ function parsePlan(value: unknown): Parsed<RestorePlan> {
       missing: (missing as { value: RestorePlan["missing"] }).value,
       result: result as string[],
       same,
+      ...(already !== undefined && { already }),
     },
   };
 }
@@ -230,7 +241,7 @@ function parseResolve(body: unknown): Parsed<{ key: ListKey; version: string; as
 /** A restore refused is the request's (400), or a plan that is no longer right (409); anything else is for the router to answer. */
 function refusal(error: unknown): ApiResponse {
   if (error instanceof RestoreError) {
-    return fail(error.stale ? 409 : 400, error.message);
+    return fail(error.status, error.message);
   }
   throw error;
 }
@@ -404,12 +415,15 @@ async function resolve(body: unknown, deps: SnapshotsDeps): Promise<ApiResponse>
   }
 }
 
-async function commit(body: unknown, deps: SnapshotsDeps, label: (text: string) => void): Promise<ApiResponse> {
-  if (!isRecord(body) || onlyKeys(body, ["plan", "isPublic"]) !== undefined) {
-    return fail(400, "expected { plan, isPublic? }");
-  }
-  if (body["isPublic"] !== undefined && typeof body["isPublic"] !== "boolean") {
-    return fail(400, "isPublic must be true or false");
+/** What the router lets a commit say about the History entry it runs in. */
+export interface EntryNotes {
+  label(text: string): void;
+  failed(reason: string): void;
+}
+
+async function commit(body: unknown, deps: SnapshotsDeps, entry: EntryNotes): Promise<ApiResponse> {
+  if (!isRecord(body) || onlyKeys(body, ["plan"]) !== undefined) {
+    return fail(400, "expected { plan }");
   }
   const parsed = parsePlan(body["plan"]);
   if (!parsed.ok) {
@@ -418,13 +432,22 @@ async function commit(body: unknown, deps: SnapshotsDeps, label: (text: string) 
   const plan = parsed.value;
   try {
     const client = deps.client(plan.key.service);
-    // What is written is what the playlist as it is now would give, not what the page says.
-    const fresh = await resolveRestore(client, deps.store, plan.key, plan.version, plan.basis === "new" ? { asNew: { name: plan.name } } : {});
-    if (!samePlan(plan, fresh)) {
-      return fail(409, "The playlist changed since this was previewed; preview it again.");
+    if (plan.basis === "new" || plan.basis === "deleted") {
+      // A playlist that is made: the plan is checked against the stored version, not by asking about every song again.
+      await verifyCreatePlan(client, deps.store, plan);
+    } else {
+      // What is written is what the playlist as it is now would give, not what the page says.
+      const fresh = await resolveRestore(client, deps.store, plan.key, plan.version);
+      if (!samePlan(plan, fresh)) {
+        return fail(409, "The playlist changed since this was previewed; preview it again.");
+      }
     }
-    label(restoreLabel(plan));
-    const result: RestoreResult = await commitRestore(client, plan, { ...(body["isPublic"] === true && { isPublic: true }) });
+    entry.label(restoreLabel(plan));
+    const result: RestoreResult = await commitRestore(client, plan);
+    if (result.failed !== undefined) {
+      // The restore went only in part: History says so, as for any action that did not finish.
+      entry.failed(`${result.failed.step}: ${result.failed.reason}`);
+    }
     return { status: 200, body: result };
   } catch (error) {
     return refusal(error);
@@ -434,9 +457,9 @@ async function commit(body: unknown, deps: SnapshotsDeps, label: (text: string) 
 /**
  * Answer a `/api/snapshots` request.
  *
- * @param label names the History entry the router opened for the commit.
+ * @param entry names the History entry the router opened for the commit, and marks it when the restore did not finish.
  */
-export async function snapshotRoutes(req: ApiRequest, deps: SnapshotsDeps, label: (text: string) => void): Promise<ApiResponse> {
+export async function snapshotRoutes(req: ApiRequest, deps: SnapshotsDeps, entry: EntryNotes): Promise<ApiResponse> {
   const route = `${req.method} ${req.path}`;
   switch (route) {
     case `GET ${SNAPSHOTS_PREFIX}`:
@@ -452,7 +475,7 @@ export async function snapshotRoutes(req: ApiRequest, deps: SnapshotsDeps, label
     case `POST ${SNAPSHOTS_PREFIX}/restore/resolve`:
       return resolve(req.body, deps);
     case `POST ${SNAPSHOTS_COMMIT}`:
-      return commit(req.body, deps, label);
+      return commit(req.body, deps, entry);
     default:
       return fail(404, "not found");
   }

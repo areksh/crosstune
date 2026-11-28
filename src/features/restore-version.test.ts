@@ -61,7 +61,7 @@ describe("resolveRestore", () => {
     expect(plan.remove).toEqual([{ id: t("b"), info: infoOf("b"), count: 1 }]);
   });
 
-  it("finds a vanished song by its title (and artist, when known) when it has no ISRC", async () => {
+  it("leaves out a vanished song that is found only by its title: that is a likely match, not the same recording", async () => {
     const { fake, service } = await world({ p1: "ab" });
     fake.addTrack("x2", { name: "Song x", artists: ["ar"] });
     const store = memoryStore();
@@ -73,7 +73,8 @@ describe("resolveRestore", () => {
 
     const plan = await resolveRestore(service, store, playlistKey("p1"), "2026-03-01T05:00:00.000Z");
 
-    expect(plan.add).toMatchObject([{ id: t("x"), foundAs: t("x2") }]);
+    expect(plan.add).toEqual([]);
+    expect(plan.missing).toEqual([{ id: t("x"), info: { title: "Song x" } }]);
   });
 
   it("counts copies: the version holds a once, the playlist three times: remove 2", async () => {
@@ -158,7 +159,7 @@ describe("resolveRestore", () => {
     await expect(resolveRestore(unreadable.client, store, playlistKey("p1"), "2026-03-01T05:00:00.000Z")).rejects.toThrow("cannot read the songs");
   });
 
-  it("with asNew plans a new playlist of every song, and never looks at the existing one", async () => {
+  it("with asNew plans a new playlist of every song, reading the existing one once and never writing it", async () => {
     const { service } = await world({ p1: "abc" });
     const store = memoryStore();
     keep(store, playlistKey("p1"), [{ letters: "cab" }]);
@@ -172,9 +173,9 @@ describe("resolveRestore", () => {
     expect(plan.remove).toEqual([]);
     expect(plan.result).toEqual(ids("cab"));
     expect(plan.rename).toBeUndefined();
+    expect(calls.filter((call) => call === "getPlaylistTracks")).toHaveLength(1);
     expect(calls).not.toContain("getPlaylist");
-    expect(calls).not.toContain("getPlaylistTracks");
-    expect(calls).not.toContain("getUserPlaylists");
+    expect(wrote(calls)).toEqual([]);
   });
 
   it("refuses a history of another account without reading the service beyond the account", async () => {
@@ -374,15 +375,6 @@ describe("commitRestore", () => {
     expect(fake.uris(made[0]).map((uri) => uri!.split(":")[2]).join("")).toBe("cab");
     expect(made[1].isPublic).toBe(false);
     expect(done).toMatchObject({ playlistId: t(made[0]), added: 3, removed: 0, created: true });
-  });
-
-  it("makes it public only when asked", async () => {
-    const { fake, service } = await world({});
-    const store = memoryStore();
-    keep(store, playlistKey("gone"), [{ letters: "ab", name: "Old" }]);
-    const plan = await resolveRestore(service, store, playlistKey("gone"), "2026-03-01T05:00:00.000Z");
-    await commitRestore(service, plan, { isPublic: true });
-    expect([...fake.playlists.values()].find((playlist) => playlist.name === "Old")!.isPublic).toBe(true);
   });
 
   it("with asNew leaves the existing playlist alone and keeps repeated songs", async () => {

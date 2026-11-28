@@ -512,12 +512,12 @@ async function route(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
   }
   if ((req.path === SNAPSHOTS_PREFIX || req.path.startsWith(`${SNAPSHOTS_PREFIX}/`)) && deps.snapshots !== undefined) {
     const { snapshots } = deps;
-    const label = (text: string): void => deps.history?.journal.label(text);
+    const entry = { label: (text: string): void => deps.history?.journal.label(text), failed: (reason: string): void => deps.history?.journal.failed(reason) };
     if (req.method !== "POST" || req.path !== SNAPSHOTS_COMMIT) {
-      return snapshotRoutes(req, snapshots, label);
+      return snapshotRoutes(req, snapshots, entry);
     }
     try {
-      return await withWriteLock(deps, () => snapshotRoutes(req, snapshots, label));
+      return await withWriteLock(deps, () => snapshotRoutes(req, snapshots, entry));
     } catch (error) {
       // The lock is busy.
       if (error instanceof RouteError) {
