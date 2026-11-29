@@ -3,6 +3,12 @@ import {
   afterAdd,
   afterFind,
   batches,
+  canGoOn,
+  isLastfmOff,
+  joinErrors,
+  nextPhase,
+  pressStop,
+  startControl,
   countsLine,
   FIND_BATCH,
   firstRunEstimate,
@@ -62,5 +68,40 @@ describe("suggest songs on the page", () => {
     let state = afterFind(startFind(2), { suggestions: found("a", "b"), missing: 0, next: 5 });
     state = afterAdd(state, ["a", "c"], 2);
     expect(nextFind(state)).toEqual({ skip: 5, want: 2, exclude: ["a", "b", "c"] });
+  });
+
+  describe("a run's control", () => {
+    it("goes on to find after Stop while asking, with the stop spent", () => {
+      const next = nextPhase(pressStop(startControl()), 20);
+      expect(next).toEqual({ phase: "finding", stopped: false });
+      expect(nextFind(startFind(25))).toBeDefined();
+    });
+
+    it("ends the run after Stop while finding", () => {
+      expect(nextPhase(pressStop(startControl("finding")), 20)).toEqual({ phase: "done", stopped: false });
+    });
+
+    it("skips finding when Last.fm knew nothing, and offers no Go on", () => {
+      expect(nextPhase(startControl(), 0).phase).toBe("done");
+      expect(canGoOn({ answered: 25, known: 0, find: startFind(25), interrupted: true, lastfmOff: false })).toBe(false);
+    });
+
+    it("offers Go on after a failed or stopped find while the ranking goes on", () => {
+      const find = afterFind(startFind(25), { suggestions: found("a"), missing: 0, next: 30 });
+      const input = { answered: 25, known: 20, find, interrupted: true, lastfmOff: false };
+      expect(canGoOn(input)).toBe(true);
+      expect(canGoOn({ ...input, find: afterFind(find, { suggestions: [], missing: 0, next: null }) })).toBe(false);
+      expect(canGoOn({ ...input, interrupted: false })).toBe(false);
+      expect(canGoOn({ ...input, lastfmOff: true })).toBe(false);
+      expect(canGoOn({ ...input, answered: 0 })).toBe(false);
+    });
+
+    it("recognises Last.fm being off and keeps both errors", () => {
+      expect(isLastfmOff(Object.assign(new Error("off"), { code: "lastfm-off" }))).toBe(true);
+      expect(isLastfmOff(new Error("x"))).toBe(false);
+      expect(isLastfmOff(undefined)).toBe(false);
+      expect(joinErrors(undefined, "b")).toBe("b");
+      expect(joinErrors("a", "b")).toBe("a b");
+    });
   });
 });

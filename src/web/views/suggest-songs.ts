@@ -21,12 +21,19 @@ import {
   afterFind,
   ASK_BATCH,
   batches,
+  canGoOn,
   countsLine,
   firstRunEstimate,
   initialTicks,
+  isLastfmOff,
+  joinErrors,
   nextFind,
+  nextPhase,
+  pressStop,
   progressLine,
+  startControl,
   startFind,
+  type Control,
   type FindState,
 } from "../../ui/suggest-songs.js";
 import { api } from "../api.js";
@@ -56,7 +63,11 @@ let listed: PlaylistId | undefined;
 /** Changes whenever a run starts or the page is reset: an older run's answers are dropped. */
 let run = 0;
 let busy = false;
-let stopRequested = false;
+/** Where the run is; Stop ends the phase it is pressed in. */
+let control: Control = startControl("done");
+/** The last find ended in an error or a Stop. */
+let interrupted = false;
+let lastfmOff = false;
 let rows: Row[] = [];
 /** The seeds whose ask batch succeeded: the only ones find is given. */
 let answered: SeedSong[] = [];
@@ -77,7 +88,7 @@ function chosen(): { playlistId: PlaylistId; service: ReturnType<typeof serviceO
 export function initSuggestSongsView(): void {
   el("suggest-run").addEventListener("click", () => void onRun());
   el("suggest-stop").addEventListener("click", () => {
-    stopRequested = true;
+    control = pressStop(control);
     el<HTMLButtonElement>("suggest-stop").disabled = true;
   });
   el("suggest-go-on").addEventListener("click", () => void onGoOn());
@@ -104,7 +115,9 @@ async function onShown(): Promise<void> {
 function reset(): void {
   run += 1;
   busy = false;
-  stopRequested = false;
+  control = startControl("done");
+  interrupted = false;
+  lastfmOff = false;
   rows = [];
   answered = [];
   finding = startFind(0);
@@ -126,7 +139,31 @@ function setRunning(running: boolean): void {
   stop.hidden = !running;
   stop.disabled = false;
   el("suggest-progress-box").hidden = !running;
-  el<HTMLButtonElement>("suggest-go-on").hidden = running || nextFind(finding) === undefined || answered.length === 0;
+  updateGoOn();
+}
+
+/** Go on is offered only when another find can return something. */
+function updateGoOn(): void {
+  el<HTMLButtonElement>("suggest-go-on").hidden =
+    busy || !canGoOn({ answered: answered.length, known, find: finding, interrupted, lastfmOff });
+}
+
+/** The run moves to its next phase; the Stop button works again in it. */
+function advance(): void {
+  control = nextPhase(control, known);
+  el<HTMLButtonElement>("suggest-stop").disabled = false;
+}
+
+/** Show an error from a batch, keeping an earlier one; Last.fm found off swaps the page to its hint. */
+function fail(error: unknown): void {
+  const node = el("suggest-error");
+  const message = (error as Error).message;
+  showError(node, joinErrors(node.hidden ? undefined : node.textContent ?? undefined, message));
+  if (isLastfmOff(error)) {
+    lastfmOff = true;
+    el("suggest-off").hidden = false;
+    el("suggest-form").hidden = true;
+  }
 }
 
 function progress(phase: "ask" | "find", done: number, total: number, service: string): void {
@@ -159,6 +196,7 @@ async function onRun(): Promise<void> {
   const capValue = el<HTMLSelectElement>("suggest-cap").value;
   const cap = capValue === "all" ? "all" : Number(capValue);
   finding = startFind(count);
+  control = startControl();
   setRunning(true);
   try {
     progress("ask", 0, 1, service);
@@ -182,12 +220,13 @@ async function onRun(): Promise<void> {
     }
     await askAll(chosenSeeds.seeds, where.service, service, mine);
     if (mine !== run) return;
+    advance();
     await findMore(where, service, mine);
   } catch (error) {
-    if (mine === run) showError(errorNode, (error as Error).message);
+    if (mine === run) fail(error);
   } finally {
     if (mine === run) {
-      stopRequested = false;
+      control = startControl("done");
       finish(service);
     }
   }
@@ -203,7 +242,7 @@ async function askAll(
   let done = 0;
   progress("ask", 0, seeds.length, service);
   for (const batch of batches(seeds, ASK_BATCH)) {
-    if (stopRequested) return;
+    if (control.stopped) return;
     try {
       const result = await api<{ answered: number; unknown: number }>("POST", "/api/suggest-songs/ask", { seeds: batch }, on);
       if (mine !== run) return;
@@ -211,7 +250,7 @@ async function askAll(
       asked += batch.length;
       known += result.answered;
     } catch (error) {
-      if (mine === run) showError(el("suggest-error"), (error as Error).message);
+      if (mine === run) fail(error);
       return;
     }
     done += batch.length;
@@ -221,10 +260,14 @@ async function askAll(
 
 /** Find from the answered seeds until enough, the ranking is used up, a stop or an error. */
 async function findMore(where: NonNullable<ReturnType<typeof chosen>>, service: string, mine: number): Promise<void> {
-  if (known === 0) return;
+  if (control.phase !== "finding") return;
+  interrupted = false;
   progress("find", finding.found, finding.want, service);
   for (let request = nextFind(finding); request !== undefined; request = nextFind(finding)) {
-    if (stopRequested) return;
+    if (control.stopped) {
+      interrupted = true;
+      return;
+    }
     let answer: Found;
     try {
       answer = await api<Found>(
@@ -234,7 +277,8 @@ async function findMore(where: NonNullable<ReturnType<typeof chosen>>, service: 
         where.service,
       );
     } catch (error) {
-      if (mine === run) showError(el("suggest-error"), (error as Error).message);
+      interrupted = true;
+      if (mine === run) fail(error);
       return;
     }
     if (mine !== run) return;
@@ -252,13 +296,13 @@ async function onGoOn(): Promise<void> {
   const mine = run;
   const service = SERVICE_LABELS[where.service];
   showError(el("suggest-error"), undefined);
-  stopRequested = false;
+  control = startControl("finding");
   setRunning(true);
   try {
     await findMore(where, service, mine);
   } finally {
     if (mine === run) {
-      stopRequested = false;
+      control = startControl("done");
       finish(service);
     }
   }
@@ -375,7 +419,7 @@ async function onAdd(): Promise<void> {
     adding = false;
     button.textContent = "Add ticked songs";
     if (mine === run) {
-      el<HTMLButtonElement>("suggest-go-on").hidden = busy || nextFind(finding) === undefined || answered.length === 0;
+      updateGoOn();
       updateAdd();
     }
   }

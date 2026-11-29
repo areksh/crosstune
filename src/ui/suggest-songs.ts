@@ -95,3 +95,53 @@ export function afterFind(
 export function afterAdd(state: FindState, added: readonly string[], dropped: number): FindState {
   return { ...state, exclude: [...new Set([...state.exclude, ...added])], found: Math.max(0, state.found - dropped) };
 }
+
+/** Where a run is. Stop ends the phase it is pressed in, not the run. */
+export type Phase = "asking" | "finding" | "done";
+
+export interface Control {
+  phase: Phase;
+  /** Stop was pressed in this phase. */
+  stopped: boolean;
+}
+
+export const startControl = (phase: Phase = "asking"): Control => ({ phase, stopped: false });
+
+export const pressStop = (control: Control): Control => ({ ...control, stopped: true });
+
+/**
+ * The phase after this one ends (finished, stopped or failed): asking goes on
+ * to finding, but only when Last.fm knew some of the songs asked about;
+ * finding ends the run. The new phase starts not stopped.
+ */
+export function nextPhase(control: Control, known: number): Control {
+  return control.phase === "asking" && known > 0 ? startControl("finding") : startControl("done");
+}
+
+/** What decides whether "Go on" is offered. */
+export interface GoOnInput {
+  /** Seeds whose ask batch succeeded. */
+  answered: number;
+  /** Seeds Last.fm knew. */
+  known: number;
+  find: FindState;
+  /** The last find ended in an error or a Stop, not by itself. */
+  interrupted: boolean;
+  /** Last.fm was found switched off mid-run. */
+  lastfmOff: boolean;
+}
+
+/** "Go on" resumes finding: offered only when it can return something. */
+export function canGoOn(input: GoOnInput): boolean {
+  return !input.lastfmOff && input.interrupted && input.answered > 0 && input.known > 0 && nextFind(input.find) !== undefined;
+}
+
+/** Whether an error from the server says Last.fm is off. */
+export function isLastfmOff(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "lastfm-off";
+}
+
+/** Both errors of a run, when a failed ask batch is followed by a failed find batch. */
+export function joinErrors(first: string | undefined, second: string): string {
+  return first === undefined || first === second ? second : `${first} ${second}`;
+}

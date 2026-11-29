@@ -146,7 +146,8 @@ export async function api<T>(
       isRecord(data) && typeof data["error"] === "string"
         ? data["error"]
         : `HTTP ${response.status}`;
-    throw new Error(message);
+    const code = isRecord(data) && typeof data["code"] === "string" ? data["code"] : undefined;
+    throw Object.assign(new Error(message), code === undefined ? {} : { code });
   }
   return data as T;
 }
