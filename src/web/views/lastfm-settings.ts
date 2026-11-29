@@ -10,6 +10,9 @@ import { api } from "../api.js";
 import { el, showError } from "../dom.js";
 import { VIEW_SHOWN } from "../route-state.js";
 
+/** Sent on `window` when Last.fm is turned on or off here, so views showing whether it is on can say so again. */
+export const LASTFM_CHANGED = "crosstune:lastfm-changed";
+
 /** The answer for this page load; undefined until asked, reset by a save or turning off. */
 let known: Promise<PublicLastfm> | undefined;
 
@@ -71,6 +74,7 @@ function onSave(): Promise<void> {
     key.value = "";
     known = undefined;
     render(saved);
+    window.dispatchEvent(new Event(LASTFM_CHANGED));
     showError(el("lastfm-result"), `Turned on. ${saved.playcount.toLocaleString()} plays on ${saved.username ?? "this account"}.`);
   });
 }
@@ -94,6 +98,7 @@ function onOff(): Promise<void> {
     const state = await api<PublicLastfm>("POST", "/api/lastfm/off", undefined, "all");
     known = undefined;
     render(state);
+    window.dispatchEvent(new Event(LASTFM_CHANGED));
     showError(el("lastfm-result"), "Turned off, and the Last.fm cache removed.");
   });
 }

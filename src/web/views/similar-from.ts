@@ -3,14 +3,18 @@
  * artists form): where similar artists come from. The options and the chosen
  * value are set at once, so a Save or a Find pressed straight away reads what
  * was saved; only then, once the page knows whether Last.fm is on, a source
- * that cannot be used is marked and disabled. The one chosen (or saved) stays
- * choosable, so showing it never changes it.
+ * that cannot be used is marked and disabled, and again whenever Last.fm is
+ * turned on or off in Settings. The one chosen (or saved) stays choosable, so
+ * showing it never changes it.
  */
 
 import { isSimilarFrom, SIMILAR_LABELS, SIMILAR_SOURCES, type SimilarFrom } from "../../settings/model.js";
 import type { ServiceName } from "../../services/names.js";
 import { connectedServices } from "../service.js";
-import { lastfmOn } from "./lastfm-settings.js";
+import { LASTFM_CHANGED, lastfmOn } from "./lastfm-settings.js";
+
+/** Every select filled so far: marked again when Last.fm is turned on or off. */
+const filled = new Set<HTMLSelectElement>();
 
 /** Fill `select` with every source, `chosen` selected. */
 export function fillSimilarFrom(select: HTMLSelectElement, chosen: SimilarFrom): void {
@@ -18,6 +22,10 @@ export function fillSimilarFrom(select: HTMLSelectElement, chosen: SimilarFrom):
     ...SIMILAR_SOURCES.map((value) => new Option(value === "service" ? "The service the tool runs on" : SIMILAR_LABELS[value], value)),
   );
   select.value = chosen;
+  if (filled.size === 0) {
+    window.addEventListener(LASTFM_CHANGED, () => filled.forEach((one) => void markUnusable(one)));
+  }
+  filled.add(select);
   void markUnusable(select);
 }
 
