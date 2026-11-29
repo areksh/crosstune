@@ -9,30 +9,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Suggest songs.** Songs that fit a playlist, from Last.fm's similar songs:
+  some of the playlist's songs are put to Last.fm (up to 50, 100, 250, 500 or
+  all), the answers are pooled so a song several of yours point to ranks first,
+  and the best are found on the playlist's own service and graded exact or
+  likely. A song already in the playlist or on the never-list is never
+  suggested, and nothing is removed or reordered. On the web page: *Suggest
+  songs* on a playlist, with a progress bar, *Stop* (the list is made from what
+  has come back) and *Go on*, exact ones ticked, likely ones with their options,
+  and *Add ticked songs* (undoable in History). On the command line:
+  `suggest-songs <playlist> [--count N] [--from-songs 50|100|250|500|all]
+  [--ignore-never] [--apply]`, which adds only the exact ones. It needs Last.fm
+  on.
+- **Last.fm, read-only.** Give crosstune a Last.fm username and API key
+  (`settings lastfm <username> <api-key>`, or *Settings*) and it can read
+  Last.fm's similar artists and songs. The pair is checked before it is saved,
+  only the key's last four characters are ever shown, nothing is written to
+  Last.fm, and nothing is sent unless it is on. `settings lastfm
+  check|off|clear-cache` and a Last.fm check in `doctor`. Requests are paced to
+  4 a second. Answers are cached for 30 days in
+  `$XDG_CACHE_HOME/crosstune/lastfm/` (not in backups; turning Last.fm off
+  removes it) (ADR-0021).
+- **Similar artists from the source you choose.** The saved default
+  (`settings default similar-from service|qobuz|tidal|lastfm`, and a select in
+  Settings; it starts as `service`, as before) now takes effect: the service
+  itself, Qobuz, TIDAL or Last.fm answers, and the similar artists are found
+  again on the service by exact name (a name several artists share is left
+  out). The Similar artists form has its own *Similar artists from* select, and
+  `similar-artists --similar-from <source>` does the same. The command line
+  runs on Qobuz alone, so there TIDAL is refused with a sentence saying so
+  (also when it is the saved default, until `--similar-from service` or
+  `qobuz` is given); use the web page for it. A source that is off or not
+  connected is an error, never a quiet switch to another.
 - **A notice when a managed playlist ran on old similar artists.** When the
   similar artists of a new-releases or discovery playlist could not be refreshed
   (the chosen source failed, and there is no fallback to another), the run keeps
   the list it had and now says so through a standing notice (once, then weekly
   while it lasts), unless that playlist asks for no notices.
-- **Similar artists from the source you choose.** The saved default (Settings)
-  now takes effect: the service itself, Qobuz, TIDAL or Last.fm answers, and the
-  similar artists are found again on the service by exact name (a name several
-  artists share is left out). The Similar artists form has its own "Similar
-  artists from" select, and `similar-artists --similar-from <source>` does the
-  same (the saved default applies when it is not given). The command line runs
-  on Qobuz alone, so there TIDAL is refused with a sentence saying so; use the
-  web page for it. A source that is off or not connected is an error, never a quiet switch
-  to another.
-- **A saved default for where similar artists come from** (`settings default
-  similar-from service|qobuz|tidal|lastfm`, and a select in Settings). It starts
-  as `service`, as before; the tools that use it follow.
-- **Last.fm, read-only.** Give crosstune a Last.fm username and API key
-  (`settings lastfm <username> <api-key>`, or the settings API) and it can read
-  Last.fm's similar artists and songs. The pair is checked before it is saved,
-  only the key's last four characters are ever shown, nothing is written to
-  Last.fm, and nothing is sent unless it is on. `settings lastfm check|off|clear-cache`
-  and a Last.fm check in `doctor`. Answers are cached for 30 days in the cache
-  folder (ADR-0021).
 - **More import formats.** `import` (and the Import page) now reads an Apple
   Music / iTunes library or playlist (XML, or a playlist exported as text), a
   Shazam library CSV, and TuneMyMusic and Soundiiz exports (and an Apple text

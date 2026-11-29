@@ -68,6 +68,10 @@ each item labelled with its service.
   answers alone. The command line runs on Qobuz alone, so there it can take
   them from Qobuz or Last.fm; TIDAL is for the web page. Available on the CLI
   and in the web UI.
+- **Suggest songs** -- songs that fit one of your playlists, from Last.fm's
+  similar songs: ranked, found on the playlist's own service, and added only
+  when you choose. Needs [Last.fm](#lastfm) turned on. Available on the CLI and
+  in the web UI.
 - **Word play** -- make a playlist out of song titles: songs whose title
   contains or is a word, titles that read as a sentence in order ("a quick
   brown fox / jumped / over / ..."), or titles from your favourites or a
@@ -414,6 +418,15 @@ refuses a very large run (over about 1000 tracks or 1500 Qobuz requests) unless
 `--yes` is given. Each similar artist is fetched and added once, artists already in a
 source playlist are never added, and the command says when the walk stopped at
 `--max-artists`.
+
+`--similar-from service|qobuz|tidal|lastfm` takes the similar artists from that
+source for this run; without it the saved
+[default](#defaults) applies. The chosen source answers alone: if it is off, not
+connected or fails, the run stops with an error rather than turning to another.
+What a source other than the service names is looked up again on the service by
+its exact name (a name that several artists share is left out). `lastfm` needs
+[Last.fm](#lastfm) on. `tidal` is refused on the command line, which runs on
+Qobuz alone: use the web page.
 
 ```sh
 # A sentence told in song titles (report only; add --apply to create it)
@@ -1240,6 +1253,14 @@ playlist keeps its current picks until its next rotation, and similar artists
 are looked up again only every 30 days, so an artist taken off the list can take
 that long to come back among them.
 
+**Similar artists.** A new-releases or discovery playlist that takes similar
+artists asks the source saved under *Similar artists from*
+([Defaults](#defaults)); the list is kept 30 days. When the chosen source
+cannot be reached at a refresh (it is off, not connected or failing), the
+playlist keeps the list it had and the run says so as a notice, once and then
+every 7 days while it lasts, unless that playlist's `--notify` is `off`. It
+never turns to another source.
+
 **Notifications.** When you have a [notification](#notifications) channel, a
 managed playlist's changes and failures are in each scheduled pass's message.
 `--notify failures` tells you only of its failures (not its changes) and
@@ -1443,10 +1464,7 @@ npm run dev -- settings default keep highest-quality,oldest   # one or two strat
 npm run dev -- settings default public on                     # new playlists public; off is the default
 npm run dev -- settings default fit 60                        # minutes, 1 to 1440; `none` clears
 npm run dev -- settings default service tidal                 # `none` clears
-npm run dev -- settings default similar-from lastfm         # where similar artists come from: service (default), qobuz, tidal, lastfm
-npm run dev -- settings lastfm <username> <api-key>            # turn Last.fm on (read-only; checked first)
-npm run dev -- settings lastfm                                 # show it (the key's last four characters only)
-npm run dev -- settings lastfm check|off|clear-cache
+npm run dev -- settings default similar-from lastfm           # where similar artists come from: service (default), qobuz, tidal, lastfm
 
 # Say "not this time" for one run
 npm run dev -- playlist-from-artists --name "Mix" --private --no-fit "Air"
@@ -1479,6 +1497,15 @@ npm run dev -- playlist-from-artists --name "Mix" --private --no-fit "Air"
   command line's library commands work on Qobuz only, so it has no effect
   there.
 
+- **similar-from** is where similar artists come from: `service` (the service
+  the tool runs on, as before; the default), `qobuz`, `tidal` or `lastfm`. It
+  fills the *Similar artists from* select on the Similar artists form, is what
+  `similar-artists` uses without `--similar-from`, and is what a managed
+  playlist that takes similar artists uses (see
+  [Managed playlists](#managed-playlists)). The command line runs on Qobuz
+  alone, so with TIDAL saved `similar-artists` stops and says so until you give
+  `--similar-from service` or `--similar-from qobuz` for that run.
+
 Note that the three playlist builders (`playlist-from-artists`,
 `playlist-from-albums`, `similar-artists --name`) write without an `--apply`
 step: with **public** on their playlists are public at once, and with **fit**
@@ -1502,6 +1529,88 @@ defaults and says so on stderr.
 In the web UI, saving *Defaults* in *Settings* fills the forms at once, without a
 reload. A box you changed by hand is left alone, and a new managed playlist's
 form takes the defaults while an existing one shows its own.
+
+#### Last.fm
+
+Last.fm can tell crosstune which artists and songs resemble others, from many
+listeners' habits. It is read-only: nothing is scrobbled, loved or written
+there, and there is no Last.fm sign-in. It is off until you turn it on, and
+nothing is sent to Last.fm before that.
+
+**What it reads and sends.** Crosstune asks for the similar artists of an
+artist and the similar songs of a song. What leaves your computer is the names
+of the artists and songs asked about, and your username (once, when the pair is
+checked). No playlist, account or sign-in of yours goes. The songs and artists
+Last.fm names are then found on a real service by the usual matching.
+
+**Getting an API key.** Register a Last.fm API application (the "API accounts"
+page of your Last.fm account; any name will do) and note its 32-character API
+key and your Last.fm username. Enter both in *Settings*, under *Last.fm*, or:
+
+```sh
+npm run dev -- settings lastfm <username> <api-key>   # turn it on (checked with Last.fm first)
+npm run dev -- settings lastfm                        # show it: the key's last four characters only
+npm run dev -- settings lastfm check                  # ask Last.fm once that the pair still works
+npm run dev -- settings lastfm off                    # turn it off, and remove the cache
+npm run dev -- settings lastfm clear-cache            # remove the cache, stay on
+```
+
+Typing the key on the command line leaves it in your shell's history; the
+Settings page does not, and is the better way to enter it. The pair is checked
+before it is saved, and kept in `settings.json` (owner-only, as the
+notification tokens are). The key is never sent to the page, which sees only
+its last four characters, and appears in no error, log line, notice or
+`doctor` message. `doctor` has a *Last.fm* line (skipped when it is off or with
+`--offline`) that asks Last.fm one question.
+
+**Pace and cache.** At most 4 requests a second are made, however many tools
+are running; a rate limit or a server failure is retried after 1, 2 and 4
+seconds and then reported. A source that fails is never replaced by another.
+Answers are cached for 30 days ("Last.fm does not know this", 7 days), so
+asking about the same names again costs nothing. The cache is in
+`$XDG_CACHE_HOME/crosstune/lastfm/` (usually `~/.cache/crosstune/lastfm/`), not
+in the config folder, because it can be fetched again: it is not in backups,
+and deleting it loses nothing. `settings lastfm clear-cache`, the *Clear cache*
+button and turning Last.fm off all remove it.
+
+#### Suggest songs
+
+Songs that fit a playlist, from Last.fm: some of the playlist's songs are put
+to Last.fm, the answers are pooled (a song several of yours point to ranks
+above one strong single match), and the best are looked up on the playlist's
+own service. A song already in the playlist, or one on the never-list, is
+never suggested; nothing in the playlist is removed or reordered. Each
+suggestion is *exact* (the same song by the same artist, any studio version) or
+*likely* (only a different take, or a near title or artist, matches); songs
+the service does not have are only counted. Needs [Last.fm](#lastfm) on.
+
+```sh
+# Report only: the ranked list, each with the songs of yours that point to it
+npm run dev -- suggest-songs 12345678
+npm run dev -- suggest-songs "https://play.qobuz.com/playlist/12345678" --count 40 --from-songs 250
+
+# Add the exact ones (one History entry, which can be undone)
+npm run dev -- suggest-songs 12345678 --apply
+```
+
+`--count N` is how many suggestions to look for (1-100, default 25).
+`--from-songs 50|100|250|500|all` is how many of the playlist's songs to ask
+about (default 100); over that, songs are spread evenly over the playlist, and
+a song's other copies are asked once. `--ignore-never` (or `--no-never-list`)
+leaves the never-list out of this run. Without `--apply` the command only
+reports; with it, the exact suggestions are added and the likely ones are left
+for the web page, where you can look at each. Progress ("Asking Last.fm",
+"Finding on Qobuz") is on stderr, and the first run on a long playlist can take
+minutes (the cache makes the next one quick).
+
+In the web UI, open a playlist and choose *Suggest songs*. Set *How many* and
+*Use up to*, then *Suggest*: a bar shows Last.fm being asked, then the songs
+being found on the service. *Stop* ends the phase it is pressed in, and
+the suggestions are made from what has come back; after a Stop or a failed
+step, *Go on* carries on finding when there is more to find.
+Each suggestion shows the songs of yours that it came from; exact ones start
+ticked, likely ones do not and offer the other candidates to pick from. *Add
+ticked songs* appends them to the playlist, and the change is in History.
 
 #### Notifications
 
@@ -1687,6 +1796,8 @@ something is broken. It prints one line a check, in this order:
   conflict, a sign-in to renew, the backup failing), as `crosstune jobs digest`
   lists it: the first, and how many more. When a file they are kept in cannot
   be read (the Kept files line names it), it says so instead;
+- **Last.fm**: when it is turned on, whether Last.fm answers and accepts the
+  saved username and key (skipped when it is off, or with `--offline`);
 - **Backup folder**: when a scheduled backup is set, that its folder exists and
   can be written (a missing one may be on a disk that is not connected);
 - **Sign-in port**: that port 53683, where a sign-in comes back to, is free (in
@@ -1769,11 +1880,16 @@ concerns one service.
 | `links.json`, `links-state/` | linked playlists and the state of each |
 | `jobs.json`, `jobs-state/`, `jobs-runs.jsonl`, `jobs-global.json` | managed playlists and tidy-ups, each one's state, the run log, and flags that stop every job |
 | `matches.json` | the matches you chose when copying between services |
-| `settings.json` | the never-list and the switches around it (see [Settings and the never-list](#settings-and-the-never-list)), your [defaults](#defaults), the notification channels and event switches, whose addresses and tokens are never shown (see [Notifications](#notifications)), and the scheduled backup's settings |
+| `settings.json` | the never-list and the switches around it (see [Settings and the never-list](#settings-and-the-never-list)), your [defaults](#defaults), the notification channels and event switches, whose addresses and tokens are never shown (see [Notifications](#notifications)), the scheduled backup's settings, and the [Last.fm](#lastfm) username and key (shown only as its last four characters) |
 | `notify-state.json` | which notices have been told and when, so a problem that lasts is told once and then weekly |
 | `upkeep-state.json` | what the scheduled backup last did and when it is next due (the backup's own settings are in `settings.json`) |
 | `history.jsonl` | History, for undo |
 | `last-pass.json` | when a scheduled pass last ran, so `doctor` can tell passes are running (see [Checking your setup](#checking-your-setup)) |
+
+The Last.fm cache is not in this folder: it is in
+`$XDG_CACHE_HOME/crosstune/lastfm/` (usually `~/.cache/crosstune/lastfm/`),
+because it can be fetched again. It is not in backups, and deleting it loses
+nothing (see [Last.fm](#lastfm)).
 
 #### Logging
 
@@ -1852,7 +1968,8 @@ connected service (a dot in each service's colour, ⇄ on a linked one), then
 at the top (*All*, *Qobuz*, *TIDAL*, *Spotify*) narrow it to one service.
 Open a playlist to edit its songs in place, or use the buttons over them:
 *Find repeats*, *Upgrade*, *Copy to...*, *Link...*, *Stats*, *Split* and *Export*
-(and, under *More*, *Similar artists* and *Combine*). Each opens that tool on
+(and, under *More*, *Similar artists* and *Combine*; on a playlist also
+*Suggest songs*). Each opens that tool on
 the playlist, on its own service; *Favourites* and *All playlists* have the
 same buttons for the whole collection (finding repeats *across* playlists,
 for one). Tick playlists in the sidebar to combine them, remove artists from
@@ -1861,7 +1978,7 @@ them, or delete them together.
 *+ New* holds the tools that make a playlist from scratch: from artists, from
 albums, similar artists, word play, combining playlists, or importing a file.
 *Jobs* holds managed playlists, tidy-ups and linked playlists; *History* every
-change, with undo; *Settings* the accounts, album covers, the never-list, and
+change, with undo; *Settings* the accounts, album covers, the never-list, Last.fm, and
 import, export and backup. Multi-step tools show the step you are on at the top,
 and while you review a selection the destination and save button stay docked at
 the bottom of the window. Track rows show a quality badge such as "24/96" (bit
@@ -1980,7 +2097,9 @@ that cannot run again clears it and says why.
 
 1. Start from artists (one per line, with how many of their own top tracks to
    include) or from one of your playlists (with how many of its most frequent
-   artists to start from). Choose how many similar artists to take per artist,
+   artists to start from). Under *Similar artists from*, choose where they come
+   from: the service itself, Qobuz, TIDAL or Last.fm (the saved default fills
+   it). Choose how many similar artists to take per artist,
    how many levels deep to go, after how many similar artists to stop, and how
    many top tracks each similar artist contributes. None of these has an upper
    limit: an estimate under the settings shows the largest possible outcome,
@@ -2004,6 +2123,13 @@ that cannot run again clears it and says why.
 4. Choose a destination -- a new playlist, or an existing one (tracks already in
    it are skipped; when starting from a playlist, that playlist is preselected)
    -- and commit.
+
+**Suggest songs:** open a playlist and choose *Suggest songs* (it asks you to
+turn on Last.fm in *Settings* if that is off). Choose *How many* and *Use up
+to* (how many of the playlist's songs to ask about), then *Suggest*; a bar
+shows the asking and then the finding, with *Stop* and *Go on* (see
+[Suggest songs](#suggest-songs)). Tick the songs to add, choosing among the
+options of a likely one, and *Add ticked songs*.
 
 **Word play:**
 

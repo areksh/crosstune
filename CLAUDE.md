@@ -14,7 +14,7 @@ is the user-facing manual; the architectural reasoning is in `docs/adr/` (read
 0001-0003 before structural work, 0010-0013 before touching services,
 accounts, matching or sync, and 0016-0017 before touching undo, History or
 managed playlists: Spotify's entry ids are positional, so neither may treat a
-stored entry id as identifying a copy over time).
+stored entry id as identifying a copy over time; 0021 before touching Last.fm).
 
 ## Commands
 
@@ -66,11 +66,22 @@ Layers, dependencies pointing downwards only:
   (`ids.ts`; ADR-0010). `hub.ts` holds the connected services (one, or all of
   them merged); `gap-filler.ts` wraps each to take what it lacks from another
   (Spotify's top tracks and similar artists) and to find another service's
-  artist or album here. Adapters: `qobuz/` (the scraped-bundle client, batching
+  artist or album here. `similar-source.ts` (beside it) wraps a service to take
+  its similar artists from the one chosen (`defaults.similarFrom`: service,
+  Qobuz, TIDAL or Last.fm), found again here by exact name; the chosen source
+  answers alone, never falling back. Adapters: `qobuz/` (the scraped-bundle client, batching
   and 400-backoff; import from `qobuz/index.js`), `tidal/` and `spotify/` (each
   a client, model parsers and the service; probed live 2026-11-23, results at
   the top of their `service.ts`). Each has a fake (`fake-*.test-support.ts`)
   and runs the shared contract tests (`contract.test-support.ts`).
+- `src/lastfm/` -- Last.fm, read-only, with a username and API key (ADR-0021).
+  A source of names, not a `MusicService`: no account, no adapter. Settings
+  section `lastfm` (the masked `publicLastfm` is the only view; the key is in
+  no error or log), a client paced to 4 requests a second, and a 30-day cache
+  of answers under `$XDG_CACHE_HOME/crosstune/lastfm/` (disposable, not in
+  backups). Its features take the minimal `LastfmSimilar` (suggest-songs,
+  similar artists); the files are `src/cli/lastfm-store.ts`, `/api/lastfm`
+  routes and the Settings section.
 - `src/accounts/` -- signing in and out, one account per service (ADR-0011).
 - `src/features/` -- the tools themselves, as pure functions. Each declares the
   minimal client interface it needs; services satisfy these structurally, and
