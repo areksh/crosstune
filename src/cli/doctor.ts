@@ -4,6 +4,7 @@
  * limit) and never throws. The real probes are elsewhere; this changes nothing.
  */
 
+import type { LastfmErrorKind } from "../lastfm/parse.js";
 import { count, shellWord } from "./text.js";
 
 export type CheckStatus = "ok" | "warn" | "fail" | "skip";
@@ -90,7 +91,15 @@ export interface DoctorProbes {
   backupDir(): Promise<{ set: boolean; exists?: boolean; writable?: boolean }>;
   signInPort(): Promise<{ port: number; state: "free" | "in-use" | "ours" | "unknown" }>;
   webFiles(): Promise<{ present: boolean }>;
+  lastfm(): Promise<LastfmAnswer>;
 }
+
+/** Whether Last.fm is on and works; `offline` when it is on but not asked. */
+export type LastfmAnswer =
+  | { on: false }
+  | { on: true; offline: true }
+  | { on: true; username: string; playcount: number }
+  | { on: true; error: LastfmErrorKind };
 
 export const PROBE_LIMIT_MS = 10_000;
 export const ENDS_SOON_DAYS = 14;
@@ -521,6 +530,29 @@ export function checkPort(answer: { port: number; state: "free" | "in-use" | "ou
   }
 }
 
+export function checkLastfmConnection(answer: LastfmAnswer): CheckResult {
+  const id = "lastfm";
+  const label = "Last.fm";
+  if (!answer.on) {
+    return { id, label, status: "skip", detail: "Not turned on." };
+  }
+  if ("offline" in answer) {
+    return { id, label, status: "skip", detail: "Turned on; not checked offline." };
+  }
+  if ("username" in answer) {
+    return { id, label, status: "ok", detail: `Signed in as ${answer.username}, ${answer.playcount} plays.` };
+  }
+  switch (answer.error) {
+    case "bad-key":
+    case "no-user":
+      return { id, label, status: "fail", detail: answer.error === "bad-key" ? "Last.fm refused the API key." : "Last.fm does not know this user.", fix: "Check the username and API key in Settings." };
+    case "rate-limited":
+      return { id, label, status: "warn", detail: "Last.fm asked us to slow down.", fix: "Run crosstune doctor again in a minute." };
+    default:
+      return { id, label, status: "warn", detail: "Last.fm is not answering just now.", fix: "Run crosstune doctor again later." };
+  }
+}
+
 export function checkWebFiles(answer: { present: boolean }): CheckResult {
   const id = "web-files";
   const label = "Web page files";
@@ -563,7 +595,7 @@ function judge<T>(id: string, label: string, answer: Settled<T>, check: (value: 
 
 export async function runDoctor(probes: DoctorProbes, options: { limitMs?: number } = {}): Promise<DoctorReport> {
   const limit = options.limitMs ?? PROBE_LIMIT_MS;
-  const [configDir, files, locks, bundle, accounts, schedule, attention, backupDir, port, webFiles] = await Promise.all([
+  const [configDir, files, locks, bundle, accounts, schedule, attention, backupDir, port, webFiles, lastfm] = await Promise.all([
     ask(() => probes.configDir(), limit),
     ask(() => probes.files(), limit),
     ask(() => probes.locks(), limit),
@@ -574,6 +606,7 @@ export async function runDoctor(probes: DoctorProbes, options: { limitMs?: numbe
     ask(() => probes.backupDir(), limit),
     ask(() => probes.signInPort(), limit),
     ask(() => probes.webFiles(), limit),
+    ask(() => probes.lastfm(), limit),
   ]);
   const now = probes.now();
   // Qobuz is in use unless it is plainly not set up (or the accounts could not be asked).
@@ -592,6 +625,7 @@ export async function runDoctor(probes: DoctorProbes, options: { limitMs?: numbe
     ...judge("backup-dir", "Backup folder", backupDir, (v) => [checkBackupDir(v)]),
     ...judge("port", "Sign-in port", port, (v) => [checkPort(v)]),
     ...judge("web-files", "Web page files", webFiles, (v) => [checkWebFiles(v)]),
+    ...judge("lastfm", "Last.fm", lastfm, (v) => [checkLastfmConnection(v)]),
   ];
   return {
     at: now.toISOString(),

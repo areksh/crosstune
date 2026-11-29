@@ -30,6 +30,8 @@ import { fileJobStore } from "./job-store.js";
 import { fileLastPass } from "./last-pass-store.js";
 import { fileLinkStore, isLinkStateShape } from "./link-store.js";
 import { linksOnDisk, standingAttention } from "./pass-facts.js";
+import { LastfmError } from "../lastfm/parse.js";
+import { fileLastfm, lastfmClientFrom } from "./lastfm-store.js";
 import { fileSettings } from "./settings-store.js";
 import { isHistoryShape } from "./snapshot-store.js";
 import { DEFAULT_SIGN_IN_PORT } from "./sign-in-listener.js";
@@ -410,6 +412,23 @@ export function realProbes(deps: ProbeDeps): DoctorProbes {
         if (probe.listening) {
           await new Promise<void>((resolve) => probe.close(() => resolve()));
         }
+      }
+    },
+
+    // Reads the section and asks Last.fm one question; never writes, and never says the key or a URL.
+    lastfm: async () => {
+      const client = lastfmClientFrom(fileLastfm(dir), deps.fetch)();
+      if (client === undefined) {
+        return { on: false as const };
+      }
+      if (deps.offline) {
+        return { on: true as const, offline: true as const };
+      }
+      try {
+        const { username, playcount } = await client.check();
+        return { on: true as const, username: oneLine(username, 40), playcount };
+      } catch (error) {
+        return { on: true as const, error: error instanceof LastfmError ? error.kind : ("unavailable" as const) };
       }
     },
 

@@ -33,6 +33,7 @@ import { MANAGER_PREFIX, MANAGER_WRITES, playlistRoutes, RouteError, withWriteLo
 import type { LinksService } from "../sync/service.js";
 import { LINKS_PREFIX, linkRoutes } from "./link-routes.js";
 import { BACKUP_PREFIX, backupRoutes, type BackupDeps } from "./backup-routes.js";
+import { LASTFM_PREFIX, lastfmRoutes, type LastfmDeps } from "./lastfm-routes.js";
 import { NOTIFY_PREFIX, notifyRoutes, type NotifyDeps } from "./notify-routes.js";
 import { SETTINGS_PREFIX, settingsRoutes } from "./settings-routes.js";
 import { TRANSFER_COMMIT, TRANSFER_PREFIX, transferRoutes } from "./transfer-routes.js";
@@ -272,6 +273,8 @@ export interface ApiDeps {
   settings?: SettingsStore;
   /** Notification channels (in `settings.json`) and the test send; without it the notify routes answer 404. */
   notify?: NotifyDeps;
+  /** Last.fm (a username and API key in `settings.json`); without it the Last.fm routes answer 404. */
+  lastfm?: LastfmDeps;
   /** The scheduled backup (its settings are in `settings.json`); without it the backup routes answer 404. */
   backup?: BackupDeps;
   /** The versions kept of every list, and restoring one; without it the snapshot routes answer 404. */
@@ -428,6 +431,7 @@ const FOR_ALL = [
   "/api/links",
   SETTINGS_PREFIX,
   NOTIFY_PREFIX,
+  LASTFM_PREFIX,
   BACKUP_PREFIX,
   // A list names its own service.
   SNAPSHOTS_PREFIX,
@@ -506,6 +510,12 @@ async function route(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
   }
   if ((req.path === NOTIFY_PREFIX || req.path.startsWith(`${NOTIFY_PREFIX}/`)) && deps.notify !== undefined) {
     return notifyRoutes(req, deps.notify);
+  }
+  if ((req.path === LASTFM_PREFIX || req.path.startsWith(`${LASTFM_PREFIX}/`)) && deps.lastfm !== undefined) {
+    const answer = await lastfmRoutes(req, deps.lastfm);
+    if (answer !== undefined) {
+      return answer;
+    }
   }
   if ((req.path === BACKUP_PREFIX || req.path.startsWith(`${BACKUP_PREFIX}/`)) && deps.backup !== undefined) {
     return backupRoutes(req, deps.backup);

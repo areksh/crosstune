@@ -1439,6 +1439,9 @@ npm run dev -- settings default keep highest-quality,oldest   # one or two strat
 npm run dev -- settings default public on                     # new playlists public; off is the default
 npm run dev -- settings default fit 60                        # minutes, 1 to 1440; `none` clears
 npm run dev -- settings default service tidal                 # `none` clears
+npm run dev -- settings lastfm <username> <api-key>            # turn Last.fm on (read-only; checked first)
+npm run dev -- settings lastfm                                 # show it (the key's last four characters only)
+npm run dev -- settings lastfm check|off|clear-cache
 
 # Say "not this time" for one run
 npm run dev -- playlist-from-artists --name "Mix" --private --no-fit "Air"

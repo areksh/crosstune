@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Last.fm, read-only.** Give crosstune a Last.fm username and API key
+  (`settings lastfm <username> <api-key>`, or the settings API) and it can read
+  Last.fm's similar artists and songs. The pair is checked before it is saved,
+  only the key's last four characters are ever shown, nothing is written to
+  Last.fm, and nothing is sent unless it is on. `settings lastfm check|off|clear-cache`
+  and a Last.fm check in `doctor`. Answers are cached for 30 days in the cache
+  folder (ADR-0021).
 - **More import formats.** `import` (and the Import page) now reads an Apple
   Music / iTunes library or playlist (XML, or a playlist exported as text), a
   Shazam library CSV, and TuneMyMusic and Soundiiz exports (and an Apple text

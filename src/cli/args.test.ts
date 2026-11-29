@@ -1561,6 +1561,8 @@ describe("global flags stop at --", () => {
 });
 
 describe("parseSettingsArgs", () => {
+  it("refuses a lastfm name without a key", () => expect(() => parseSettingsArgs(["lastfm", "rj"])).toThrow(/settings lastfm/));
+
   it.each([
     [[], { action: "show" }],
     [["never", "add", "Drake", "Nick Cave"], { action: "never-add", kind: "artists", terms: ["Drake", "Nick Cave"] }],
@@ -1579,6 +1581,11 @@ describe("parseSettingsArgs", () => {
     [["default", "fit", "none"], { action: "default", change: { fitMinutes: null } }],
     [["default", "service", "tidal"], { action: "default", change: { service: "tidal" } }],
     [["default", "service", "none"], { action: "default", change: { service: null } }],
+    [["lastfm"], { action: "lastfm-show" }],
+    [["lastfm", "rj", "a".repeat(32)], { action: "lastfm-set", username: "rj", apiKey: "a".repeat(32) }],
+    [["lastfm", "off"], { action: "lastfm-off" }],
+    [["lastfm", "check"], { action: "lastfm-check" }],
+    [["lastfm", "clear-cache"], { action: "lastfm-clear-cache" }],
   ])("parseSettingsArgs(%j)", (argv, expected) => expect(parseSettingsArgs(argv)).toEqual(expected));
 
   it.each([

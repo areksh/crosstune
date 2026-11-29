@@ -127,6 +127,7 @@
  *   crosstune settings default public on|off
  *   crosstune settings default fit <minutes>|none
  *   crosstune settings default service qobuz|tidal|spotify|none
+ *   crosstune settings lastfm [<username> <api-key> | check | off | clear-cache]
  *       Show or change the never-list (artists, and song or album terms you
  *       never want added; plain terms or /patterns/) and the two switches
  *       around it. The never-list applies to the playlist builders,
@@ -134,6 +135,8 @@
  *       is given to that command; managed playlists follow it only when
  *       never-in-managed is on, unless one says otherwise (`jobs create
  *       new-releases|smart|discovery ... --never-list apply|ignore`).
+ *       `settings lastfm <username> <api-key>` turns Last.fm on (read-only,
+ *       checked first; only the key's last four characters are ever shown).
  *
  *   crosstune upgrade (--favourites | --playlist <id> | --all-playlists)
  *                        [--allow-signature-match] [--remove-unplayable] [--apply]
@@ -511,6 +514,8 @@ import { fileLinkStateStore, fileLinkStore } from "./cli/link-store.js";
 import { fileMatches } from "./cli/match-store.js";
 import { needsDefaults, takesDefaultFlags, usedLine, withDefaultFlags } from "./cli/default-flags.js";
 import { fileSettings } from "./cli/settings-store.js";
+import { fileLastfm, lastfmCache, lastfmClientFor, lastfmClientFrom } from "./cli/lastfm-store.js";
+import { checkLastfm, publicLastfm } from "./lastfm/settings.js";
 import { fileNotify, fileNotifyState } from "./cli/notify-store.js";
 import { TEST_MESSAGE } from "./notify/message.js";
 import {
@@ -751,7 +756,7 @@ async function main(): Promise<void> {
 
   // `settings` only reads and writes the settings file.
   if (command === "settings") {
-    runSettings(parseSettingsArgs(args.slice(1)));
+    await runSettings(parseSettingsArgs(args.slice(1)));
     output.flush();
     return;
   }
@@ -1172,6 +1177,8 @@ async function startUi(
   options: { port?: number } = {},
   links?: LinksService,
 ): Promise<RunningServer> {
+  const lastfmStore = fileLastfm();
+  const lastfmClient = lastfmClientFrom(lastfmStore);
   return startServer({
     ...(links !== undefined && { links }),
     accounts: { accounts, hub, listen: () => listener.listen(), forget: (service) => forgetService(service) },
@@ -1183,6 +1190,7 @@ async function startUi(
       newId: () => randomBytes(4).toString("hex"),
       test: (channels) => send(channels, TEST_MESSAGE, realSendDeps()),
     },
+    lastfm: { store: lastfmStore, client: lastfmClient, clientFor: (config) => lastfmClientFor(config), clearCache: () => lastfmCache().clear() },
     backup: backupApi(jobs.connect),
     snapshots: snapshotsApi(jobs.connect, hub),
     // One run at a time; the port is the server's own while a sign-in holds it.
@@ -2407,8 +2415,56 @@ function showDefaults(defaults: Defaults): void {
   logger.info(`  Service: ${defaults.service === null ? "(not saved)" : SERVICE_LABELS[defaults.service]}`);
 }
 
+/** `settings lastfm ...`: the public view only; the key is never printed. */
+async function runLastfmSettings(args: Extract<SettingsArgs, { action: `lastfm-${string}` }>): Promise<void> {
+  const store = fileLastfm();
+  const showPublic = (): void => {
+    const view = publicLastfm(store.read());
+    output.set("lastfm", view);
+    logger.info(view.on ? `Last.fm: on, user ${view.username}, key ending ${view.keyEnds}` : "Last.fm: off");
+  };
+  const lastfm = lastfmClientFrom(store);
+  switch (args.action) {
+    case "lastfm-show":
+      showPublic();
+      return;
+    case "lastfm-set": {
+      const config = checkLastfm({ username: args.username, apiKey: args.apiKey });
+      const { playcount } = await lastfmClientFor(config).check();
+      store.write(config);
+      output.set("playcount", playcount);
+      showPublic();
+      logger.info(`Checked: ${playcount} plays.`);
+      return;
+    }
+    case "lastfm-check": {
+      const client = lastfm();
+      if (client === undefined) {
+        throw new Error("Last.fm is not turned on. Use: crosstune settings lastfm <username> <api-key>");
+      }
+      const { username, playcount } = await client.check();
+      output.set("lastfm", { ...publicLastfm(store.read()), playcount });
+      logger.info(`Signed in as ${username}, ${playcount} plays.`);
+      return;
+    }
+    case "lastfm-off":
+      store.write(undefined);
+      lastfmCache().clear();
+      showPublic();
+      return;
+    case "lastfm-clear-cache":
+      lastfmCache().clear();
+      logger.info("Last.fm's cached answers are cleared.");
+      return;
+  }
+}
+
 /** `settings`: show or change the never-list and the two switches around it. */
-function runSettings(args: SettingsArgs): void {
+async function runSettings(args: SettingsArgs): Promise<void> {
+  if (args.action.startsWith("lastfm-")) {
+    await runLastfmSettings(args as Extract<SettingsArgs, { action: `lastfm-${string}` }>);
+    return;
+  }
   const store = fileSettings();
   if (args.action === "show") {
     const { settings, problems } = store.read();

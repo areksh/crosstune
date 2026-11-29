@@ -2125,12 +2125,16 @@ export type SettingsArgs =
   | { action: "never-add" | "never-remove"; kind: NeverKind; terms: string[] }
   | { action: "never-clear" }
   | { action: "offer-never" | "never-in-managed"; on: boolean }
-  | { action: "default"; change: Partial<Defaults> };
+  | { action: "default"; change: Partial<Defaults> }
+  | { action: "lastfm-show" }
+  | { action: "lastfm-set"; username: string; apiKey: string }
+  | { action: "lastfm-check" | "lastfm-off" | "lastfm-clear-cache" };
 
 /**
  * Parse the arguments for the `settings` command: nothing (show), `never add
  * | remove [--artist | --track | --album] <term>...` (artists by default),
- * `never clear`, `offer-never on|off` or `never-in-managed on|off`. Terms are
+ * `never clear`, `offer-never on|off`, `never-in-managed on|off` or `lastfm`
+ * (show), `lastfm <username> <api-key>`, `lastfm check|off|clear-cache`. Terms are
  * checked here so a typo fails before anything is read.
  *
  * @throws {Error} on an unknown action, a missing or invalid term or value.
@@ -2186,6 +2190,19 @@ export function parseSettingsArgs(argv: readonly string[]): SettingsArgs {
     }
     case "default":
       return { action: "default", change: parseDefaultChange(rest) };
+    case "lastfm": {
+      const [first, second, ...extra] = rest;
+      if (first === undefined) {
+        return { action: "lastfm-show" };
+      }
+      if ((first === "check" || first === "off" || first === "clear-cache") && second === undefined) {
+        return { action: `lastfm-${first}` };
+      }
+      if (second === undefined || extra.length > 0) {
+        throw new Error("Use settings lastfm [<username> <api-key> | check | off | clear-cache]");
+      }
+      return { action: "lastfm-set", username: first, apiKey: second };
+    }
     default:
       throw new Error(`Unknown settings action: ${action}`);
   }

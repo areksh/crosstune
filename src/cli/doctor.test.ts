@@ -13,6 +13,7 @@ import {
   checkPort,
   checkSchedule,
   checkWebFiles,
+  checkLastfmConnection,
   formatDoctor,
   oneLine,
   runDoctor,
@@ -511,6 +512,7 @@ function goodProbes(over: Partial<DoctorProbes> = {}): DoctorProbes {
     backupDir: async () => ({ set: false }),
     signInPort: async () => ({ port: 53683, state: "free" }),
     webFiles: async () => ({ present: true }),
+    lastfm: async () => ({ on: false }),
     ...over,
   };
 }
@@ -520,7 +522,7 @@ describe("runDoctor", () => {
     const report = await runDoctor(goodProbes());
     expect(report.at).toBe(NOW.toISOString());
     expect(report.results.map((r) => r.id)).toEqual([
-      "node", "config-dir", "files", "locks", "bundle", "account-qobuz", "schedule", "playlists", "backup-dir", "port", "web-files",
+      "node", "config-dir", "files", "locks", "bundle", "account-qobuz", "schedule", "playlists", "backup-dir", "port", "web-files", "lastfm",
     ]);
     expect(report.failed).toBe(0);
     expect(report.warnings).toBe(0);
@@ -697,7 +699,7 @@ describe("no advice to remove a file", () => {
   const sweep: [string, Partial<DoctorProbes>][] = [
     ["every probe throwing a store's error", {
       configDir: throwing, files: throwing, locks: throwing, bundle: throwing, accounts: throwing, schedule: throwing,
-      attention: throwing, backupDir: throwing, signInPort: throwing, webFiles: throwing,
+      attention: throwing, backupDir: throwing, signInPort: throwing, webFiles: throwing, lastfm: throwing,
     }],
     ["every probe answering badly", {
       configDir: async () => ({ path: "/c d", exists: true, mode: 0o755, writable: false, owner: "you" }),
@@ -845,4 +847,15 @@ describe("oneLine", () => {
     const text = 'Could not read playlist "Summer Hits 2024" (id 12345) from Qobuz.';
     expect(oneLine(text)).toBe(text);
   });
+});
+
+describe("checkLastfmConnection", () => {
+  it("skips when off", () => expect(checkLastfmConnection({ on: false })).toMatchObject({ id: "lastfm", label: "Last.fm", status: "skip", detail: "Not turned on." }));
+  it("skips when on but offline", () => expect(checkLastfmConnection({ on: true, offline: true }).status).toBe("skip"));
+  it("is ok with the user and plays", () =>
+    expect(checkLastfmConnection({ on: true, username: "rj", playcount: 12 })).toMatchObject({ status: "ok", detail: "Signed in as rj, 12 plays." }));
+  it.each(["bad-key", "no-user"] as const)("fails on %s with the fix", (error) =>
+    expect(checkLastfmConnection({ on: true, error })).toMatchObject({ status: "fail", fix: "Check the username and API key in Settings." }));
+  it.each(["rate-limited", "unavailable"] as const)("warns on %s", (error) =>
+    expect(checkLastfmConnection({ on: true, error }).status).toBe("warn"));
 });
