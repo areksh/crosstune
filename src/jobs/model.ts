@@ -322,6 +322,8 @@ export interface RunResultSummary {
   tidyRemoved?: number;
   /** Findings left as suggestions. */
   suggested?: number;
+  /** The run used the similar artists it already had, as a fresh list could not be had. */
+  similarStale?: true;
   notes: string[];
   error?: string;
 }
@@ -1235,6 +1237,7 @@ function resultSummary(raw: unknown): RunResultSummary {
     ...(replaced !== undefined && { replaced }),
     ...(tidyRemoved !== undefined && { tidyRemoved }),
     ...(suggested !== undefined && { suggested }),
+    ...(value["similarStale"] === true && { similarStale: true as const }),
     notes,
     ...(error !== undefined && { error }),
   };

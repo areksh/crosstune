@@ -93,6 +93,27 @@ describe("refreshManagedPlaylist", () => {
     expect(state.lastResult).toEqual(result);
   });
 
+  it("carries a stale similar list to the run's result", async () => {
+    const { client } = world();
+    (client as unknown as { getSimilarArtists: () => Promise<Artist[]> }).getSimilarArtists = async () => {
+      throw new Error("down");
+    };
+    const withSimilar = job({
+      recipe: {
+        type: "new-releases",
+        artists: { type: "list", artists: [A] },
+        window: { type: "last-days", days: 30 },
+        similar: { perArtist: 1, refreshDays: 30 },
+      },
+    });
+    const old = { takenAt: "2026-09-01T00:00:00.000Z", artists: [{ id: qid(77), name: "Old" }] };
+    const kept = await run(client, { ...emptyJobState(), source: { similar: old } }, { job: withSimilar });
+    expect(kept.result).toMatchObject({ status: "partial", similarStale: true });
+    expect(kept.state.lastResult?.similarStale).toBe(true);
+    const none = await run(client, emptyJobState(), { job: withSimilar });
+    expect(none.result.similarStale).toBeUndefined();
+  });
+
   it("changes nothing when nothing is new", async () => {
     const { account, client } = world();
     const first = await run(client, emptyJobState());

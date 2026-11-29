@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A notice when a managed playlist ran on old similar artists.** When the
+  similar artists of a new-releases or discovery playlist could not be refreshed
+  (the chosen source failed, and there is no fallback to another), the run keeps
+  the list it had and now says so through a standing notice (once, then weekly
+  while it lasts), unless that playlist asks for no notices.
 - **Similar artists from the source you choose.** The saved default (Settings)
   now takes effect: the service itself, Qobuz, TIDAL or Last.fm answers, and the
   similar artists are found again on the service by exact name (a name several

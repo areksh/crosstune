@@ -292,6 +292,19 @@ describe("discovery source", () => {
     expect(ids(result).every((id) => id >= 50 && id < 60)).toBe(true);
   });
 
+  it("marks a failed refresh with an old list as stale, and one with no list as not", async () => {
+    const failing = client();
+    failing.getSimilarArtists.mockRejectedValue(new Error("boom"));
+    const old = { takenAt: "2026-01-01T00:00:00.000Z", artists: [{ id: qid(2), name: "S2" }] };
+    const kept = await resolveDiscovery(failing, def, { ...ctx, state: { similar: old } });
+    expect(kept.similarStale).toBe(true);
+    expect(kept.state.similar).toEqual(old);
+    const none = await resolveDiscovery(failing, def, { ...ctx, state: {} });
+    expect(none.similarStale).toBeUndefined();
+    const fresh = await resolveDiscovery(client(), def, { ...ctx, state: {} });
+    expect(fresh.similarStale).toBeUndefined();
+  });
+
   it("is the same for the same job and rotation", async () => {
     const a = await resolveDiscovery(client(), def, { ...ctx, state: {} });
     const b = await resolveDiscovery(client(), def, { ...ctx, state: {} });

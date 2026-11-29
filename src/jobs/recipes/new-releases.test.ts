@@ -120,6 +120,23 @@ describe("resolveNewReleasesFeed", () => {
     expect(result.similar).toEqual(old);
     expect(result.complete).toBe(false);
     expect(result.tracks.map((t) => t.trackId)).toContain(31);
+    expect(result.similarStale).toBe(true);
+  });
+
+  it("is not stale when the walk fails and there is no old list", async () => {
+    const c = client({
+      getSimilarArtists: vi.fn(async () => {
+        throw new Error("boom");
+      }),
+    });
+    const result = await resolveNewReleasesFeed(c, def({ similar: { perArtist: 1, refreshDays: 30 } }), undefined, ctx());
+    expect(result.complete).toBe(false);
+    expect(result.similarStale).toBeUndefined();
+  });
+
+  it("is not stale when the snapshot is refreshed", async () => {
+    const result = await resolveNewReleasesFeed(client(), def({ similar: { perArtist: 1, refreshDays: 30 } }), undefined, ctx());
+    expect(result.similarStale).toBeUndefined();
   });
 
   it("marks the run incomplete when an artist cannot be read", async () => {

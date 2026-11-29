@@ -399,6 +399,14 @@ describe("job state", () => {
     expect(parseJobState(JSON.parse(JSON.stringify(state)))).toEqual(state);
   });
 
+  it("reads similarStale back only when true, and leaves it absent otherwise", () => {
+    const base = { at: "2026-11-02T06:00:00.000Z", status: "partial", added: 0, removed: 0, dismissed: 0, notes: [] };
+    const read = (lastResult: object) => parseJobState({ ...emptyJobState(), lastResult }).lastResult;
+    expect(read({ ...base, similarStale: true })?.similarStale).toBe(true);
+    expect("similarStale" in (read(base) ?? {})).toBe(false);
+    expect("similarStale" in (read({ ...base, similarStale: false }) ?? {})).toBe(false);
+  });
+
   it("reads a version 1 state, moving the similar snapshot into the source state", () => {
     const state = parseJobState({
       version: 1,

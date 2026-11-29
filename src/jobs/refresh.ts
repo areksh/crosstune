@@ -215,6 +215,7 @@ export async function runPass(
   let preview: RefreshPreview = { ...EMPTY_PREVIEW, notes };
   let counts = { added: 0, removed: 0, dismissed: 0 };
   let complete = true;
+  let similarStale = false;
   if (job.source !== undefined) {
     const step = await sourceStep(client, { ...job, source: job.source }, next, tracks, playlistId, options);
     next = step.state;
@@ -223,6 +224,7 @@ export async function runPass(
     complete = step.preview.complete;
     preview = { ...step.preview, notes: [...notes, ...step.preview.notes] };
     counts = step.counts;
+    similarStale = step.similarStale === true;
   }
 
   // 4. Tidy step.
@@ -261,6 +263,7 @@ export async function runPass(
     ...(tidyCounts.replaced > 0 && { replaced: tidyCounts.replaced }),
     ...(tidyCounts.tidyRemoved > 0 && { tidyRemoved: tidyCounts.tidyRemoved }),
     ...(tidyCounts.suggested > 0 && { suggested: tidyCounts.suggested }),
+    ...(similarStale && { similarStale: true as const }),
     notes: preview.notes,
   };
   if (dryRun) {
@@ -295,6 +298,8 @@ interface SourceStepResult {
   tracks: Track[];
   preview: RefreshPreview;
   counts: { added: number; removed: number; dismissed: number };
+  /** The source used an old similar-artist list. */
+  similarStale?: true;
 }
 
 async function sourceStep(
@@ -348,10 +353,11 @@ async function sourceStep(
     notes,
   };
   const counts = { added: plan.add.length, removed: plan.remove.length, dismissed: plan.newlyDismissed.length };
+  const stale = recipe.similarStale === true ? { similarStale: true as const } : {};
   const sourceState = Object.keys(recipe.state).length > 0 ? recipe.state : undefined;
 
   if (options.dryRun === true) {
-    return { state, playlistId: playlistId0, tracks: [...tracks0], preview, counts };
+    return { state, playlistId: playlistId0, tracks: [...tracks0], preview, counts, ...stale };
   }
 
   let playlistId = playlistId0;
@@ -424,7 +430,7 @@ async function sourceStep(
   } else {
     delete next.source;
   }
-  return { state: next, playlistId, tracks, preview, counts };
+  return { state: next, playlistId, tracks, preview, counts, ...stale };
 }
 
 /** Move the job's entries into the desired order; false if a move failed. */

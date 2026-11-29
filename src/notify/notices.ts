@@ -55,6 +55,7 @@ export type NoticeKind =
   | "changes"
   | "suggestions"
   | "failing"
+  | "similar"
   | "paused"
   | "recovered"
   | "sign-in"
@@ -199,6 +200,21 @@ export function noticesOf(facts: PassFacts): Notice[] {
   for (const [id, info] of facts.jobInfo) {
     if (info.failures >= FAILURES_BEFORE_TELLING && info.notify !== "off") {
       failing(id, info.name, info.failures);
+    }
+  }
+  // A managed playlist that ran on the similar artists it already had. As
+  // above, the error's text is left out.
+  for (const report of facts.jobs.reports) {
+    if (report.result.similarStale === true && facts.jobInfo.get(report.jobId)?.notify !== "off") {
+      notices.push({
+        key: `similar:${report.jobId}`,
+        kind: "similar",
+        event: "failures",
+        standing: true,
+        urgent: false,
+        text: `${report.name}: similar artists could not be refreshed, so it is using the list it had.`,
+        subject: { id: report.jobId, name: report.name },
+      });
     }
   }
   for (const [id, info] of facts.jobInfo) {

@@ -50,6 +50,7 @@ export async function resolveSource(
         complete: result.complete,
         notes: result.notes,
         state: result.similar === undefined ? {} : { similar: result.similar },
+        ...(result.similarStale === true && { similarStale: true as const }),
       };
     }
     case "combined":

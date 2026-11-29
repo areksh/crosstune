@@ -45,6 +45,7 @@ export async function resolveNewReleasesFeed(
 ): Promise<RecipeResult> {
   const notes: string[] = [];
   let complete = true;
+  let similarStale = false;
   const own = def.exclude === undefined ? NO_FILTER : compileTrackFilter(def.exclude);
   const filter = ctx.never === undefined ? own : withStanding(own, neverSpec(ctx.never));
 
@@ -57,6 +58,7 @@ export async function resolveNewReleasesFeed(
       complete = false;
       notes.push(snap.failure);
     }
+    similarStale = snap.stale === true;
   }
   const snapshot = def.similar === undefined ? [] : (similar?.artists ?? []);
 
@@ -110,5 +112,5 @@ export async function resolveNewReleasesFeed(
   }
   tracks = applyShape(tracks, shape);
 
-  return { tracks, complete, notes, ...(similar !== undefined && { similar }) };
+  return { tracks, complete, notes, ...(similar !== undefined && { similar }), ...(similarStale && { similarStale: true as const }) };
 }

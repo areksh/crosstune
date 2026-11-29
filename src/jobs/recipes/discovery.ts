@@ -111,5 +111,5 @@ export async function resolveDiscovery(
   if (snap.similar !== undefined) {
     state.similar = snap.similar;
   }
-  return { tracks, complete, notes, state };
+  return { tracks, complete, notes, state, ...(snap.stale === true && { similarStale: true as const }) };
 }

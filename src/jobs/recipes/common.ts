@@ -54,6 +54,8 @@ export interface RecipeResult {
   notes: string[];
   /** The similar-artist snapshot to keep (unchanged unless refreshed). */
   similar?: SourceState["similar"];
+  /** The similar-artist refresh failed and the previous list was used. */
+  similarStale?: true;
 }
 
 /** What every source returns: desired tracks and its new state. */
@@ -62,6 +64,8 @@ export interface SourceResult {
   complete: boolean;
   notes: string[];
   state: SourceState;
+  /** The similar-artist refresh failed and the previous list was used. */
+  similarStale?: true;
 }
 
 const DAY_MS = 86_400_000;
@@ -101,7 +105,7 @@ export async function similarSnapshot(
   previous: SourceState["similar"],
   now: Date,
   filter: TrackFilter = NO_FILTER,
-): Promise<{ similar: SourceState["similar"]; failure?: string }> {
+): Promise<{ similar: SourceState["similar"]; failure?: string; stale?: true }> {
   const age = previous === undefined ? Infinity : now.getTime() - Date.parse(previous.takenAt);
   if (age <= spec.refreshDays * DAY_MS) {
     return { similar: previous };
@@ -128,6 +132,8 @@ export async function similarSnapshot(
     return {
       similar: previous,
       failure: `Similar artists could not be refreshed (${message(error)}); kept the previous list.`,
+      // Only a list that was kept is stale; with none the playlist has no similar artists yet.
+      ...(previous !== undefined && { stale: true as const }),
     };
   }
 }
