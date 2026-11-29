@@ -14,7 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   similar artists are found again on the service by exact name (a name several
   artists share is left out). The Similar artists form has its own "Similar
   artists from" select, and `similar-artists --similar-from <source>` does the
-  same. A source that is off or not connected is an error, never a quiet switch
+  same (the saved default applies when it is not given). The command line runs
+  on Qobuz alone, so there TIDAL is refused with a sentence saying so; use the
+  web page for it. A source that is off or not connected is an error, never a quiet switch
   to another.
 - **A saved default for where similar artists come from** (`settings default
   similar-from service|qobuz|tidal|lastfm`, and a select in Settings). It starts

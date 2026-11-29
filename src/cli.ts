@@ -194,8 +194,9 @@
  *       --skip-favourite-artists treats your favourite artists like the
  *       playlist's own; --order, --skip-favourites, --one-copy and --fit work
  *       as for playlist-from-artists. --similar-from lastfm|qobuz|tidal|service
- *       takes similar artists from that source this time (here, on Qobuz alone,
- *       TIDAL is not connected; Last.fm needs `settings lastfm`).
+ *       takes similar artists from that source this time; without it the saved
+ *       default applies. The command runs on Qobuz alone: TIDAL is refused here
+ *       (use the web page), and Last.fm needs `settings lastfm`.
  *
  *   crosstune combine --playlist <id> --playlist <id> [...] [--favourites] \
  *       [--mode merge|only-first|common] [--order sequential|interleave|shuffle|spread] \
@@ -569,7 +570,7 @@ import { homeService, jobServices } from "./jobs/model.js";
 import { unflag } from "./jobs/stores.js";
 import { labelOf, ServiceError } from "./services/errors.js";
 import { fillGaps } from "./services/gap-filler.js";
-import { withSimilarSource, type SimilarSources } from "./services/similar-source.js";
+import { readableSimilarFrom, similarVia, withSimilarSource, type SimilarSources } from "./services/similar-source.js";
 import type { LastfmClient } from "./lastfm/client.js";
 import { ServiceHub } from "./services/hub.js";
 import { isServiceName, SERVICE_LABELS, SERVICES, type ServiceName } from "./services/names.js";
@@ -1059,6 +1060,8 @@ async function runDoctorCommand(args: DoctorArgs): Promise<void> {
 
 /** The connected services and the sign-ins to them, for the web UI and jobs. */
 interface Connections {
+  /** A service with similar artists taken from the given source, whatever is saved. */
+  similarVia: NonNullable<ApiDeps["similarVia"]>;
   hub: ServiceHub;
   accounts: Accounts;
   listener: SignInListener;
@@ -1071,29 +1074,34 @@ function lastfmOfProcess(): () => LastfmClient | undefined {
   return processLastfm;
 }
 
-/** Where similar artists can be taken from: the connected services, and Last.fm when it is on. */
-function similarSources(hub: ServiceHub): SimilarSources {
-  return { donors: () => hub.connected().map((name) => hub.service(name)), lastfm: () => lastfmOfProcess()() };
+/**
+ * Where similar artists can be taken from: the connected services below the
+ * saved-default wrapper (so a request's own choice is never overridden by it),
+ * and Last.fm when it is on.
+ */
+function similarSources(inner: ReadonlyMap<ServiceName, MusicService>, hub: ServiceHub): SimilarSources {
+  return { donors: () => hub.connected().flatMap((name) => inner.get(name) ?? []), lastfm: () => lastfmOfProcess()() };
 }
 
 function openConnections(journal: Journal): Connections {
   const hub = new ServiceHub();
   const store = fileAccountStore();
   const matches = fileMatches();
+  /** Each service with its gaps filled, below the saved similar-artist source. */
+  const inner = new Map<ServiceName, MusicService>();
+  const sources = similarSources(inner, hub);
+  // Read wherever a capability is read: a bad settings file must not break a write or a job.
+  const savedFrom = readableSimilarFrom(() => fileSettings().read().settings.defaults.similarFrom, (message) => logger.warn(message));
   const accounts = new Accounts({
     hub,
     store,
     connectors: connectors(store),
     // What a service cannot say is asked of the others; every write is recorded.
-    wrap: (service) =>
-      recordingClient<MusicService>(
-        withSimilarSource(
-          fillGaps(service, () => hub.connected().map((name) => hub.service(name)), matches),
-          () => fileSettings().read().settings.defaults.similarFrom,
-          similarSources(hub),
-        ),
-        journal,
-      ),
+    wrap: (service) => {
+      const filled = fillGaps(service, () => hub.connected().map((name) => hub.service(name)), matches);
+      inner.set(service.name, filled);
+      return recordingClient<MusicService>(withSimilarSource(filled, savedFrom, sources), journal);
+    },
     onChange: (service) => {
       // A service that works again lets the jobs it stopped run.
       if (hub.connected().includes(service)) {
@@ -1114,7 +1122,7 @@ function openConnections(journal: Journal): Connections {
     // Two sign-ins started together both come back here.
     stillNeeded: () => SERVICES.some((service) => accounts.waiting(service)),
   });
-  return { hub, accounts, listener };
+  return { hub, accounts, listener, similarVia: similarVia((page) => inner.get(page.name) ?? page, sources) };
 }
 
 /** How each service is signed in to, over the real stores. */
@@ -1191,7 +1199,7 @@ async function signInComesBack(listener: SignInListener, waiting: () => boolean)
 
 /** Start the web server over the connected services. */
 async function startUi(
-  { hub, accounts, listener }: Connections,
+  { hub, accounts, listener, similarVia: chooseSimilar }: Connections,
   journal: Journal,
   jobs: RunDueDeps,
   options: { port?: number } = {},
@@ -1200,7 +1208,7 @@ async function startUi(
   const lastfmStore = fileLastfm();
   const lastfmClient = lastfmOfProcess();
   return startServer({
-    similarVia: (service, from) => withSimilarSource(service, () => from, similarSources(hub)),
+    similarVia: chooseSimilar,
     ...(links !== undefined && { links }),
     accounts: { accounts, hub, listen: () => listener.listen(), forget: (service) => forgetService(service) },
     history: { journal },
@@ -2761,6 +2769,15 @@ function planSimilarArtists(
 ): (client: MusicService) => Promise<void> {
   const parsed = parseSimilarArgs(argv);
   const { source } = parsed;
+  // A flag wins over the saved default. This command runs on Qobuz alone: its own answer is
+  // "service" and "qobuz"; TIDAL is not reachable here, so it is refused rather than guessed.
+  const from: SimilarFrom =
+    parsed.similarFrom ?? readableSimilarFrom(() => fileSettings().read().settings.defaults.similarFrom, (message) => logger.warn(message))();
+  if (from === "tidal") {
+    throw new Error(
+      `The command line runs on Qobuz alone; choose TIDAL in the web page${parsed.similarFrom === undefined ? ", or pass --similar-from service for this run (the saved default is TIDAL)" : ""}.`,
+    );
+  }
   const artists =
     source.type === "artists"
       ? source.artists.length > 0
@@ -2792,14 +2809,7 @@ function planSimilarArtists(
   }
 
   return async (signedIn: MusicService): Promise<void> => {
-    // This command runs on Qobuz alone, so another service is not connected here.
-    const client =
-      parsed.similarFrom === undefined
-        ? signedIn
-        : withSimilarSource(signedIn, () => parsed.similarFrom as SimilarFrom, {
-            donors: () => [signedIn],
-            lastfm: () => lastfmOfProcess()(),
-          });
+    const client = from === "lastfm" ? withSimilarSource(signedIn, () => from, { donors: () => [signedIn], lastfm: () => lastfmOfProcess()() }) : signedIn;
     if (estimate.large) {
       logger.warn(`large run: ${describeEstimate(estimate)}`);
     }

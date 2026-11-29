@@ -10,6 +10,7 @@
 import type { LastfmSimilar } from "../lastfm/client.js";
 import type { SimilarFrom } from "../settings/model.js";
 import { labelOf, ServiceError } from "./errors.js";
+import { mapWithConcurrency } from "../features/concurrency.js";
 import { onlyNamed } from "./gap-filler.js";
 import type { ArtistId } from "./ids.js";
 import type { Artist } from "./model.js";
@@ -22,6 +23,11 @@ export interface SimilarSources {
   lastfm(): LastfmSimilar | undefined;
 }
 
+/** The most names asked of another source: a walk asks for hundreds, and each is a search here. */
+export const SIMILAR_NAMES_MAX = 50;
+/** Searches here at a time when finding those names. */
+const SEARCHES_AT_ONCE = 4;
+
 const LASTFM_OFF = "Last.fm is off. Turn it on in Settings to take similar artists from it.";
 
 /** `service` with getSimilarArtists answered from `from()`; "service" leaves it as it is. */
@@ -30,16 +36,16 @@ export function withSimilarSource(service: MusicService, from: () => SimilarFrom
   const notConnected = (name: "qobuz" | "tidal"): ServiceError =>
     new ServiceError(service.name, "not-connected", `Connect ${labelOf(name)} to take similar artists from it.`);
 
-  /** Each name found back on this service: exactly one artist called that. */
-  const foundHere = async (names: readonly string[]): Promise<Artist[]> => {
-    const found: Artist[] = [];
-    for (const name of names) {
-      const here = onlyNamed(await service.searchArtists(name, 10), name);
-      if (here !== undefined) {
-        found.push(here);
+  /** Each name found back on this service: exactly one artist called that; each once, never the seed itself. */
+  const foundHere = async (names: readonly string[], seed: ArtistId): Promise<Artist[]> => {
+    const found = await mapWithConcurrency(names, SEARCHES_AT_ONCE, async (name) => onlyNamed(await service.searchArtists(name, 10), name));
+    const unique = new Map<ArtistId, Artist>();
+    for (const artist of found) {
+      if (artist !== undefined && artist.id !== seed && !unique.has(artist.id)) {
+        unique.set(artist.id, artist);
       }
     }
-    return found;
+    return [...unique.values()];
   };
 
   const getSimilarArtists = async (artistId: ArtistId, limit: number): Promise<Artist[]> => {
@@ -53,8 +59,8 @@ export function withSimilarSource(service: MusicService, from: () => SimilarFrom
         throw new ServiceError(service.name, "unsupported", LASTFM_OFF);
       }
       const { name } = await service.getArtist(artistId);
-      const similar = await lastfm.similarArtists(name, limit);
-      return similar === undefined ? [] : foundHere(similar.map((one) => one.name));
+      const similar = await lastfm.similarArtists(name, Math.min(limit, SIMILAR_NAMES_MAX));
+      return similar === undefined ? [] : foundHere(similar.map((one) => one.name), artistId);
     }
     const donor = donorNamed(source);
     if (donor === undefined) {
@@ -65,8 +71,8 @@ export function withSimilarSource(service: MusicService, from: () => SimilarFrom
     if (there === undefined) {
       return [];
     }
-    const theirs = await donor.getSimilarArtists(there.id, limit);
-    return foundHere(theirs.map((one) => one.name));
+    const theirs = await donor.getSimilarArtists(there.id, Math.min(limit, SIMILAR_NAMES_MAX));
+    return foundHere(theirs.map((one) => one.name), artistId);
   };
 
   const capabilities = (): Capabilities => {
@@ -96,4 +102,48 @@ export function withSimilarSource(service: MusicService, from: () => SimilarFrom
       return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
     },
   });
+}
+
+/**
+ * A per-request choice of source over `service` (what a page's service is: a
+ * routed view of the hub, whose similar artists already follow the saved
+ * default). Similar artists and their capability come from `base(service)`, the
+ * same service below the saved-default wrapper, so the request's `from` is
+ * never overridden by the saved one; everything else is `service`'s own.
+ */
+export function similarVia(
+  base: (service: MusicService) => MusicService,
+  sources: SimilarSources,
+): (service: MusicService, from: SimilarFrom) => MusicService {
+  return (service, from) => {
+    const chosen = withSimilarSource(base(service), () => from, sources);
+    return new Proxy(service, {
+      get(target, property, receiver) {
+        if (property === "capabilities" || property === "getSimilarArtists") {
+          return Reflect.get(chosen, property);
+        }
+        const value: unknown = Reflect.get(target, property, receiver);
+        return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+  };
+}
+
+/**
+ * `read` made safe to call anywhere a service's capabilities are read: an
+ * unreadable settings file means "service" (today's behaviour), said once.
+ */
+export function readableSimilarFrom(read: () => SimilarFrom, warn: (message: string) => void): () => SimilarFrom {
+  let said = false;
+  return () => {
+    try {
+      return read();
+    } catch {
+      if (!said) {
+        said = true;
+        warn("settings.json could not be read; similar artists come from the service itself.");
+      }
+      return "service";
+    }
+  };
 }

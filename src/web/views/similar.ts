@@ -251,6 +251,7 @@ function settingsBody(): { body: Record<string, unknown> } | { missing: string }
     }
     source = { type: "artists", artists, tracksPerSeed: numberInput("similar-seed-tracks") };
   }
+  const similarFrom = chosenSimilarFrom(el<HTMLSelectElement>("similar-from"));
   return {
     body: {
       source,
@@ -261,9 +262,7 @@ function settingsBody(): { body: Record<string, unknown> } | { missing: string }
       replaceRepeats: el<HTMLInputElement>("similar-replace-repeats").checked,
       skipFavouriteArtists: el<HTMLInputElement>("similar-skip-favourite-artists").checked,
       // The select holds the saved default until the person changes it; none yet: left out, so the server uses the saved one.
-      ...(chosenSimilarFrom(el<HTMLSelectElement>("similar-from")) !== undefined && {
-        similarFrom: chosenSimilarFrom(el<HTMLSelectElement>("similar-from")),
-      }),
+      ...(similarFrom !== undefined && { similarFrom }),
       skipFavourites: el<HTMLInputElement>("similar-skip-favourites").checked,
       oneCopy: el<HTMLInputElement>("similar-one-copy").checked,
       filter: {

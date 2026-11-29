@@ -6,7 +6,7 @@ import type { SimilarFrom } from "../settings/model.js";
 import { tagId, type ArtistId, type ServiceName } from "./ids.js";
 import type { Artist } from "./model.js";
 import { CAN, cannot, type MusicService } from "./service.js";
-import { withSimilarSource } from "./similar-source.js";
+import { readableSimilarFrom, SIMILAR_NAMES_MAX, similarVia, withSimilarSource } from "./similar-source.js";
 
 const artist = (service: ServiceName, n: number, name: string): Artist => ({ id: tagId<ArtistId>(service, n), name });
 
@@ -122,5 +122,69 @@ describe("withSimilarSource", () => {
     expect(setup("tidal").wrapped.capabilities.similarArtists).toMatchObject({ ok: false, reason: "Connect TIDAL to take similar artists from it." });
     const own = stub("qobuz", []);
     expect(setup("service", { own }).wrapped.capabilities).toBe(own.capabilities);
+  });
+
+  it("asks for at most 50 names, finds each once, and never the seed itself", async () => {
+    const names = Array.from({ length: 80 }, (_, n) => ({ name: `A${n}`, match: 1 }));
+    const lastfm = lastfmStub();
+    lastfm.similarArtists.mockResolvedValue([{ name: "Massive Attack", match: 1 }, { name: "A1", match: 1 }, { name: "A1", match: 1 }, ...names]);
+    const known = [artist("qobuz", 1, "Massive Attack"), ...names.map((one, n) => artist("qobuz", 100 + n, one.name))];
+    const { wrapped } = setup("lastfm", { lastfm, own: stub("qobuz", known) });
+    const found = await wrapped.getSimilarArtists(seed, 500);
+    expect(lastfm.similarArtists).toHaveBeenCalledWith("Massive Attack", SIMILAR_NAMES_MAX);
+    expect(found.map((one) => one.name).slice(0, 2)).toEqual(["A1", "A0"]);
+    expect(found.filter((one) => one.id === seed)).toEqual([]);
+    expect(new Set(found.map((one) => one.id)).size).toBe(found.length);
+  });
+
+  it("searches here at most four at a time, keeping the order", async () => {
+    let running = 0;
+    let most = 0;
+    const own = stub("qobuz", []);
+    own.searchArtists = vi.fn(async (name: string) => {
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      running -= 1;
+      return [artist("qobuz", Number(name.slice(1)) + 10, name)];
+    });
+    const lastfm = lastfmStub();
+    lastfm.similarArtists.mockResolvedValue(Array.from({ length: 12 }, (_, n) => ({ name: `N${n}`, match: 1 })));
+    const found = await setup("lastfm", { lastfm, own }).wrapped.getSimilarArtists(seed, 20);
+    expect(most).toBeLessThanOrEqual(4);
+    expect(found.map((one) => one.name)).toEqual(Array.from({ length: 12 }, (_, n) => `N${n}`));
+  });
+});
+
+describe("similarVia over a saved-default wrapper", () => {
+  it("the request's choice wins over a saved default that is not service", async () => {
+    const lastfm = lastfmStub();
+    lastfm.similarArtists.mockResolvedValue([{ name: "Portishead", match: 1 }]);
+    const inner = stub("qobuz", [artist("qobuz", 2, "Portishead"), artist("qobuz", 5, "Massive Attack")], [artist("qobuz", 9, "Own Answer")]);
+    const tidal = stub("tidal", [artist("tidal", 5, "Massive Attack")], [artist("tidal", 6, "Portishead")]);
+    const sources = { donors: () => [inner, tidal], lastfm: () => lastfm };
+    // What the page's service is: the saved default ("lastfm") applied over the inner service.
+    const page = withSimilarSource(inner, () => "lastfm", sources);
+    const via = similarVia(() => inner, sources);
+    const names = async (from: SimilarFrom) => (await via(page, from).getSimilarArtists(seed, 5)).map((one) => one.name);
+    expect(await names("service")).toEqual(["Own Answer"]);
+    expect(await names("qobuz")).toEqual(["Own Answer"]);
+    expect(await names("tidal")).toEqual(["Portishead"]);
+    expect(await names("lastfm")).toEqual(["Portishead"]);
+    expect(via(page, "service").capabilities.similarArtists).toEqual(inner.capabilities.similarArtists);
+    expect(via(page, "tidal").name).toBe("qobuz");
+  });
+});
+
+describe("readableSimilarFrom", () => {
+  it("means service, said once, when the settings cannot be read", () => {
+    const warn = vi.fn();
+    const from = readableSimilarFrom(() => {
+      throw new Error("corrupt");
+    }, warn);
+    expect(from()).toBe("service");
+    expect(from()).toBe("service");
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(readableSimilarFrom(() => "tidal", warn)()).toBe("tidal");
   });
 });
