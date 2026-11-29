@@ -63,6 +63,28 @@ export function songKey(artist: string, title: string): string {
   return `${normalise(artist)}\u0000${baseTitle(withoutFeaturing(title))}`;
 }
 
+/**
+ * {@link songKey}, remembering each artist and each title it has worked out:
+ * one ranking meets the same names many times, and normalising is not cheap.
+ */
+function songKeys(): (artist: string, title: string) => string {
+  const artists = new Map<string, string>();
+  const titles = new Map<string, string>();
+  return (artist, title) => {
+    let a = artists.get(artist);
+    if (a === undefined) {
+      a = normalise(artist);
+      artists.set(artist, a);
+    }
+    let t = titles.get(title);
+    if (t === undefined) {
+      t = baseTitle(withoutFeaturing(title));
+      titles.set(title, t);
+    }
+    return `${a}\u0000${t}`;
+  };
+}
+
 export interface SeedAnswer {
   seed: SeedSong;
   /** undefined: Last.fm does not know the seed. */
@@ -111,17 +133,18 @@ export function rankCandidates(
   playlist: readonly Track[],
   filter: TrackFilter,
 ): Candidate[] {
+  const keyOf = songKeys();
   const held = new Set<string>();
   for (const track of playlist) {
-    if (track.artist !== undefined) held.add(songKey(track.artist, track.title));
+    if (track.artist !== undefined) held.add(keyOf(track.artist, track.title));
   }
   const pool = new Map<string, Pooled>();
   const excluded = new Set<string>();
   let at = 0;
   for (const { seed, similar } of answers) {
-    const seedKey = songKey(seed.artist, seed.title);
+    const seedKey = keyOf(seed.artist, seed.title);
     for (const found of similar ?? []) {
-      const key = songKey(found.artist, found.title);
+      const key = keyOf(found.artist, found.title);
       if (held.has(key) || excluded.has(key)) continue;
       let entry = pool.get(key);
       if (entry === undefined) {
