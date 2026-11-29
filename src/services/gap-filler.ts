@@ -183,7 +183,7 @@ export function fillGaps(service: MusicService, donors: () => readonly MusicServ
  * {@link fillGaps}' `getArtist` has it: a namesake is a guess, and what is
  * filled in here is written unseen (managed playlists).
  */
-function onlyNamed(found: readonly Artist[], name: string): Artist | undefined {
+export function onlyNamed(found: readonly Artist[], name: string): Artist | undefined {
   const wanted = normaliseArtistName(name);
   const named = found.filter((artist) => normaliseArtistName(artist.name) === wanted);
   return named.length === 1 ? named[0] : undefined;

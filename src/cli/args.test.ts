@@ -521,6 +521,13 @@ describe("parseImportArgs", () => {
 });
 
 describe("parseSimilarArgs", () => {
+  it("takes --similar-from", () => {
+    expect(parseSimilarArgs(["--name", "G", "--similar-from", "lastfm", "Nirvana"]).similarFrom).toBe("lastfm");
+    expect(parseSimilarArgs(["--playlist", "42", "--similar-from", "service"]).similarFrom).toBe("service");
+    expect(parseSimilarArgs(["--name", "G", "Nirvana"]).similarFrom).toBeUndefined();
+    expect(() => parseSimilarArgs(["--name", "G", "--similar-from", "x", "Nirvana"])).toThrow(/--similar-from must be one of/);
+  });
+
   it("parses an artists source with defaults", () => {
     expect(parseSimilarArgs(["--name", "Grunge", "Nirvana", "Hole"])).toEqual({
       ignoreNever: false,

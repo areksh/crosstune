@@ -193,7 +193,9 @@
  *       similar one takes its place; seeds are used regardless.
  *       --skip-favourite-artists treats your favourite artists like the
  *       playlist's own; --order, --skip-favourites, --one-copy and --fit work
- *       as for playlist-from-artists.
+ *       as for playlist-from-artists. --similar-from lastfm|qobuz|tidal|service
+ *       takes similar artists from that source this time (here, on Qobuz alone,
+ *       TIDAL is not connected; Last.fm needs `settings lastfm`).
  *
  *   crosstune combine --playlist <id> --playlist <id> [...] [--favourites] \
  *       [--mode merge|only-first|common] [--order sequential|interleave|shuffle|spread] \
@@ -418,7 +420,7 @@ import {
   type NeverList,
   type RemovedArtists,
 } from "./features/never-list.js";
-import { changeSettings, NO_DEFAULTS, SIMILAR_LABELS, type Defaults, type Settings, type SettingsStore } from "./settings/model.js";
+import { changeSettings, NO_DEFAULTS, SIMILAR_LABELS, type Defaults, type Settings, type SimilarFrom, type SettingsStore } from "./settings/model.js";
 import {
   commitUpgrades,
   formatUpgradeReport,
@@ -567,6 +569,8 @@ import { homeService, jobServices } from "./jobs/model.js";
 import { unflag } from "./jobs/stores.js";
 import { labelOf, ServiceError } from "./services/errors.js";
 import { fillGaps } from "./services/gap-filler.js";
+import { withSimilarSource, type SimilarSources } from "./services/similar-source.js";
+import type { LastfmClient } from "./lastfm/client.js";
 import { ServiceHub } from "./services/hub.js";
 import { isServiceName, SERVICE_LABELS, SERVICES, type ServiceName } from "./services/names.js";
 import { QobuzService } from "./services/qobuz/service.js";
@@ -1060,6 +1064,18 @@ interface Connections {
   listener: SignInListener;
 }
 
+/** The process's one Last.fm getter (one limiter and cache, a client rebuilt only when the config changes). */
+let processLastfm: (() => LastfmClient | undefined) | undefined;
+function lastfmOfProcess(): () => LastfmClient | undefined {
+  processLastfm ??= lastfmClientFrom(fileLastfm());
+  return processLastfm;
+}
+
+/** Where similar artists can be taken from: the connected services, and Last.fm when it is on. */
+function similarSources(hub: ServiceHub): SimilarSources {
+  return { donors: () => hub.connected().map((name) => hub.service(name)), lastfm: () => lastfmOfProcess()() };
+}
+
 function openConnections(journal: Journal): Connections {
   const hub = new ServiceHub();
   const store = fileAccountStore();
@@ -1071,7 +1087,11 @@ function openConnections(journal: Journal): Connections {
     // What a service cannot say is asked of the others; every write is recorded.
     wrap: (service) =>
       recordingClient<MusicService>(
-        fillGaps(service, () => hub.connected().map((name) => hub.service(name)), matches),
+        withSimilarSource(
+          fillGaps(service, () => hub.connected().map((name) => hub.service(name)), matches),
+          () => fileSettings().read().settings.defaults.similarFrom,
+          similarSources(hub),
+        ),
         journal,
       ),
     onChange: (service) => {
@@ -1178,8 +1198,9 @@ async function startUi(
   links?: LinksService,
 ): Promise<RunningServer> {
   const lastfmStore = fileLastfm();
-  const lastfmClient = lastfmClientFrom(lastfmStore);
+  const lastfmClient = lastfmOfProcess();
   return startServer({
+    similarVia: (service, from) => withSimilarSource(service, () => from, similarSources(hub)),
     ...(links !== undefined && { links }),
     accounts: { accounts, hub, listen: () => listener.listen(), forget: (service) => forgetService(service) },
     history: { journal },
@@ -2770,7 +2791,15 @@ function planSimilarArtists(
     );
   }
 
-  return async (client: MusicService): Promise<void> => {
+  return async (signedIn: MusicService): Promise<void> => {
+    // This command runs on Qobuz alone, so another service is not connected here.
+    const client =
+      parsed.similarFrom === undefined
+        ? signedIn
+        : withSimilarSource(signedIn, () => parsed.similarFrom as SimilarFrom, {
+            donors: () => [signedIn],
+            lastfm: () => lastfmOfProcess()(),
+          });
     if (estimate.large) {
       logger.warn(`large run: ${describeEstimate(estimate)}`);
     }
@@ -3937,8 +3966,8 @@ function printUsage(): void {
       '  crosstune playlist-from-artists --name "<name>" [--tracks N] [--public | --private] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] "Artist" ... [--no-never-list]',
       '  crosstune playlist-from-albums --name "<name>" [--prefer <preference>] [--public | --private] [--discs <list>] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] "Artist - Album" ... [--no-never-list]',
       '  crosstune playlist-from-albums --name "<name>" --discography "<artist>" [--include albums,eps,live,compilations] [--all-versions] [--prefer <preference>] [--public | --private] [--discs <list>] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] [--no-never-list]',
-      '  crosstune similar-artists --name "<name>" [--similar N] [--depth D] [--tracks M] [--max-artists A] [--seed-tracks K] [--public | --private] [--yes] [--replace-repeats] [--skip-favourite-artists] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] "Artist" ... [--no-never-list]',
-      "  crosstune similar-artists --playlist <id> [--seeds S] [--similar N] [--depth D] [--tracks M] [--max-artists A] [--yes] [--replace-repeats] [--skip-favourite-artists] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] [--apply] [--no-never-list]",
+      '  crosstune similar-artists --name "<name>" [--similar N] [--depth D] [--tracks M] [--max-artists A] [--seed-tracks K] [--public | --private] [--yes] [--replace-repeats] [--skip-favourite-artists] [--similar-from service|qobuz|tidal|lastfm] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] "Artist" ... [--no-never-list]',
+      "  crosstune similar-artists --playlist <id> [--seeds S] [--similar N] [--depth D] [--tracks M] [--max-artists A] [--yes] [--replace-repeats] [--skip-favourite-artists] [--similar-from service|qobuz|tidal|lastfm] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] [--apply] [--no-never-list]",
       "  crosstune deduplicate (--playlist <id> | --favourites | --all-playlists) [--keep <strategy>[,<strategy>...]] [--include-versions] [--apply]",
       '  crosstune new-releases [--since YYYY-MM-DD | --days N] [--playlist <id>] [--include albums,eps,live,compilations] [--exclude-artist <name>]... [--exclude-album <term>]... [--exclude-track <term>]... [--name "<name>" [--public | --private] --apply | --favourite-albums --apply] [--no-never-list]',
       "  crosstune remove-artists (--playlist <id>... | --all-playlists) [--include-guests] [--never] [--apply] <artist>...",

@@ -17,7 +17,8 @@
 import type { ArtistId, PlaylistId, TrackId } from "../../services/ids.js";
 import { api, type Artist, type ExcludedTrack, type Playlist, type Track } from "../api.js";
 import { el, setStep, showError } from "../dom.js";
-import { ignoreNever } from "../never.js";
+import { ignoreNever, onSettingsLoaded, settings } from "../never.js";
+import { chosenSimilarFrom, fillSimilarFrom } from "./similar-from.js";
 import { parsePlaylistId } from "../../features/music-links.js";
 import { PlanControls } from "../plan.js";
 import { Destination } from "../transfer.js";
@@ -192,6 +193,17 @@ export function initSimilarView(): void {
     el(id).addEventListener("change", scheduleEstimate);
   }
   el("similar-groups").addEventListener("change", syncCopies);
+  const from = el<HTMLSelectElement>("similar-from");
+  from.addEventListener("change", () => {
+    from.dataset["touched"] = "1";
+  });
+  // The saved default fills it until the person chooses another.
+  onSettingsLoaded(() => {
+    const saved = settings()?.defaults.similarFrom;
+    if (saved !== undefined && from.dataset["touched"] !== "1") {
+      fillSimilarFrom(from, saved);
+    }
+  });
   scheduleEstimate();
 }
 
@@ -248,6 +260,10 @@ function settingsBody(): { body: Record<string, unknown> } | { missing: string }
       tracksPerSimilar: numberInput("similar-tracks"),
       replaceRepeats: el<HTMLInputElement>("similar-replace-repeats").checked,
       skipFavouriteArtists: el<HTMLInputElement>("similar-skip-favourite-artists").checked,
+      // The select holds the saved default until the person changes it; none yet: left out, so the server uses the saved one.
+      ...(chosenSimilarFrom(el<HTMLSelectElement>("similar-from")) !== undefined && {
+        similarFrom: chosenSimilarFrom(el<HTMLSelectElement>("similar-from")),
+      }),
       skipFavourites: el<HTMLInputElement>("similar-skip-favourites").checked,
       oneCopy: el<HTMLInputElement>("similar-one-copy").checked,
       filter: {

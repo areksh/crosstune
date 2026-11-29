@@ -62,8 +62,10 @@ each item labelled with its service.
 - **Similar artists** -- discover music through Qobuz's similar artists. Start
   from a list of artists (a new playlist with their tracks and those of artists
   like them) or from one of your playlists (expand it with artists it does not
-  have yet), walking one to three levels deep. Available on the CLI and in the
-  web UI.
+  have yet), walking one to three levels deep. Similar artists come from the
+  service itself, Qobuz, TIDAL or Last.fm (`--similar-from`, or the saved
+  default in Settings); the chosen source answers alone. Available on the CLI
+  and in the web UI.
 - **Word play** -- make a playlist out of song titles: songs whose title
   contains or is a word, titles that read as a sentence in order ("a quick
   brown fox / jumped / over / ..."), or titles from your favourites or a

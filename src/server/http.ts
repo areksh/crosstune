@@ -87,6 +87,8 @@ export interface StartServerOptions {
   /** Notification channels and the test send (see ApiDeps). */
   notify?: ApiDeps["notify"];
   lastfm?: ApiDeps["lastfm"];
+  /** Where a request can take similar artists from (see ApiDeps). */
+  similarVia?: ApiDeps["similarVia"];
   /** The scheduled backup (see ApiDeps). */
   backup?: ApiDeps["backup"];
   /** The versions kept of every list (see ApiDeps). */
@@ -220,6 +222,7 @@ async function handle(
         ...(options.settings !== undefined && { settings: options.settings }),
         ...(options.notify !== undefined && { notify: options.notify }),
         ...(options.lastfm !== undefined && { lastfm: options.lastfm }),
+        ...(options.similarVia !== undefined && { similarVia: options.similarVia }),
         ...(options.backup !== undefined && { backup: options.backup }),
         ...(options.snapshots !== undefined && { snapshots: options.snapshots }),
         ...(options.history !== undefined && { history: options.history }),

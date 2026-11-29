@@ -597,6 +597,29 @@ const similarService = () =>
   });
 
 describe("POST /api/similar/walk", () => {
+  it("answers from the chosen similar-artist source when similarFrom is given", async () => {
+    const svc = similarService();
+    const via = similarService();
+    const similarVia = vi.fn(() => via as never);
+    const res = await handleApi(
+      request("POST", "/api/similar/walk", { source: { type: "artists", artists: ["Nirvana"] }, similarFrom: "lastfm" }),
+      deps({ service: svc, similarVia }),
+    );
+    expect(res.status).toBe(200);
+    expect(similarVia).toHaveBeenCalledWith(svc, "lastfm");
+    expect(via.getSimilarArtists).toHaveBeenCalled();
+    expect(svc.getSimilarArtists).not.toHaveBeenCalled();
+  });
+
+  it("rejects a similarFrom that is not a source", async () => {
+    const res = await handleApi(
+      request("POST", "/api/similar/walk", { source: { type: "artists", artists: ["Nirvana"] }, similarFrom: "spotify" }),
+      deps({ service: similarService() }),
+    );
+    expect(res.status).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/similarFrom must be one of/);
+  });
+
   it("walks from typed artists with the default counts, fetching only seed tracks", async () => {
     const svc = similarService();
     const res = await handleApi(

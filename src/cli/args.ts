@@ -4,7 +4,7 @@
 
 import type { BackupChange } from "../backup/change.js";
 import { isServiceName, SERVICES, type ServiceName } from "../services/names.js";
-import { isSimilarFrom, MAX_FIT_MINUTES, SIMILAR_SOURCES, type Defaults } from "../settings/model.js";
+import { isSimilarFrom, MAX_FIT_MINUTES, SIMILAR_SOURCES, type Defaults, type SimilarFrom } from "../settings/model.js";
 import { serviceOf, type PlaylistId } from "../services/ids.js";
 import {
   COMBINE_KEEPS,
@@ -329,6 +329,8 @@ export interface SimilarArgs {
   replaceRepeats: boolean;
   /** Never suggest the user's favourite artists. */
   skipFavouriteArtists?: boolean;
+  /** `--similar-from`: where similar artists come from this time; absent: the service itself. */
+  similarFrom?: SimilarFrom;
   /** Present only when an exclude flag was given. */
   filter?: TrackFilterSpec;
   /** `--no-never-list`: leave the never-list out of this run. */
@@ -1026,6 +1028,7 @@ export function parseSimilarArgs(argv: readonly string[]): SimilarArgs {
   let yes = false;
   let replaceRepeats = false;
   let skipFavouriteArtists = false;
+  let similarFrom: SimilarFrom | undefined;
   const used = new Set<string>();
   const positional: string[] = [];
   const filter = new FilterFlags(false);
@@ -1079,6 +1082,13 @@ export function parseSimilarArgs(argv: readonly string[]): SimilarArgs {
       case "--skip-favourite-artists":
         skipFavouriteArtists = true;
         break;
+      case "--similar-from":
+        if (!isSimilarFrom(value)) {
+          throw new Error(`--similar-from must be one of: ${SIMILAR_SOURCES.join(", ")}, got "${value}"`);
+        }
+        similarFrom = value;
+        i += 1;
+        break;
       case "--seed-tracks":
         settings.tracksPerSeed = boundedInt(arg, value, SIMILAR_SETTINGS.tracksPerSeed);
         i += 1;
@@ -1114,6 +1124,7 @@ export function parseSimilarArgs(argv: readonly string[]): SimilarArgs {
     yes,
     replaceRepeats,
     ...(skipFavouriteArtists && { skipFavouriteArtists }),
+    ...(similarFrom !== undefined && { similarFrom }),
     ignoreNever: filter.ignoreNever(),
     ...(spec !== undefined && { filter: spec }),
     ...(planArgs !== undefined && { plan: planArgs }),

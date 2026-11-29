@@ -81,7 +81,8 @@ import {
   withStanding,
   type TrackFilter,
 } from "../features/track-filter.js";
-import { SettingsFileError, type SettingsStore } from "../settings/model.js";
+import { isSimilarFrom, SettingsFileError, SIMILAR_SOURCES, type SettingsStore, type SimilarFrom } from "../settings/model.js";
+import type { MusicService } from "../services/service.js";
 import {
   buildBackup,
   collectCollection,
@@ -279,6 +280,11 @@ export interface ApiDeps {
   backup?: BackupDeps;
   /** The versions kept of every list, and restoring one; without it the snapshot routes answer 404. */
   snapshots?: SnapshotsDeps;
+  /**
+   * `service` with similar artists taken from `from` rather than the saved
+   * default; without it a `similarFrom` in a request is ignored.
+   */
+  similarVia?: (service: MusicService, from: SimilarFrom) => MusicService;
   /** The signed-in user's id on each service (with `accounts`). */
   ownerIds?: ReadonlySet<UserId>;
   nonce: string;
@@ -816,21 +822,23 @@ async function walkSimilar(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
   if (!plan.ok) {
     return { status: 400, body: { error: plan.error } };
   }
-  const { source, walk, skipFavouriteArtists } = input.value;
-  const picker = await pickerFor(deps.service, plan.value);
+  const { source, walk, skipFavouriteArtists, similarFrom } = input.value;
+  const service: QobuzApiService =
+    similarFrom !== undefined && deps.similarVia !== undefined ? deps.similarVia(deps.service as MusicService, similarFrom) : deps.service;
+  const picker = await pickerFor(service, plan.value);
   const extras = {
     ...(picker !== undefined && { picker }),
-    ...(skipFavouriteArtists && { skipArtistIds: await favouriteArtistIds(deps.service) }),
+    ...(skipFavouriteArtists && { skipArtistIds: await favouriteArtistIds(service) }),
   };
   const result =
     source.type === "artists"
-      ? await walkFromArtists(deps.service, {
+      ? await walkFromArtists(service, {
           ...walk,
           ...extras,
           artists: source.artists,
           tracksPerSeed: source.tracksPerSeed,
         })
-      : await walkFromPlaylist(deps.service, {
+      : await walkFromPlaylist(service, {
           ...walk,
           ...extras,
           playlistId: source.playlistId,
@@ -1284,6 +1292,8 @@ interface SimilarInput {
   walk: Required<Omit<WalkOptions, "skipArtistIds" | "picker">>;
   /** Never suggest the user's favourite artists. */
   skipFavouriteArtists: boolean;
+  /** Where similar artists come from for this run; absent: the saved default. */
+  similarFrom?: SimilarFrom;
 }
 
 function parseSimilarInput(body: unknown, never: NeverSource): Parsed<SimilarInput> {
@@ -1366,6 +1376,10 @@ function parseSimilarInput(body: unknown, never: NeverSource): Parsed<SimilarInp
   if (typeof skipFavouriteArtists !== "boolean") {
     return { ok: false, error: "skipFavouriteArtists must be a boolean" };
   }
+  const similarFrom = body["similarFrom"];
+  if (similarFrom !== undefined && !isSimilarFrom(similarFrom)) {
+    return { ok: false, error: `similarFrom must be one of: ${SIMILAR_SOURCES.join(", ")}` };
+  }
   const filter = parseFilterInput(body["filter"], never);
   if (!filter.ok) {
     return filter;
@@ -1374,6 +1388,7 @@ function parseSimilarInput(body: unknown, never: NeverSource): Parsed<SimilarInp
     ok: true,
     value: {
       skipFavouriteArtists,
+      ...(similarFrom !== undefined && { similarFrom }),
       source,
       walk: {
         similarPerArtist: similarPerArtist.value,
