@@ -253,22 +253,41 @@ export function trackExclusion(track: Track, filter: TrackFilter): Exclusion | u
   ) {
     return { kind: "disc", disc: track.discNumber };
   }
-  const artistHit =
-    track.artist === undefined
-      ? undefined
-      : filter.artistTerms.find((term) => term.matches(track.artist as string));
-  if (artistHit !== undefined) {
-    return { kind: "artist", term: artistHit.term, ...standingMark(artistHit) };
-  }
-  const trackHit = firstMatch(filter.trackTerms, labelled(track.title, track.version));
-  if (trackHit !== undefined) {
-    return { kind: "track", term: trackHit.term, ...standingMark(trackHit) };
+  const nameHit = nameExclusionOf(track.artist, labelled(track.title, track.version), filter);
+  if (nameHit !== undefined) {
+    return nameHit;
   }
   const albumHit =
     track.album === undefined ? undefined : firstMatch(filter.albumTerms, track.album);
   return albumHit === undefined
     ? undefined
     : { kind: "album", term: albumHit.term, ...standingMark(albumHit) };
+}
+
+/** The artist terms, then the track terms, on names alone: the part of a verdict that needs no track. */
+function nameExclusionOf(
+  artist: string | undefined,
+  label: string,
+  filter: TrackFilter,
+): Exclusion | undefined {
+  const artistHit =
+    artist === undefined ? undefined : filter.artistTerms.find((term) => term.matches(artist));
+  if (artistHit !== undefined) {
+    return { kind: "artist", term: artistHit.term, ...standingMark(artistHit) };
+  }
+  const trackHit = firstMatch(filter.trackTerms, label);
+  return trackHit === undefined
+    ? undefined
+    : { kind: "track", term: trackHit.term, ...standingMark(trackHit) };
+}
+
+/** The never-list's (or any filter's) artist and title terms, on names alone; album terms cannot apply. */
+export function nameExclusion(
+  artist: string,
+  title: string,
+  filter: TrackFilter,
+): Exclusion | undefined {
+  return nameExclusionOf(artist, title, filter);
 }
 
 /** Why the filter excludes this album release (album terms only), or undefined. */

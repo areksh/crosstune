@@ -10,6 +10,7 @@ import {
   compileTrackFilter,
   isFilterActive,
   NO_FILTER,
+  nameExclusion,
   normaliseArtistName,
   parseDiscList,
   trackExclusion,
@@ -351,5 +352,24 @@ describe("withStanding", () => {
   });
   it("still answers artistExclusion with the term", () => {
     expect(artistExclusion("Drake", withStanding(NO_FILTER, { excludeArtists: ["Drake"] }))).toBe("Drake");
+  });
+});
+
+describe("nameExclusion", () => {
+  const filter = compileTrackFilter({
+    excludeArtists: ["Drake"],
+    excludeTracks: ["karaoke"],
+    excludeAlbums: ["Views"],
+  });
+  it("matches artist terms and title terms", () => {
+    expect(nameExclusion("drake", "Hotline Bling", filter)).toEqual({ kind: "artist", term: "Drake" });
+    expect(nameExclusion("Someone", "Halo (Karaoke Version)", filter)).toEqual({
+      kind: "track",
+      term: "karaoke",
+    });
+  });
+  it("ignores album terms and keeps a name nothing names", () => {
+    expect(nameExclusion("Someone", "Views", filter)).toBeUndefined();
+    expect(nameExclusion("Nick Drake", "Pink Moon", filter)).toBeUndefined();
   });
 });
