@@ -9,11 +9,14 @@
 
 import type { LastfmSimilar } from "../lastfm/client.js";
 import type { SimilarTrack } from "../lastfm/parse.js";
-import type { Track } from "../services/model.js";
+import { tagId } from "../services/ids.js";
+import type { ServiceName } from "../services/names.js";
+import type { Track, TrackId } from "../services/model.js";
 import { mapWithConcurrency } from "./concurrency.js";
 import { normalise, trackSignature } from "./deduplicate.js";
-import { baseTitle, withoutFeaturing } from "./song-text.js";
-import { nameExclusion, type TrackFilter } from "./track-filter.js";
+import { sameArtist } from "./match.js";
+import { baseTitle, takeWords, withoutFeaturing } from "./song-text.js";
+import { nameExclusion, trackExclusion, type TrackFilter } from "./track-filter.js";
 
 export const SEED_CAPS = [50, 100, 250, 500, "all"] as const;
 export type SeedCap = (typeof SEED_CAPS)[number];
@@ -164,4 +167,197 @@ export function rankCandidates(
         a.order - b.order,
     )
     .map((entry) => entry.candidate);
+}
+
+// ---- Finding the ranked songs on the user's service ----
+
+const SEARCH_LIMIT = 10;
+const FIND_WINDOW = 4;
+const MAX_OPTIONS = 8;
+
+export interface SuggestSearchClient {
+  readonly name: ServiceName;
+  searchTracks(query: string, limit?: number): Promise<Track[]>;
+}
+
+export type SuggestGrade = "exact" | "likely";
+
+export interface SongSuggestion {
+  candidate: Candidate;
+  grade: SuggestGrade;
+  track: Track;
+  /** The other tracks that fit, `track` first. */
+  options: Track[];
+}
+
+/** A track that only names an artist, for asking {@link sameArtist} about a candidate. */
+function artistOnly(artist: string): Track {
+  // The id is a placeholder: sameArtist reads names only.
+  return { id: tagId<TrackId>("qobuz", "candidate"), title: "", artist };
+}
+
+function isSubset(a: readonly string[], b: readonly string[]): boolean {
+  return a.every((word) => b.includes(word));
+}
+
+/**
+ * Grade what a search for a candidate returned: exact (the song, as the
+ * candidate's artist), likely (a different take, an artist that only
+ * overlaps, a title that is near) or undefined (nothing fits).
+ */
+export function gradeResults(
+  candidate: Pick<Candidate, "artist" | "title">,
+  results: readonly Track[],
+): Omit<SongSuggestion, "candidate"> | undefined {
+  const base = baseTitle(candidate.title);
+  const wanted = takeWords(candidate.title);
+  const artist = normalise(candidate.artist);
+  const asked = artistOnly(candidate.artist);
+  const usable = results.filter((r) => r.other === undefined && r.streamable !== false);
+  const fits: Track[] = [];
+  const near: Track[] = [];
+  for (const result of usable) {
+    if (!sameArtist(result, asked)) continue;
+    const title = baseTitle(result.title);
+    if (title === base) fits.push(result);
+    else if (title.length > 0 && base.length > 0 && (title.includes(base) || base.includes(title))) {
+      near.push(result);
+    }
+  }
+  const options = (first: Track): Track[] =>
+    [first, ...[...fits, ...near].filter((t) => t !== first)].slice(0, MAX_OPTIONS);
+  const plain = fits.find((fit) => isSubset(takeWords(fit.title), wanted));
+  if (plain !== undefined) {
+    const same = plain.artist !== undefined && normalise(plain.artist) === artist;
+    return { grade: same ? "exact" : "likely", track: plain, options: options(plain) };
+  }
+  const first = fits[0] ?? near[0];
+  return first === undefined ? undefined : { grade: "likely", track: first, options: options(first) };
+}
+
+export interface FindOptions {
+  playlist: readonly Track[];
+  filter: TrackFilter;
+  /** Tracks already suggested, by earlier batches. */
+  exclude: readonly TrackId[];
+  want: number;
+  /** Called after each window with how many suggestions there are so far. */
+  onFound?: (found: number) => void;
+}
+
+export interface FoundBatch {
+  suggestions: SongSuggestion[];
+  /** Candidates looked at that the service has no song for. */
+  missing: number;
+  /** Candidates looked at: the next call takes `candidates.slice(searched)`. */
+  searched: number;
+}
+
+const signatureOf = (track: Track): string =>
+  trackSignature({
+    id: track.id,
+    title: track.title,
+    ...(track.version === undefined ? {} : { version: track.version }),
+    artist: track.artist ?? "",
+  });
+
+/**
+ * Walk the ranking, searching the service in windows of up to four, until
+ * `want` suggestions are collected or the candidates run out. A song the
+ * playlist or the batch already has, or the filter excludes, is dropped. A
+ * failing search stops the batch and propagates. `searched` stops at the
+ * candidate that completed the batch, so a window's later answers are never
+ * lost to the next call.
+ */
+export async function findSuggestions(
+  client: SuggestSearchClient,
+  candidates: readonly Candidate[],
+  options: FindOptions,
+): Promise<FoundBatch> {
+  const taken = new Set<string>(options.exclude);
+  const signatures = new Set<string>();
+  for (const track of options.playlist) {
+    taken.add(track.id);
+    if (track.artist !== undefined) signatures.add(signatureOf(track));
+  }
+  const suggestions: SongSuggestion[] = [];
+  let missing = 0;
+  let searched = 0;
+  while (searched < candidates.length && suggestions.length < options.want) {
+    const window = candidates.slice(searched, searched + FIND_WINDOW);
+    const graded = await mapWithConcurrency(window, FIND_WINDOW, async (candidate) => {
+      const results = await client.searchTracks(`${candidate.artist} ${candidate.title}`, SEARCH_LIMIT);
+      return gradeResults(candidate, results);
+    });
+    for (const [index, found] of graded.entries()) {
+      searched += 1;
+      if (found === undefined) {
+        missing += 1;
+      } else {
+        const { track } = found;
+        const signature = signatureOf(track);
+        if (
+          !taken.has(track.id) &&
+          !signatures.has(signature) &&
+          trackExclusion(track, options.filter) === undefined
+        ) {
+          taken.add(track.id);
+          signatures.add(signature);
+          suggestions.push({ candidate: window[index]!, ...found });
+        }
+      }
+      if (suggestions.length >= options.want) break;
+    }
+    options.onFound?.(Math.min(suggestions.length, options.want));
+  }
+  return { suggestions, missing, searched };
+}
+
+export interface SuggestPlan {
+  suggestions: SongSuggestion[];
+  /** Seeds asked. */
+  seeds: number;
+  /** Seeds Last.fm does not know. */
+  unknown: number;
+  /** Candidates after ranking. */
+  candidates: number;
+  /** Candidates looked for with no song on the service. */
+  missing: number;
+}
+
+export interface SuggestProgress {
+  asked(done: number, total: number): void;
+  found(done: number, want: number): void;
+}
+
+/** Choose seeds, ask Last.fm, rank, and find up to `count` of the ranking on the service. */
+export async function suggestSongs(
+  lastfm: Pick<LastfmSimilar, "similarTracks">,
+  client: SuggestSearchClient,
+  playlist: readonly Track[],
+  options: { cap: SeedCap; count: number; filter: TrackFilter },
+  progress?: SuggestProgress,
+): Promise<SuggestPlan> {
+  const seeds = chooseSeeds(playlist, options.cap);
+  let done = 0;
+  const answers = await askSeeds(lastfm, seeds, () => {
+    done += 1;
+    progress?.asked(done, seeds.length);
+  });
+  const unknown = answers.filter((answer) => answer.similar === undefined).length;
+  const candidates = rankCandidates(answers, playlist, options.filter);
+  const batch = await findSuggestions(client, candidates, {
+    playlist,
+    filter: options.filter,
+    exclude: [],
+    want: options.count,
+    onFound: (found) => progress?.found(found, options.count),
+  });
+  return {
+    suggestions: batch.suggestions,
+    seeds: seeds.length,
+    unknown,
+    candidates: candidates.length,
+    missing: batch.missing,
+  };
 }

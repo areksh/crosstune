@@ -1,14 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { ServiceError } from "../services/errors.js";
 import { LastfmError, type SimilarTrack } from "../lastfm/parse.js";
 import type { Track, TrackId } from "../services/model.js";
 import {
   askSeeds,
   chooseSeeds,
+  findSuggestions,
+  gradeResults,
   rankCandidates,
   SIMILAR_PER_SEED,
   songKey,
+  suggestSongs,
+  type Candidate,
   type SeedAnswer,
+  type SuggestSearchClient,
 } from "./suggest-songs.js";
 import { compileTrackFilter, NO_FILTER } from "./track-filter.js";
 
@@ -154,5 +160,128 @@ describe("rankCandidates", () => {
 describe("songKey", () => {
   it("is shared by names that differ in case, accents, feat. and remaster tags", () => {
     expect(songKey("Beyoncé", "Halo")).toBe(songKey("beyonce", "Halo (feat. X) - Remastered 2011"));
+  });
+});
+
+const t = (artist: string, title: string, extra: Partial<Track> = {}) => track(artist, title, extra);
+
+describe("gradeResults", () => {
+  it("takes a remaster of the named song as exact", () => {
+    expect(gradeResults({ artist: "Massive Attack", title: "Teardrop" }, [t("Massive Attack", "Teardrop - 2006 Remaster")])?.grade).toBe("exact");
+  });
+  it("passes over a live take for the studio one", () => {
+    const r = gradeResults({ artist: "A", title: "Song" }, [t("A", "Song (Live at Wembley)"), t("A", "Song")]);
+    expect(r?.track.title).toBe("Song");
+    expect(r?.grade).toBe("exact");
+    expect(r?.options.map((o) => o.title)).toEqual(["Song", "Song (Live at Wembley)"]);
+  });
+  it("is likely when only a different take is there", () => {
+    expect(gradeResults({ artist: "A", title: "Song" }, [t("A", "Song - Acoustic")])?.grade).toBe("likely");
+  });
+  it("is exact for a remix Last.fm named as a remix", () => {
+    expect(gradeResults({ artist: "A", title: "Song (Remix)" }, [t("A", "Song - Remix")])?.grade).toBe("exact");
+  });
+  it("is likely when the artist only overlaps", () => {
+    expect(gradeResults({ artist: "A & B", title: "Song" }, [t("A", "Song")])?.grade).toBe("likely");
+  });
+  it("is likely when the title is only near", () => {
+    expect(gradeResults({ artist: "A", title: "Song" }, [t("A", "Song Of Songs")])?.grade).toBe("likely");
+  });
+  it("is missing when nothing fits", () => {
+    expect(gradeResults({ artist: "A", title: "Song" }, [t("Z", "Other")])).toBeUndefined();
+  });
+  it("ignores local files and unplayable tracks", () => {
+    const results = [t("A", "Song", { other: "local" }), t("A", "Song", { streamable: false })];
+    expect(gradeResults({ artist: "A", title: "Song" }, results)).toBeUndefined();
+  });
+  it("offers at most eight options, the chosen one first", () => {
+    const results = Array.from({ length: 12 }, () => t("A", "Song"));
+    const r = gradeResults({ artist: "A", title: "Song" }, results)!;
+    expect(r.options).toHaveLength(8);
+    expect(r.options[0]).toBe(r.track);
+  });
+});
+
+const cand = (artist: string, title: string): Candidate => ({ artist, title, score: 1, votes: 1, best: 1, because: [] });
+function service(table: Record<string, Track[]>): SuggestSearchClient & { searchTracks: ReturnType<typeof vi.fn> } {
+  return { name: "qobuz", searchTracks: vi.fn(async (q: string) => table[q] ?? []) };
+}
+
+describe("findSuggestions", () => {
+  const options = { playlist: [], filter: NO_FILTER, exclude: [], want: 2 };
+  it("finds until it has enough, and says how many it looked at", async () => {
+    const client = service({
+      "A one": [t("A", "one")],
+      "A three": [t("A", "three")],
+      "A four": [t("A", "four")],
+      "A five": [t("A", "five")],
+    });
+    const candidates = [cand("A", "one"), cand("A", "two"), cand("A", "three"), cand("A", "four"), cand("A", "five")];
+    const batch = await findSuggestions(client, candidates, options);
+    expect(batch.suggestions.map((s) => s.candidate.title)).toEqual(["one", "three"]);
+    expect(batch.missing).toBe(1);
+    expect(batch.searched).toBe(3);
+    const next = await findSuggestions(client, candidates.slice(batch.searched), { ...options, want: 5 });
+    expect(next.suggestions.map((s) => s.candidate.title)).toEqual(["four", "five"]);
+  });
+  it("drops what is already in the playlist after finding, by id and by signature", async () => {
+    const held = t("A", "one");
+    const client = service({
+      "A one": [held],
+      "A two": [t("a", "Two (2011 Remaster)")],
+      "A three": [t("A", "three")],
+    });
+    const playlist = [held, t("A", "Two (2011 Remaster)")];
+    const batch = await findSuggestions(client, [cand("A", "one"), cand("A", "two"), cand("A", "three")], { ...options, playlist, want: 5 });
+    expect(batch.suggestions.map((s) => s.candidate.title)).toEqual(["three"]);
+  });
+  it("drops two names that are the same song on the service", async () => {
+    const same = t("A", "song");
+    const client = service({ "A song": [same], "A song (feat. X)": [same] });
+    const batch = await findSuggestions(client, [cand("A", "song"), cand("A", "song (feat. X)")], { ...options, want: 5 });
+    expect(batch.suggestions).toHaveLength(1);
+  });
+  it("drops what an earlier batch already suggested", async () => {
+    const earlier = t("A", "song");
+    const client = service({ "A song": [earlier] });
+    const batch = await findSuggestions(client, [cand("A", "song")], { ...options, exclude: [earlier.id] });
+    expect(batch.suggestions).toEqual([]);
+  });
+  it("applies album terms of the never-list to the found song", async () => {
+    const filter = compileTrackFilter({ excludeAlbums: ["greatest hits"] });
+    const client = service({ "A song": [t("A", "song", { album: "Greatest Hits" })] });
+    const batch = await findSuggestions(client, [cand("A", "song")], { ...options, filter });
+    expect(batch.suggestions).toEqual([]);
+  });
+  it("stops and propagates a service error", async () => {
+    const client: SuggestSearchClient = {
+      name: "qobuz",
+      searchTracks: async () => {
+        throw new ServiceError("qobuz", "network", "down");
+      },
+    };
+    await expect(findSuggestions(client, [cand("A", "x")], options)).rejects.toBeInstanceOf(ServiceError);
+  });
+});
+
+describe("suggestSongs", () => {
+  const playlist = [track("S", "seed")];
+  it("reports progress and stops at count", async () => {
+    const similarTracks = vi.fn(async () => [sim("A", "one", 0.9), sim("A", "two", 0.8), sim("A", "three", 0.7)]);
+    const client = service({ "A one": [t("A", "one")], "A two": [t("A", "two")], "A three": [t("A", "three")] });
+    const asked = vi.fn();
+    const found = vi.fn();
+    const plan = await suggestSongs({ similarTracks }, client, playlist, { cap: "all", count: 2, filter: NO_FILTER }, { asked, found });
+    expect(plan.suggestions.map((s) => s.candidate.title)).toEqual(["one", "two"]);
+    expect(plan).toMatchObject({ seeds: 1, unknown: 0, candidates: 3, missing: 0 });
+    expect(asked).toHaveBeenCalledWith(1, 1);
+    expect(found).toHaveBeenLastCalledWith(2, 2);
+  });
+  it("gives an empty plan when no seed is answered", async () => {
+    const similarTracks = vi.fn(async () => undefined);
+    const client = service({});
+    const plan = await suggestSongs({ similarTracks }, client, [track("S", "a"), track("T", "b")], { cap: "all", count: 5, filter: NO_FILTER });
+    expect(plan).toEqual({ suggestions: [], seeds: 2, unknown: 2, candidates: 0, missing: 0 });
+    expect(client.searchTracks).not.toHaveBeenCalled();
   });
 });

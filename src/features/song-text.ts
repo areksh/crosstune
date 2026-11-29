@@ -42,3 +42,23 @@ export function baseTitle(title: string): string {
     .trim();
   return normalise(base.length > 0 ? base : title);
 }
+
+const TAKE_WORDS = ["live", "remix", "mix", "acoustic", "demo", "karaoke", "instrumental", "edit"];
+
+/**
+ * The words of a title that mark a different take (live, remix, mix, acoustic,
+ * demo, karaoke, instrumental, edit), in order. Only what {@link baseTitle}
+ * strips is looked at: bracketed text and what follows a " - ". A word in the
+ * name itself ("Live Forever") is not a label.
+ */
+export function takeWords(title: string): string[] {
+  const labels = [
+    ...[...title.matchAll(/[([]([^)\]]*)[)\]]/g)].map((m) => m[1] ?? ""),
+    ...title.split(" - ").slice(1),
+  ];
+  const found: string[] = [];
+  for (const word of labels.join(" ").toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
+    if (TAKE_WORDS.includes(word) && !found.includes(word)) found.push(word);
+  }
+  return found;
+}
