@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { LastfmError } from "../lastfm/parse.js";
 import { ServiceError } from "../services/errors.js";
 import type { Artist, Track } from "../services/model.js";
+import type { MusicService } from "../services/service.js";
+import { withSimilarSource } from "../services/similar-source.js";
 import {
   describeEstimate,
   estimateSimilar,
@@ -508,6 +511,43 @@ describe("walkSimilarArtists", () => {
     await expect(
       walkSimilarArtists(client, { seeds: [artist(1)], similarPerArtist: 1, depth: 1 }),
     ).rejects.toThrow("signed out");
+  });
+
+  describe("stops at once when the chosen source fails as a whole", () => {
+    const failures: [string, Error][] = [
+      ["Last.fm refuses the key", new LastfmError("bad-key", "Last.fm refused the API key.")],
+      ["Last.fm does not know the user", new LastfmError("no-user", "Last.fm does not know this user.")],
+      ["Last.fm is rate-limiting", new LastfmError("rate-limited", "Last.fm is asking us to slow down.")],
+      ["Last.fm is down", new LastfmError("unavailable", "Last.fm is not answering just now.")],
+      ["the source is not connected", new ServiceError("qobuz", "not-connected", "Connect TIDAL to take similar artists from it.")],
+    ];
+    for (const [what, error] of failures) {
+      it(`when ${what}`, async () => {
+        const client = stubClient({ similar: {} });
+        client.getSimilarArtists.mockRejectedValue(error);
+        await expect(
+          walkSimilarArtists(client, { seeds: Array.from({ length: 12 }, (_, n) => artist(n + 1)), similarPerArtist: 1, depth: 1 }),
+        ).rejects.toBe(error);
+        // Stopped with the lookups already in flight, not after asking about every seed.
+        expect(client.getSimilarArtists.mock.calls.length).toBeLessThanOrEqual(5);
+      });
+    }
+
+    it("when Last.fm is off", async () => {
+      const client = stubClient({ similar: {} });
+      const viaLastfm = withSimilarSource(client as unknown as MusicService, () => "lastfm", { donors: () => [], lastfm: () => undefined });
+      await expect(
+        walkSimilarArtists(viaLastfm, { seeds: [artist(1), artist(2)], similarPerArtist: 1, depth: 1 }),
+      ).rejects.toThrow(/Last.fm is off/);
+    });
+  });
+
+  it("a Last.fm run that fails ends the command with Last.fm's reason, not an empty list", async () => {
+    const client = stubClient({ searches: { Nirvana: [artist(1, "Nirvana")] }, similar: {} });
+    client.getSimilarArtists.mockRejectedValue(new LastfmError("bad-key", "Last.fm refused the API key."));
+    await expect(
+      planFromArtists(client, { artists: ["Nirvana"], tracksPerSeed: 0, similarPerArtist: 2, depth: 1, tracksPerSimilar: 1 }),
+    ).rejects.toThrow("Last.fm refused the API key.");
   });
 });
 

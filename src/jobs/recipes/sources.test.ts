@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { LastfmError } from "../../lastfm/parse.js";
 
 import { shortId, tagId, type PlaylistId, type TrackId } from "../../services/ids.js";
 import { qid } from "../../services/ids.test-support.js";
@@ -303,6 +304,19 @@ describe("discovery source", () => {
     expect(none.similarStale).toBeUndefined();
     const fresh = await resolveDiscovery(client(), def, { ...ctx, state: {} });
     expect(fresh.similarStale).toBeUndefined();
+  });
+
+  it("keeps the old list when Last.fm fails, and its note says why without the key", async () => {
+    const failing = client();
+    failing.getSimilarArtists.mockRejectedValue(new LastfmError("bad-key", "Last.fm refused the API key."));
+    const old = { takenAt: "2026-01-01T00:00:00.000Z", artists: [{ id: qid(2), name: "S2" }] };
+    const kept = await resolveDiscovery(failing, def, { ...ctx, state: { similar: old } });
+    expect(kept.similarStale).toBe(true);
+    expect(kept.state.similar).toEqual(old);
+    expect(kept.complete).toBe(false);
+    expect(kept.notes).toContain("Similar artists could not be refreshed (Last.fm refused the API key.); kept the previous list.");
+    // One lookup in flight per window, not one wait per seed.
+    expect(failing.getSimilarArtists).toHaveBeenCalledTimes(1);
   });
 
   it("is the same for the same job and rotation", async () => {

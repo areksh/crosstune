@@ -56,7 +56,8 @@ export function withSimilarSource(service: MusicService, from: () => SimilarFrom
     if (source === "lastfm") {
       const lastfm = sources.lastfm();
       if (lastfm === undefined) {
-        throw new ServiceError(service.name, "unsupported", LASTFM_OFF);
+        // Not connected, as a donor that is not: it ends a walk at once, not artist by artist.
+        throw new ServiceError(service.name, "not-connected", LASTFM_OFF);
       }
       const { name } = await service.getArtist(artistId);
       const similar = await lastfm.similarArtists(name, Math.min(limit, SIMILAR_NAMES_MAX));

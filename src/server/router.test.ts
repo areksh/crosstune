@@ -9,6 +9,7 @@ import {
   type Release,
   type Track,
 } from "../services/model.js";
+import { LastfmError } from "../lastfm/parse.js";
 import { ServiceError } from "../services/model.js";
 import { QobuzError } from "../services/qobuz/index.js";
 import { FakeAccount, MemoryStore } from "../features/fake-account.test-support.js";
@@ -609,6 +610,23 @@ describe("POST /api/similar/walk", () => {
     expect(similarVia).toHaveBeenCalledWith(svc, "lastfm");
     expect(via.getSimilarArtists).toHaveBeenCalled();
     expect(svc.getSimilarArtists).not.toHaveBeenCalled();
+  });
+
+  it("answers a failing Last.fm with its reason and status, not an empty walk or a 500", async () => {
+    const cases: [LastfmError, number][] = [
+      [new LastfmError("bad-key", "Last.fm refused the API key."), 400],
+      [new LastfmError("rate-limited", "Last.fm is asking us to slow down."), 429],
+      [new LastfmError("unavailable", "Last.fm is not answering just now."), 502],
+    ];
+    for (const [error, status] of cases) {
+      const via = similarService();
+      via.getSimilarArtists.mockRejectedValue(error);
+      const res = await handleApi(
+        request("POST", "/api/similar/walk", { source: { type: "artists", artists: ["Nirvana"] }, similarFrom: "lastfm" }),
+        deps({ service: similarService(), similarVia: () => via as never }),
+      );
+      expect(res).toEqual({ status, body: { error: error.message, kind: error.kind } });
+    }
   });
 
   it("rejects a similarFrom that is not a source", async () => {

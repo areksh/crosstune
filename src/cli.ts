@@ -2823,6 +2823,11 @@ function planSimilarArtists(
   }
 
   return async (signedIn: MusicService): Promise<void> => {
+    if (from === "lastfm" && lastfmOfProcess()() === undefined) {
+      throw new Error(
+        `Last.fm is off. Turn it on with: crosstune settings lastfm <username> <api-key>${parsed.similarFrom === undefined ? ", or pass --similar-from service for this run (the saved default is Last.fm)" : ""}`,
+      );
+    }
     const client = from === "lastfm" ? withSimilarSource(signedIn, () => from, { donors: () => [signedIn], lastfm: () => lastfmOfProcess()() }) : signedIn;
     if (estimate.large) {
       logger.warn(`large run: ${describeEstimate(estimate)}`);

@@ -33,7 +33,8 @@ import { MANAGER_PREFIX, MANAGER_WRITES, playlistRoutes, RouteError, withWriteLo
 import type { LinksService } from "../sync/service.js";
 import { LINKS_PREFIX, linkRoutes } from "./link-routes.js";
 import { BACKUP_PREFIX, backupRoutes, type BackupDeps } from "./backup-routes.js";
-import { LASTFM_PREFIX, lastfmRoutes, type LastfmDeps } from "./lastfm-routes.js";
+import { LastfmError } from "../lastfm/parse.js";
+import { failed, LASTFM_PREFIX, lastfmRoutes, type LastfmDeps } from "./lastfm-routes.js";
 import { SUGGEST_PREFIX, suggestSongsRoutes } from "./suggest-songs-routes.js";
 import { NOTIFY_PREFIX, notifyRoutes, type NotifyDeps } from "./notify-routes.js";
 import { SETTINGS_PREFIX, settingsRoutes } from "./settings-routes.js";
@@ -384,6 +385,10 @@ export async function handleApi(
   } catch (error) {
     if (error instanceof SettingsFileError) {
       return { status: 409, body: { error: error.message, kind: "settings-file" } };
+    }
+    if (error instanceof LastfmError) {
+      // Last.fm as a tool's chosen source (similar artists) failing as a whole.
+      return failed(error);
     }
     if (error instanceof ServiceError) {
       if (error.kind === "authentication" && error.service !== undefined) {

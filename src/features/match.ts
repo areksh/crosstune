@@ -7,6 +7,7 @@
  * counts only by its ISRC, or by its artist and title.
  */
 
+import { LastfmError, type LastfmErrorKind } from "../lastfm/parse.js";
 import { ServiceError } from "../services/errors.js";
 import { serviceOf, type ServiceName, type TrackId } from "../services/ids.js";
 import { normaliseIsrc } from "../services/isrc.js";
@@ -125,17 +126,24 @@ async function matchOne(
 
 /** Errors that every song would run into. */
 const STOPS_EVERY_SONG = new Set(["authentication", "quota", "rate-limited", "not-connected", "forbidden"]);
+/** Last.fm failing as a whole: every other question to it fails the same way. */
+const STOPS_EVERY_LASTFM_QUESTION = new Set<LastfmErrorKind>(["bad-key", "no-user", "rate-limited", "unavailable"]);
 
 /**
  * True for an error that every other song would run into as well -- signed
- * out, out of quota, rate-limited, not connected, refused. A tool that looks
- * songs up one by one records any other failure against that one song and
- * carries on, but rethrows these: carrying on would only turn every remaining
- * song into the same failure, one wasted request each, and hide the one thing
- * the user has to do (sign in again, or wait).
+ * out, out of quota, rate-limited, not connected, refused; or Last.fm, as the
+ * chosen source of similar artists, refusing the key or the user, rate-limiting
+ * (after its client's retries) or not answering. A tool that looks songs up
+ * one by one records any other failure against that one song and carries on,
+ * but rethrows these: carrying on would only turn every remaining song into
+ * the same failure, one wasted request each, and hide the one thing the user
+ * has to do (sign in again, or wait).
  */
 export function stopsEverySong(error: unknown): boolean {
-  return error instanceof ServiceError && STOPS_EVERY_SONG.has(error.kind);
+  return (
+    (error instanceof ServiceError && STOPS_EVERY_SONG.has(error.kind)) ||
+    (error instanceof LastfmError && STOPS_EVERY_LASTFM_QUESTION.has(error.kind))
+  );
 }
 
 function missing(source: Track, reason: string): SongMatch {
