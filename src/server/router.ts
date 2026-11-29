@@ -34,6 +34,7 @@ import type { LinksService } from "../sync/service.js";
 import { LINKS_PREFIX, linkRoutes } from "./link-routes.js";
 import { BACKUP_PREFIX, backupRoutes, type BackupDeps } from "./backup-routes.js";
 import { LASTFM_PREFIX, lastfmRoutes, type LastfmDeps } from "./lastfm-routes.js";
+import { SUGGEST_PREFIX, suggestSongsRoutes } from "./suggest-songs-routes.js";
 import { NOTIFY_PREFIX, notifyRoutes, type NotifyDeps } from "./notify-routes.js";
 import { SETTINGS_PREFIX, settingsRoutes } from "./settings-routes.js";
 import { TRANSFER_COMMIT, TRANSFER_PREFIX, transferRoutes } from "./transfer-routes.js";
@@ -519,6 +520,12 @@ async function route(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
   }
   if ((req.path === LASTFM_PREFIX || req.path.startsWith(`${LASTFM_PREFIX}/`)) && deps.lastfm !== undefined) {
     const answer = await lastfmRoutes(req, deps.lastfm);
+    if (answer !== undefined) {
+      return answer;
+    }
+  }
+  if (req.path.startsWith(SUGGEST_PREFIX)) {
+    const answer = await suggestSongsRoutes(req, deps);
     if (answer !== undefined) {
       return answer;
     }
@@ -1181,7 +1188,7 @@ type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
  * where `discs` is a list as the user typed it ("1", "1,3-4"). Absent means no
  * filter; an invalid regex term or disc list is a 400 naming the problem.
  */
-function parseFilterInput(raw: unknown, never: NeverSource): Parsed<TrackFilter> {
+export function parseFilterInput(raw: unknown, never: NeverSource): Parsed<TrackFilter> {
   const own = parseOwnFilter(raw);
   if (!own.ok || (isRecord(raw) && raw["ignoreNever"] === true)) {
     return own;
@@ -1199,7 +1206,7 @@ type NeverSource = () => NeverList | undefined;
 
 const NO_NEVER: NeverSource = () => undefined;
 
-function neverOf(deps: ApiDeps): NeverSource {
+export function neverOf(deps: ApiDeps): NeverSource {
   return () => deps.settings?.read().settings.never;
 }
 

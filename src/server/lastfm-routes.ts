@@ -35,7 +35,7 @@ const STATUS_BY_KIND: Record<LastfmErrorKind, number> = {
 
 const fail = (status: number, error: string, kind?: string): ApiResponse => ({ status, body: { error, ...(kind !== undefined && { kind }) } });
 
-function failed(error: unknown): ApiResponse {
+export function failed(error: unknown): ApiResponse {
   if (error instanceof LastfmError) {
     return fail(STATUS_BY_KIND[error.kind], error.message, error.kind);
   }

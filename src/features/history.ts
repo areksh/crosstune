@@ -877,6 +877,7 @@ const TOOL_NAMES: Record<string, string> = {
   "playlist-from-artists": "Playlist from artists",
   "playlist-from-albums": "Playlist from albums",
   "similar-artists": "Similar artists",
+  "suggest-songs": "Suggest songs",
   "word-play": "Word play",
   deduplicate: "Deduplicator",
   combine: "Combine playlists",
