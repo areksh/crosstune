@@ -222,6 +222,12 @@
  *       a playlist of the loose songs, adds the albums (not the compilations)
  *       to your favourites or follows the artists.
  *
+ *   crosstune suggest-songs <playlist> [--count N] [--from-songs 50|100|250|500|all] \
+ *       [--ignore-never] [--apply]
+ *       Ask Last.fm for songs that fit a playlist, find them on the service and
+ *       list them (exact or likely); --apply adds the exact ones. Needs
+ *       `settings lastfm`.
+ *
  *   crosstune split (--favourites | --playlist <id or link>) \
  *       --by <decade|genre|artist|year-added|quality|length|count> \
  *       [--top N] [--no-rest] [--minutes N] [--tracks N] \
@@ -306,6 +312,7 @@ import {
   parseSettingsArgs,
   parseSimilarArgs,
   parseSplitArgs,
+  parseSuggestSongsArgs,
   parseStatsArgs,
   parseHealthArgs,
   parseUndoArgs,
@@ -494,6 +501,8 @@ import {
   findNewReleases,
 } from "./features/new-releases.js";
 import { formatHistoryList, selectEntry, toSummary, type HistorySource } from "./features/history.js";
+import { suggestSongs } from "./features/suggest-songs.js";
+import { suggestionLine, throttledProgress } from "./cli/suggest-print.js";
 import { Journal, recordingClient } from "./features/journal.js";
 import {
   commitRemovals,
@@ -879,6 +888,11 @@ async function main(): Promise<void> {
     }
     case "split": {
       const plan = planSplitCommand(args.slice(1));
+      run = (client) => plan(client);
+      break;
+    }
+    case "suggest-songs": {
+      const plan = planSuggestSongs(args.slice(1));
       run = (client) => plan(client);
       break;
     }
@@ -3589,6 +3603,63 @@ function planCombine(argv: string[]): (client: MusicService) => Promise<void> {
 }
 
 /**
+ * Validate the suggest-songs command's arguments up front, returning an
+ * executor that asks Last.fm what fits the playlist, finds it on the service
+ * and, with `--apply`, adds the exact matches (one history entry).
+ */
+function planSuggestSongs(argv: string[]): (client: MusicService) => Promise<void> {
+  const args = parseSuggestSongsArgs(argv);
+  const filter = toolFilter(undefined, args.ignoreNever) ?? compileTrackFilter({});
+  return async (client: MusicService): Promise<void> => {
+    const lastfm = lastfmOfProcess()();
+    if (lastfm === undefined) {
+      throw new Error("Last.fm is off. Turn it on with: crosstune settings lastfm <username> <api-key>");
+    }
+    const label = SERVICE_LABELS[client.name];
+    const progress = output.json
+      ? undefined
+      : {
+          asked: throttledProgress("Asking Last.fm", (line) => logger.info(line)),
+          found: throttledProgress(`Finding on ${label}`, (line) => logger.info(line)),
+        };
+    const playlist = await client.getPlaylistTracks(args.playlistId);
+    const plan = await suggestSongs(lastfm, client, playlist, { cap: args.cap, count: args.count, filter }, progress);
+    output.assign({ plan, applied: false });
+    const { suggestions } = plan;
+    if (suggestions.length === 0) {
+      logger.info("No songs to suggest.");
+    } else {
+      logger.info(`\n${suggestions.map((suggestion, index) => suggestionLine(index + 1, suggestion)).join("\n")}`);
+    }
+    const exact = suggestions.filter((suggestion) => suggestion.grade === "exact");
+    const likely = suggestions.length - exact.length;
+    logger.info(
+      `\n${count(suggestions.length, "suggestion")} (${exact.length} exact, ${likely} likely) from ${count(plan.seeds, "song")} asked about` +
+        `${plan.unknown > 0 ? ` (${plan.unknown} unknown to Last.fm)` : ""}; ${count(plan.missing, "song")} not found on ${label}.`,
+    );
+    if (!args.apply) {
+      if (exact.length > 0) {
+        logger.info("(dry run -- pass --apply to add the exact ones)");
+      }
+      return;
+    }
+    if (likely > 0) {
+      logger.info(`${count(likely, "song")} not added (check them in the web page).`);
+    }
+    if (exact.length === 0) {
+      logger.info("Nothing to add.");
+      return;
+    }
+    const { added, skipped } = await addTracksToExistingPlaylist(client, {
+      playlistId: args.playlistId,
+      trackIds: exact.map((suggestion) => suggestion.track.id),
+    });
+    output.assign({ applied: true, result: { playlistId: args.playlistId, added, skipped } });
+    logger.info(`Added ${count(added.length, "song")} to the playlist${skipped.length > 0 ? ` (${skipped.length} already present, skipped)` : ""}.`);
+  };
+}
+
+/**
  * Validate the split command's arguments up front, returning an executor that
  * reports the planned playlists and (with `--apply`) makes them, all inside the
  * command's one history entry.
@@ -3987,6 +4058,7 @@ function printUsage(): void {
       "  crosstune import (--favourites | --favourite-albums | --favourite-artists | --playlist <id> | --new-playlist <name> | --account) [--format <json|csv|text|m3u|spotify|apple-xml|apple-text|shazam|tunemymusic|soundiiz>] [--list <name>] [--public | --private] [--apply] [--accept-likely] <file>",
       "  crosstune combine --playlist <id> --playlist <id> [...] [--favourites] [--mode merge|only-first|common] [--order sequential|interleave|shuffle|spread] [--keep highest-quality|first] [--exact-ids-only] [--name <name>] [--public | --private] [--apply]",
       "  crosstune split (--favourites | --playlist <id or link>) --by <decade|genre|artist|year-added|quality|length|count> [--top N] [--no-rest] [--minutes N] [--tracks N] [--name-template <t>] [--public | --private] [--yes] [--apply]",
+      "  crosstune suggest-songs <playlist id or link> [--count N] [--from-songs 50|100|250|500|all] [--ignore-never] [--apply]",
       "  crosstune stats (--favourites | --playlist <id> | --everything) [--json] [--decade-playlist <decade> [--name <name>] [--public | --private] [--apply]]",
       "  crosstune health [--orphans-playlist [--name <name>] [--public | --private] | --favourite-albums | --follow-artists] [--apply]",
       "  crosstune history [--limit N]",
@@ -4031,6 +4103,7 @@ function printUsage(): void {
       "import resolves and reports only unless --apply is given; --account restores a backup; a Spotify playlist exported with Exportify (CSV) is recognised and matched by ISRC first.",
       'combine reports only unless --apply is given; the new playlist is named "A + B" unless --name is given.',
       'split reports only unless --apply is given; each new playlist is named "<source>: <part>" unless --name-template (with {name}, {part}, {n}) says otherwise; the source is only read.',
+      "suggest-songs needs Last.fm on (settings lastfm); it reports only unless --apply is given, which adds the exact matches (likely ones are for the web page); --count defaults to 25 (1-100), --from-songs to 100.",
       'stats --decade-playlist takes a decade such as 1990s (or unknown); it creates "Favourites: 1990s" (or --name) only with --apply.',
       "Every change is recorded in history.jsonl beside the session (the last 200, up to 90 days); history lists them (--limit, default 20).",
       "undo shows how the latest change not yet undone (or the entry <id>) would be reversed, and reverses it only with --apply.",

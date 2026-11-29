@@ -49,6 +49,7 @@ import { parsePlaylistId } from "../features/music-links.js";
 import type { ListRef } from "../snapshots/list.js";
 import { SIMILAR_SETTINGS, type SettingBounds } from "../features/similar-artists.js";
 import type { StatsSource } from "../features/stats.js";
+import { DEFAULT_SEED_CAP, SEED_CAPS, SUGGEST_COUNT, type SeedCap } from "../features/suggest-songs.js";
 import { SPLIT_WAYS, type SplitBy, type SplitWay } from "../features/split.js";
 import type { UpgradeSource } from "../features/upgrade.js";
 import {
@@ -3492,4 +3493,64 @@ export function parseSnapshotsArgs(argv: readonly string[]): SnapshotsArgs {
     default:
       throw new Error(`Unknown snapshots action: ${action} (show, on, off, now, forget, list, diff, restore)`);
   }
+}
+
+/** Arguments for the `suggest-songs` command. */
+export interface SuggestSongsArgs {
+  playlistId: PlaylistId;
+  count: number;
+  cap: SeedCap;
+  apply: boolean;
+  ignoreNever: boolean;
+}
+
+/**
+ * Parse the arguments for `suggest-songs`: the playlist (an id or a link),
+ * `--count N` (1-100), `--from-songs 50|100|250|500|all`, `--ignore-never`
+ * (or `--no-never-list`) and `--apply`.
+ *
+ * @throws {Error} on a missing playlist, a value out of range or an unknown argument.
+ */
+export function parseSuggestSongsArgs(argv: readonly string[]): SuggestSongsArgs {
+  let playlistId: PlaylistId | undefined;
+  let count: number = SUGGEST_COUNT.fallback;
+  let cap: SeedCap = DEFAULT_SEED_CAP;
+  let apply = false;
+  let ignoreNever = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]!;
+    const value = argv[i + 1];
+    switch (arg) {
+      case "--count":
+        count = wholeNumber(arg, value, SUGGEST_COUNT.min, SUGGEST_COUNT.max);
+        i += 1;
+        break;
+      case "--from-songs": {
+        const raw = oneOf(arg, value, SEED_CAPS.map(String));
+        cap = raw === "all" ? "all" : (Number(raw) as SeedCap);
+        i += 1;
+        break;
+      }
+      case "--ignore-never":
+      case "--no-never-list":
+        ignoreNever = true;
+        break;
+      case "--apply":
+        apply = true;
+        break;
+      default: {
+        if (arg.startsWith("--") || playlistId !== undefined) {
+          throw new Error(`Unknown argument: ${arg}`);
+        }
+        playlistId = parsePlaylistId(arg);
+        if (playlistId === undefined) {
+          throw new Error(`The playlist must be a numeric id or a playlist link, got "${arg}"`);
+        }
+      }
+    }
+  }
+  if (playlistId === undefined) {
+    throw new Error("A playlist is required: suggest-songs <playlist id or link>");
+  }
+  return { playlistId, count, cap, apply, ignoreNever };
 }

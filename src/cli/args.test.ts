@@ -5,6 +5,7 @@ import {
   parseBackupArgs,
   parseSnapshotsArgs,
   parseSplitArgs,
+  parseSuggestSongsArgs,
   parseJobsArgs,
   parseNotifyArgs,
   parseLoginArgs,
@@ -1919,5 +1920,25 @@ describe("parseSnapshotsArgs", () => {
     [["frobnicate"], /Unknown snapshots action/],
   ])("parseSnapshotsArgs(%j) throws", (argv, message) => {
     expect(() => parseSnapshotsArgs(argv)).toThrow(message);
+  });
+});
+
+describe("parseSuggestSongsArgs", () => {
+  it("parses the defaults", () =>
+    expect(parseSuggestSongsArgs(["123"])).toMatchObject({ count: 25, cap: 100, apply: false, ignoreNever: false }));
+  it("parses all the flags", () =>
+    expect(parseSuggestSongsArgs(["123", "--count", "40", "--from-songs", "all", "--apply", "--ignore-never"])).toMatchObject({
+      count: 40,
+      cap: "all",
+      apply: true,
+      ignoreNever: true,
+    }));
+  it("reads a numeric cap as a number", () => expect(parseSuggestSongsArgs(["123", "--from-songs", "250"]).cap).toBe(250));
+  it.each([["--count", "0"], ["--count", "101"], ["--from-songs", "75"]])("refuses %s %s", (flag, value) =>
+    expect(() => parseSuggestSongsArgs(["123", flag, value])).toThrow());
+  it("needs a playlist", () => expect(() => parseSuggestSongsArgs([])).toThrow(/playlist/));
+  it("refuses an unknown flag and a second playlist", () => {
+    expect(() => parseSuggestSongsArgs(["123", "--bogus"])).toThrow(/Unknown/);
+    expect(() => parseSuggestSongsArgs(["123", "456"])).toThrow(/Unknown/);
   });
 });
