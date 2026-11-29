@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only the key's last four characters are ever shown, nothing is written to
   Last.fm, and nothing is sent unless it is on. `settings lastfm
   check|off|clear-cache` and a Last.fm check in `doctor`. Requests are paced to
-  4 a second. Answers are cached for 30 days in
+  4 a second in each crosstune process. Answers are cached for 30 days in
   `$XDG_CACHE_HOME/crosstune/lastfm/` (not in backups; turning Last.fm off
   removes it) (ADR-0021).
 - **Similar artists from the source you choose.** The saved default

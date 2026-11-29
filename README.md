@@ -1563,8 +1563,9 @@ its last four characters, and appears in no error, log line, notice or
 `doctor` message. `doctor` has a *Last.fm* line (skipped when it is off or with
 `--offline`) that asks Last.fm one question.
 
-**Pace and cache.** At most 4 requests a second are made, however many tools
-are running; a rate limit or a server failure is retried after 1, 2 and 4
+**Pace and cache.** At most 4 requests a second are made by each crosstune
+process (the web UI's server, or one command), however many tools it is
+running; a rate limit or a server failure is retried after 1, 2 and 4
 seconds and then reported. A source that fails is never replaced by another.
 Answers are cached for 30 days ("Last.fm does not know this", 7 days), so
 asking about the same names again costs nothing. The cache is in
@@ -1600,8 +1601,9 @@ a song's other copies are asked once. `--ignore-never` (or `--no-never-list`)
 leaves the never-list out of this run. Without `--apply` the command only
 reports; with it, the exact suggestions are added and the likely ones are left
 for the web page, where you can look at each. Progress ("Asking Last.fm",
-"Finding on Qobuz") is on stderr, and the first run on a long playlist can take
-minutes (the cache makes the next one quick).
+"Finding on Qobuz") is printed as it goes, before the list (and left out with
+`--json`), and the first run on a long playlist can take minutes (the cache
+makes the next one quick).
 
 In the web UI, open a playlist and choose *Suggest songs*. Set *How many* and
 *Use up to*, then *Suggest*: a bar shows Last.fm being asked, then the songs
