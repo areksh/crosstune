@@ -141,6 +141,10 @@ describe("checkReply", () => {
   it("maps an unknown error code to unavailable", () => {
     expect(() => checkReply(200, { error: 99, message: "?" })).toThrow(expect.objectContaining({ kind: "unavailable" }));
   });
+  it("maps a 4xx status with a clean body to unavailable, but a 4xx Last.fm error body still wins", () => {
+    expect(() => checkReply(403, { message: "Forbidden" })).toThrow(expect.objectContaining({ kind: "unavailable" }));
+    expect(() => checkReply(403, { error: 10 })).toThrow(expect.objectContaining({ kind: "bad-key" }));
+  });
   it("throws a LastfmError", () => {
     expect(() => checkReply(200, { error: 10 })).toThrow(LastfmError);
   });

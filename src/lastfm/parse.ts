@@ -52,6 +52,7 @@ export function checkReply(status: number, body: unknown): Record<string, unknow
         return fail("unavailable");
     }
   }
+  if (status >= 400) fail("unavailable");
   return body;
 }
 
