@@ -1363,6 +1363,7 @@ function renderActions(): void {
     actionButton("Copy to...", () => void copyToService()),
     // Only the user's own playlists can be linked (a link writes to each copy).
     ...(owned ? [actionButton("Link...", () => void createLink(id))] : []),
+    tool("suggest-songs"),
     tool("stats"),
     tool("split"),
     tool("export"),
