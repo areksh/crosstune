@@ -4,7 +4,7 @@
  * in backups). One limiter and one cache serve the whole process.
  */
 
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { createLastfmCache, type CacheFiles } from "../lastfm/cache.js";
@@ -28,7 +28,11 @@ export function fileLastfm(dir?: string): LastfmStore {
   };
 }
 
-/** The cache's shards as files under `<cache folder>/lastfm`, each written by temporary file and rename. */
+/**
+ * The cache's shards as files under `<cache folder>/lastfm`, each written by
+ * temporary file and rename; a shard's stamp is its file's inode, modification time
+ * in nanoseconds and size, which every such write changes.
+ */
 export function fileCacheFiles(dir: string = join(cacheDir(), "lastfm")): CacheFiles {
   const pathOf = (shard: string): string => join(dir, `${shard}.json`);
   return {
@@ -39,6 +43,10 @@ export function fileCacheFiles(dir: string = join(cacheDir(), "lastfm")): CacheF
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
         throw error;
       }
+    },
+    stamp: (shard) => {
+      const stat = statSync(pathOf(shard), { bigint: true, throwIfNoEntry: false });
+      return stat === undefined ? undefined : `${stat.ino}:${stat.mtimeNs}:${stat.size}`;
     },
     write: (shard, text) => {
       mkdirSync(dir, { recursive: true, mode: 0o700 });

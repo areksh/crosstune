@@ -44,6 +44,17 @@ describe("fileCacheFiles", () => {
     files.removeAll();
     expect(readdirSync(dir)).toEqual([]);
   });
+  it("stamps a shard so that any write, by this process or another, changes it", () => {
+    const dir = join(temp(), "lastfm");
+    const files = fileCacheFiles(dir);
+    expect(files.stamp("00")).toBeUndefined();
+    files.write("00", "{}");
+    const first = files.stamp("00");
+    expect(first).toBeDefined();
+    expect(files.stamp("00")).toBe(first);
+    files.write("00", "{}");
+    expect(files.stamp("00")).not.toBe(first);
+  });
 });
 
 describe("lastfmClientFrom", () => {

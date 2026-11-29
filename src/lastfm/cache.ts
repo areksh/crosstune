@@ -3,6 +3,11 @@ import { createHash } from "node:crypto";
 /** Where the cache keeps its shards; the real files are `src/cli/lastfm-store.ts`'s business. */
 export interface CacheFiles {
   read(shard: string): string | undefined;
+  /**
+   * What tells one write of a shard from the next, whoever made it (another
+   * process too); undefined when there is no such shard.
+   */
+  stamp(shard: string): string | undefined;
   write(shard: string, text: string): void;
   removeAll(): void;
 }
@@ -47,7 +52,7 @@ function isLive(entry: Entry, now: number): boolean {
   return now - entry.at < keptFor(entry);
 }
 
-function readShard(files: CacheFiles, name: string): Record<string, Entry> {
+function parseShard(files: CacheFiles, name: string): Record<string, Entry> {
   let text: string | undefined;
   try {
     text = files.read(name);
@@ -64,11 +69,37 @@ function readShard(files: CacheFiles, name: string): Record<string, Entry> {
   }
 }
 
-/** A 30-day cache of Last.fm's answers over injected files; nothing is held in memory between calls. */
+/**
+ * A 30-day cache of Last.fm's answers over injected files. A parsed shard is
+ * kept while its file's stamp is unchanged, so a run that looks up thousands
+ * of keys parses each shard once; a write by anyone, here or in another
+ * process, changes the stamp and the shard is read again.
+ */
 export function createLastfmCache(files: CacheFiles, now: () => number = Date.now): LastfmCache {
+  const parsed = new Map<string, { stamp: string; entries: Record<string, Entry> }>();
+
+  function readShard(name: string): Record<string, Entry> {
+    let stamp: string | undefined;
+    try {
+      stamp = files.stamp(name);
+    } catch {
+      stamp = undefined;
+    }
+    if (stamp === undefined) {
+      parsed.delete(name);
+      return {};
+    }
+    const kept = parsed.get(name);
+    if (kept !== undefined && kept.stamp === stamp) return kept.entries;
+    // Stamped before reading: a write in between leaves an older stamp, so the next lookup reads again.
+    const entries = parseShard(files, name);
+    parsed.set(name, { stamp, entries });
+    return entries;
+  }
+
   return {
     get<T>(key: string): Cached<T> | undefined {
-      const shard = readShard(files, shardOf(key));
+      const shard = readShard(shardOf(key));
       const entry = Object.hasOwn(shard, key) ? shard[key] : undefined;
       if (!entry || typeof entry.at !== "number" || !isLive(entry, now())) return undefined;
       return { value: entry.value as T | null };
@@ -77,13 +108,15 @@ export function createLastfmCache(files: CacheFiles, now: () => number = Date.no
       const name = shardOf(key);
       const t = now();
       const entries: Record<string, Entry> = {};
-      for (const [k, e] of Object.entries(readShard(files, name))) {
+      for (const [k, e] of Object.entries(readShard(name))) {
         if (e && typeof e.at === "number" && isLive(e, t)) entries[k] = e;
       }
       entries[key] = { at: t, value };
+      parsed.delete(name);
       files.write(name, JSON.stringify({ version: 1, entries } satisfies Shard));
     },
     clear(): void {
+      parsed.clear();
       files.removeAll();
     },
   };

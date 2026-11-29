@@ -6,15 +6,21 @@ const DAY = 86_400_000;
 function memoryFiles() {
   const shards = new Map<string, string>();
   let removed = 0;
+  const reads: string[] = [];
   const files: CacheFiles = {
-    read: (s) => shards.get(s),
+    read: (s) => {
+      reads.push(s);
+      return shards.get(s);
+    },
+    // The text itself: it changes whenever anyone (another process too) writes the shard.
+    stamp: (s) => shards.get(s),
     write: (s, text) => void shards.set(s, text),
     removeAll: () => {
       removed++;
       shards.clear();
     },
   };
-  return { files, shards, removed: () => removed };
+  return { files, shards, reads, removed: () => removed };
 }
 
 describe("the Last.fm cache", () => {
@@ -104,6 +110,30 @@ describe("the Last.fm cache", () => {
     cache.clear();
     expect(m.removed()).toBe(1);
     expect(cache.get("k")).toBeUndefined();
+  });
+
+  it("parses a shard once for many lookups while its file is unchanged", () => {
+    const { files, reads } = memoryFiles();
+    const cache = createLastfmCache(files, () => 0);
+    for (let i = 0; i < 500; i++) cache.set(`key ${i}`, i);
+    reads.length = 0;
+    for (let round = 0; round < 3; round++) {
+      for (let i = 0; i < 500; i++) expect(cache.get(`key ${i}`)).toEqual({ value: i });
+    }
+    expect(reads.length).toBeLessThanOrEqual(SHARDS);
+    expect(new Set(reads).size).toBe(reads.length);
+  });
+
+  it("reads a shard again once another process has written it", () => {
+    const { files, shards } = memoryFiles();
+    const mine = createLastfmCache(files, () => 0);
+    const theirs = createLastfmCache(files, () => 0);
+    mine.set("k", 1);
+    expect(mine.get("k")).toEqual({ value: 1 });
+    theirs.set("k", 2);
+    expect(mine.get("k")).toEqual({ value: 2 });
+    shards.clear();
+    expect(mine.get("k")).toBeUndefined();
   });
 
   it("normalises keys", () => {
