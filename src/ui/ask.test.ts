@@ -55,6 +55,9 @@ describe("askSuggestions", () => {
 
   it("offers Split on the open playlist, else on the service's Favourites", () => {
     expect(askSuggestions("split", { ...context, open: techno })[0]).toEqual({ label: "Split", hash: "#/p/71489352/split" });
+    expect(askSuggestions("suggest songs", { ...context, open: techno })[0]).toEqual({ label: "Suggest songs", hash: "#/p/71489352/suggest-songs" });
+    expect(askSuggestions("similar songs", { ...context, open: techno })[0]).toEqual({ label: "Suggest songs", hash: "#/p/71489352/suggest-songs" });
+    expect(askSuggestions("suggest", context).some((s) => s.hash?.endsWith("/suggest-songs"))).toBe(false);
     expect(askSuggestions("split", context)[0]).toEqual({ label: "Split", hash: "#/favourites/qobuz/split" });
   });
 

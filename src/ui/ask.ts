@@ -49,6 +49,11 @@ function onSource(tool: SourceTool, fallback?: NewTool): Destination["route"] {
           : undefined;
 }
 
+/** A tool that works on a playlist only: offered while one is open. */
+function onPlaylist(tool: SourceTool): Destination["route"] {
+  return (context) => (context.open === undefined ? undefined : { kind: "playlist", id: context.open, tool });
+}
+
 /** A tool that works on a service's All playlists only, whatever playlist is open. */
 function onAllPlaylists(tool: SourceTool): Destination["route"] {
   return (context) => (context.service === undefined ? undefined : { kind: "all", service: context.service, tool });
@@ -63,6 +68,7 @@ const DESTINATIONS: Destination[] = [
   { words: ["similar artists", "similar"], label: toolLabel("similar"), route: onSource("similar", "similar") },
   { words: ["combine", "merge"], label: toolLabel("combine"), route: onSource("combine", "combine") },
   { words: ["split"], label: toolLabel("split"), route: onSource("split") },
+  { words: ["suggest songs", "suggest", "similar songs"], label: toolLabel("suggest-songs"), route: onPlaylist("suggest-songs") },
   { words: ["playlist from artists", "artists"], label: toolLabel("artists"), route: () => ({ kind: "new", tool: "artists" }) },
   { words: ["playlist from albums", "albums"], label: toolLabel("albums"), route: () => ({ kind: "new", tool: "albums" }) },
   { words: ["word play", "wordplay"], label: toolLabel("word-play"), route: () => ({ kind: "new", tool: "word-play" }) },

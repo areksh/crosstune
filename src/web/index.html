@@ -1548,6 +1548,60 @@
           <div id="health-body" class="stats-body"></div>
         </section>
 
+        <!-- Suggest songs -->
+        <section id="view-suggest-songs" class="view" hidden>
+          <header class="view-header">
+            <div class="view-title">
+              <h1>Suggest songs</h1>
+              <p class="lede">Songs like the ones in this playlist, from Last.fm. Nothing is added until you choose.</p>
+            </div>
+          </header>
+
+          <p id="suggest-off" class="hint" hidden>Turn on Last.fm in <a href="#/settings">Settings</a> to get suggestions.</p>
+
+          <section id="suggest-form" class="panel" hidden>
+            <div class="split-controls">
+              <label class="field field-inline">
+                <span>How many</span>
+                <input id="suggest-count" type="number" min="1" max="100" value="25" />
+              </label>
+              <label class="field field-inline">
+                <span>Use up to</span>
+                <select id="suggest-cap">
+                  <option value="50">50 songs</option>
+                  <option value="100" selected>100 songs</option>
+                  <option value="250">250 songs</option>
+                  <option value="500">500 songs</option>
+                  <option value="all">all songs</option>
+                </select>
+              </label>
+            </div>
+            <div class="actions">
+              <button id="suggest-run" type="button">Suggest</button>
+              <button id="suggest-stop" type="button" class="secondary" hidden>Stop</button>
+              <button id="suggest-go-on" type="button" class="secondary" hidden>Go on</button>
+            </div>
+            <p id="suggest-estimate" class="hint" hidden></p>
+            <div id="suggest-progress-box" hidden>
+              <progress id="suggest-progress" max="1" value="0"></progress>
+              <p id="suggest-progress-line" class="hint" aria-live="polite"></p>
+            </div>
+            <p id="suggest-error" class="error" hidden></p>
+          </section>
+
+          <section id="suggest-review" class="review" hidden>
+            <p id="suggest-counts" class="hint"></p>
+            <ul id="suggest-list" class="suggest-list"></ul>
+            <div id="suggest-likely"></div>
+            <div class="commit-bar">
+              <p id="suggest-count-line" class="commit-count" aria-live="polite"></p>
+              <button id="suggest-add" type="button">Add ticked songs</button>
+              <p id="suggest-add-error" class="error" hidden></p>
+              <p id="suggest-add-result" class="result" hidden></p>
+            </div>
+          </section>
+        </section>
+
         <!-- Split -->
         <section id="view-split" class="view" hidden>
           <header class="view-header">

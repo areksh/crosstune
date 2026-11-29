@@ -4,7 +4,7 @@ import { newToolView, sourceToolFill, toolLabel, toolsFor } from "./tools.js";
 
 describe("toolsFor", () => {
   it("offers each source its tools", () => {
-    expect(toolsFor("playlist")).toEqual(["repeats", "upgrade", "stats", "export", "similar", "combine", "split"]);
+    expect(toolsFor("playlist")).toEqual(["repeats", "upgrade", "stats", "export", "similar", "combine", "split", "suggest-songs"]);
     expect(toolsFor("favourites")).toEqual(["repeats", "upgrade", "stats", "export", "split"]);
     expect(toolsFor("all")).toEqual(["repeats", "upgrade", "stats", "export", "health"]);
   });
@@ -59,6 +59,12 @@ describe("sourceToolFill", () => {
     expect(sourceToolFill("split", { kind: "favourites" })).toEqual({ view: "split" });
     expect(sourceToolFill("split", { kind: "all" })).toBeUndefined();
     expect(toolLabel("split")).toBe("Split");
+    expect(sourceToolFill("suggest-songs", { kind: "playlist", id: "tidal:x" as PlaylistId })).toEqual({ view: "suggest-songs" });
+    expect(sourceToolFill("suggest-songs", { kind: "favourites" })).toBeUndefined();
+    expect(sourceToolFill("suggest-songs", { kind: "all" })).toBeUndefined();
+    expect(toolLabel("suggest-songs")).toBe("Suggest songs");
+    expect(toolsFor("favourites")).not.toContain("suggest-songs");
+    expect(toolsFor("all")).not.toContain("suggest-songs");
   });
 
   it("offers nothing a source cannot do", () => {

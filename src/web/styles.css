@@ -4154,3 +4154,30 @@ ul.result .is-failed {
   cursor: pointer;
   color: var(--muted);
 }
+
+/* Suggest songs: the list of suggestions. */
+.suggest-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.suggest-row {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 0;
+}
+.suggest-row .cover {
+  width: 44px;
+  height: 44px;
+}
+.suggest-song {
+  display: block;
+}
+.suggest-because {
+  display: block;
+}
+#suggest-progress {
+  width: 100%;
+}

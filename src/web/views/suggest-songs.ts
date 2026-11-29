@@ -1,0 +1,382 @@
+/**
+ * Suggest songs view: songs like the ones in a playlist, from Last.fm.
+ *
+ * The page drives a run in batches so it can show progress and be stopped:
+ * `seeds` chooses the songs to ask about, `ask` warms Last.fm's answers 25 at
+ * a time, `find` ranks them and looks for the next few on the service. Only
+ * the seeds whose ask batch succeeded are passed to find, so a run cut short
+ * (Stop, or a failed batch) ranks from what has come back. The list is
+ * ticked and added with the ordinary commit. The source is the route's (the
+ * tool is hosted) and every request goes to the playlist's own service. DOM
+ * glue; what a run sends next and how it is worded is in src/ui/suggest-songs.ts.
+ */
+
+import type { SeedSong, SongSuggestion } from "../../features/suggest-songs.js";
+import { serviceOf, type PlaylistId, type TrackId } from "../../services/ids.js";
+import { SERVICE_LABELS } from "../../services/names.js";
+import { parseRoute } from "../../ui/routes.js";
+import { songLine } from "../../ui/song-line.js";
+import {
+  afterAdd,
+  afterFind,
+  ASK_BATCH,
+  batches,
+  countsLine,
+  firstRunEstimate,
+  initialTicks,
+  nextFind,
+  progressLine,
+  startFind,
+  type FindState,
+} from "../../ui/suggest-songs.js";
+import { api } from "../api.js";
+import { coverSlot } from "../artwork.js";
+import { el, showError } from "../dom.js";
+import { VIEW_SHOWN } from "../route-state.js";
+import { choiceList } from "../song-choice.js";
+import { lastfmOn } from "./lastfm-settings.js";
+
+interface Row {
+  suggestion: SongSuggestion;
+  item: HTMLLIElement;
+  tick: HTMLInputElement;
+  /** A song picked among the options; null: left out; undefined: the first. */
+  chosen: TrackId | null | undefined;
+}
+
+interface Found {
+  suggestions: SongSuggestion[];
+  missing: number;
+  next: number | null;
+  candidates: number;
+}
+
+/** The playlist the list on show was made for. */
+let listed: PlaylistId | undefined;
+/** Changes whenever a run starts or the page is reset: an older run's answers are dropped. */
+let run = 0;
+let busy = false;
+let stopRequested = false;
+let rows: Row[] = [];
+/** The seeds whose ask batch succeeded: the only ones find is given. */
+let answered: SeedSong[] = [];
+let finding: FindState = startFind(0);
+let asked = 0;
+let known = 0;
+let adding = false;
+
+/** The playlist the route names, with its service; undefined off a Suggest songs route. */
+function chosen(): { playlistId: PlaylistId; service: ReturnType<typeof serviceOf> } | undefined {
+  const route = parseRoute(location.hash);
+  return route.kind === "playlist" && route.tool === "suggest-songs"
+    ? { playlistId: route.id, service: serviceOf(route.id) }
+    : undefined;
+}
+
+/** Wire up the Suggest songs view. Call once on load. */
+export function initSuggestSongsView(): void {
+  el("suggest-run").addEventListener("click", () => void onRun());
+  el("suggest-stop").addEventListener("click", () => {
+    stopRequested = true;
+    el<HTMLButtonElement>("suggest-stop").disabled = true;
+  });
+  el("suggest-go-on").addEventListener("click", () => void onGoOn());
+  el("suggest-add").addEventListener("click", () => void onAdd());
+  window.addEventListener(VIEW_SHOWN, (event) => {
+    if ((event as CustomEvent<string>).detail === "suggest-songs") {
+      void onShown();
+    }
+  });
+}
+
+async function onShown(): Promise<void> {
+  const where = chosen();
+  if (where !== undefined && where.playlistId !== listed) {
+    reset();
+    listed = where.playlistId;
+  }
+  const on = await lastfmOn();
+  el("suggest-off").hidden = on;
+  el("suggest-form").hidden = !on;
+}
+
+/** Forget the list and cancel a run in flight. */
+function reset(): void {
+  run += 1;
+  busy = false;
+  stopRequested = false;
+  rows = [];
+  answered = [];
+  finding = startFind(0);
+  asked = 0;
+  known = 0;
+  el("suggest-list").textContent = "";
+  el("suggest-review").hidden = true;
+  for (const id of ["suggest-estimate", "suggest-error", "suggest-add-error", "suggest-add-result"]) {
+    showError(el(id), undefined);
+  }
+  setRunning(false);
+}
+
+function setRunning(running: boolean): void {
+  busy = running;
+  el<HTMLButtonElement>("suggest-run").disabled = running;
+  el<HTMLButtonElement>("suggest-run").textContent = running ? "Working..." : "Suggest";
+  const stop = el<HTMLButtonElement>("suggest-stop");
+  stop.hidden = !running;
+  stop.disabled = false;
+  el("suggest-progress-box").hidden = !running;
+  el<HTMLButtonElement>("suggest-go-on").hidden = running || nextFind(finding) === undefined || answered.length === 0;
+}
+
+function progress(phase: "ask" | "find", done: number, total: number, service: string): void {
+  const bar = el<HTMLProgressElement>("suggest-progress");
+  bar.max = Math.max(total, 1);
+  bar.value = done;
+  el("suggest-progress-line").textContent = progressLine(phase, done, total, service);
+}
+
+function readCount(): number | undefined {
+  const value = Number(el<HTMLInputElement>("suggest-count").value);
+  return Number.isInteger(value) && value >= 1 && value <= 100 ? value : undefined;
+}
+
+async function onRun(): Promise<void> {
+  const where = chosen();
+  if (where === undefined || busy) {
+    return;
+  }
+  const errorNode = el("suggest-error");
+  const count = readCount();
+  if (count === undefined) {
+    showError(errorNode, "How many must be a whole number from 1 to 100.");
+    return;
+  }
+  reset();
+  listed = where.playlistId;
+  const mine = run;
+  const service = SERVICE_LABELS[where.service];
+  const capValue = el<HTMLSelectElement>("suggest-cap").value;
+  const cap = capValue === "all" ? "all" : Number(capValue);
+  finding = startFind(count);
+  setRunning(true);
+  try {
+    progress("ask", 0, 1, service);
+    const chosenSeeds = await api<{ seeds: SeedSong[]; uncached: number }>(
+      "POST",
+      "/api/suggest-songs/seeds",
+      { playlistId: where.playlistId, cap },
+      where.service,
+    );
+    if (mine !== run) return;
+    const estimate = el("suggest-estimate");
+    showError(
+      estimate,
+      chosenSeeds.uncached > 0
+        ? `Last.fm has not been asked about ${chosenSeeds.uncached} of these songs yet. The first run takes ${firstRunEstimate(chosenSeeds.uncached, count)}; later runs are quicker.`
+        : undefined,
+    );
+    if (chosenSeeds.seeds.length === 0) {
+      showError(errorNode, "There are no songs in this playlist to ask about.");
+      return;
+    }
+    await askAll(chosenSeeds.seeds, where.service, service, mine);
+    if (mine !== run) return;
+    await findMore(where, service, mine);
+  } catch (error) {
+    if (mine === run) showError(errorNode, (error as Error).message);
+  } finally {
+    if (mine === run) {
+      stopRequested = false;
+      finish(service);
+    }
+  }
+}
+
+/** Ask Last.fm batch by batch; a stop or a failed batch ends asking and keeps the seeds answered so far. */
+async function askAll(
+  seeds: readonly SeedSong[],
+  on: ReturnType<typeof serviceOf>,
+  service: string,
+  mine: number,
+): Promise<void> {
+  let done = 0;
+  progress("ask", 0, seeds.length, service);
+  for (const batch of batches(seeds, ASK_BATCH)) {
+    if (stopRequested) return;
+    try {
+      const result = await api<{ answered: number; unknown: number }>("POST", "/api/suggest-songs/ask", { seeds: batch }, on);
+      if (mine !== run) return;
+      answered.push(...batch);
+      asked += batch.length;
+      known += result.answered;
+    } catch (error) {
+      if (mine === run) showError(el("suggest-error"), (error as Error).message);
+      return;
+    }
+    done += batch.length;
+    progress("ask", done, seeds.length, service);
+  }
+}
+
+/** Find from the answered seeds until enough, the ranking is used up, a stop or an error. */
+async function findMore(where: NonNullable<ReturnType<typeof chosen>>, service: string, mine: number): Promise<void> {
+  if (known === 0) return;
+  progress("find", finding.found, finding.want, service);
+  for (let request = nextFind(finding); request !== undefined; request = nextFind(finding)) {
+    if (stopRequested) return;
+    let answer: Found;
+    try {
+      answer = await api<Found>(
+        "POST",
+        "/api/suggest-songs/find",
+        { playlistId: where.playlistId, seeds: answered, ...request },
+        where.service,
+      );
+    } catch (error) {
+      if (mine === run) showError(el("suggest-error"), (error as Error).message);
+      return;
+    }
+    if (mine !== run) return;
+    finding = afterFind(finding, answer);
+    append(answer.suggestions);
+    progress("find", Math.min(finding.found, finding.want), finding.want, service);
+  }
+}
+
+async function onGoOn(): Promise<void> {
+  const where = chosen();
+  if (where === undefined || busy || answered.length === 0) {
+    return;
+  }
+  const mine = run;
+  const service = SERVICE_LABELS[where.service];
+  showError(el("suggest-error"), undefined);
+  stopRequested = false;
+  setRunning(true);
+  try {
+    await findMore(where, service, mine);
+  } finally {
+    if (mine === run) {
+      stopRequested = false;
+      finish(service);
+    }
+  }
+}
+
+/** The run ended, however: show the counts and what may be done next. */
+function finish(service: string): void {
+  setRunning(false);
+  el("suggest-review").hidden = false;
+  el("suggest-counts").textContent = countsLine(asked, known, finding.missing, service);
+  updateAdd();
+}
+
+function append(suggestions: readonly SongSuggestion[]): void {
+  const ticks = initialTicks(suggestions);
+  const list = el("suggest-list");
+  suggestions.forEach((suggestion, index) => {
+    const tick = document.createElement("input");
+    tick.type = "checkbox";
+    tick.checked = ticks[index] ?? false;
+    tick.setAttribute("aria-label", `Add ${songLine(suggestion.track)}`);
+    const text = document.createElement("div");
+    const song = document.createElement("span");
+    song.className = "suggest-song";
+    song.textContent = songLine(suggestion.track);
+    const because = document.createElement("span");
+    because.className = "hint suggest-because";
+    because.textContent = `Because of: ${suggestion.candidate.because
+      .slice(0, 3)
+      .map((seed) => songLine({ title: seed.title, artist: seed.artist }))
+      .join(", ")}`;
+    text.append(song, because);
+    const item = document.createElement("li");
+    item.className = "suggest-row";
+    item.append(tick, coverSlot(suggestion.track.image, suggestion.track.title), text);
+    const row: Row = { suggestion, item, tick, chosen: undefined };
+    if (suggestion.grade === "likely") {
+      const choices = choiceList(
+        [
+          {
+            song: "Which song?",
+            why: "A close match, not certainly the same song.",
+            options: suggestion.options,
+            onChange: (choice) => {
+              row.chosen = choice;
+              if (choice !== undefined) {
+                tick.checked = choice !== null;
+              }
+              updateAdd();
+            },
+          },
+        ],
+        { heading: "", hint: "", leaveOut: "Leave it out" },
+      );
+      choices.querySelectorAll("h3, p").forEach((node) => ((node as HTMLElement).hidden = true));
+      text.appendChild(choices);
+    }
+    tick.addEventListener("change", updateAdd);
+    list.appendChild(item);
+    rows.push(row);
+  });
+}
+
+/** The songs Add would send, as the user has chosen them. */
+function ticked(): { row: Row; id: TrackId }[] {
+  return rows.flatMap((row) =>
+    row.tick.checked && row.chosen !== null ? [{ row, id: row.chosen ?? row.suggestion.track.id }] : [],
+  );
+}
+
+function updateAdd(): void {
+  const n = ticked().length;
+  el("suggest-count-line").textContent = `${n} of ${rows.length} ticked`;
+  el<HTMLButtonElement>("suggest-add").disabled = n === 0 || adding;
+}
+
+async function onAdd(): Promise<void> {
+  const where = chosen();
+  const picked = ticked();
+  if (where === undefined || adding || picked.length === 0) {
+    return;
+  }
+  const errorNode = el("suggest-add-error");
+  const resultNode = el("suggest-add-result");
+  showError(errorNode, undefined);
+  showError(resultNode, undefined);
+  const mine = run;
+  const trackIds = picked.map((song) => song.id);
+  adding = true;
+  const button = el<HTMLButtonElement>("suggest-add");
+  button.disabled = true;
+  button.textContent = "Adding...";
+  try {
+    const result = await api<{ added: TrackId[]; skipped: TrackId[] }>(
+      "POST",
+      "/api/commit",
+      { trackIds, target: { type: "existing", playlistId: where.playlistId }, tool: "suggest-songs" },
+      where.service,
+    );
+    if (mine !== run) return;
+    // Added, or already there: either way the song leaves the list and stays out of a further find.
+    const sent = new Set(picked.map((song) => song.row));
+    rows = rows.filter((row) => !sent.has(row));
+    sent.forEach((row) => row.item.remove());
+    finding = afterAdd(finding, trackIds, sent.size);
+    const n = result.added.length;
+    showError(
+      resultNode,
+      `Added ${n} song${n === 1 ? "" : "s"}.${result.skipped.length > 0 ? ` ${result.skipped.length} already there, skipped.` : ""}`,
+    );
+  } catch (error) {
+    if (mine === run) showError(errorNode, (error as Error).message);
+  } finally {
+    adding = false;
+    button.textContent = "Add ticked songs";
+    if (mine === run) {
+      el<HTMLButtonElement>("suggest-go-on").hidden = busy || nextFind(finding) === undefined || answered.length === 0;
+      updateAdd();
+    }
+  }
+}

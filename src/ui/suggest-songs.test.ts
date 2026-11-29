@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+import {
+  afterAdd,
+  afterFind,
+  batches,
+  countsLine,
+  FIND_BATCH,
+  firstRunEstimate,
+  initialTicks,
+  nextFind,
+  progressLine,
+  startFind,
+} from "./suggest-songs.js";
+
+const found = (...ids: string[]) => ids.map((id) => ({ track: { id } }));
+
+describe("suggest songs on the page", () => {
+  it("cuts into batches", () => {
+    expect(batches([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
+    expect(batches([], 2)).toEqual([]);
+  });
+
+  it("estimates a first run", () => {
+    expect(firstRunEstimate(1000, 25)).toBe("about 4 minutes");
+    expect(firstRunEstimate(0, 25)).toBe("a few seconds");
+    expect(firstRunEstimate(200, 25)).toBe("about a minute");
+  });
+
+  it("words the progress", () => {
+    expect(progressLine("ask", 140, 500, "TIDAL")).toBe("Asking Last.fm about your songs: 140 / 500");
+    expect(progressLine("find", 3, 25, "TIDAL")).toBe("Looking for the songs on TIDAL: 3 / 25");
+  });
+
+  it("ticks exact suggestions and not likely ones", () => {
+    expect(initialTicks([{ grade: "exact" }, { grade: "likely" }])).toEqual([true, false]);
+  });
+
+  it("words the counts, also when Last.fm knew none", () => {
+    expect(countsLine(25, 20, 3, "TIDAL")).toBe("Asked about 25 songs; Last.fm knew 20; 3 not found on TIDAL.");
+    expect(countsLine(1, 0, 0, "Qobuz")).toBe("Asked about 1 song; Last.fm knew 0; 0 not found on Qobuz.");
+  });
+
+  it("asks for what is still wanted, a batch at a time, passing next and the ids shown", () => {
+    let state = startFind(25);
+    expect(nextFind(state)).toEqual({ skip: 0, want: FIND_BATCH, exclude: [] });
+    state = afterFind(state, { suggestions: found("a", "b"), missing: 1, next: 40 });
+    expect(nextFind(state)).toEqual({ skip: 40, want: FIND_BATCH, exclude: ["a", "b"] });
+    state = afterFind(state, { suggestions: found(..."cdefghijklmnopqrst".split("")), missing: 0, next: 90 });
+    // 20 found of 25: five are still wanted.
+    expect(nextFind(state)?.want).toBe(5);
+    expect(state.missing).toBe(1);
+  });
+
+  it("stops when enough are found or the ranking is used up", () => {
+    const enough = afterFind(startFind(2), { suggestions: found("a", "b"), missing: 0, next: 9 });
+    expect(nextFind(enough)).toBeUndefined();
+    const used = afterFind(startFind(25), { suggestions: found("a"), missing: 0, next: null });
+    expect(nextFind(used)).toBeUndefined();
+  });
+
+  it("keeps added songs out of a later find and makes room for more", () => {
+    let state = afterFind(startFind(2), { suggestions: found("a", "b"), missing: 0, next: 5 });
+    state = afterAdd(state, ["a", "c"], 2);
+    expect(nextFind(state)).toEqual({ skip: 5, want: 2, exclude: ["a", "b", "c"] });
+  });
+});

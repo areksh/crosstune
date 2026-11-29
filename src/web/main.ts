@@ -61,6 +61,7 @@ import { initPlaylistsView } from "./views/playlists.js";
 import { initPlaylistView } from "./views/playlist.js";
 import { initSimilarView } from "./views/similar.js";
 import { initSplitView } from "./views/split.js";
+import { initSuggestSongsView } from "./views/suggest-songs.js";
 import { initStatsView } from "./views/stats.js";
 import { initWordPlayView } from "./views/word-play.js";
 import { initUpgradeView } from "./views/upgrade.js";
@@ -78,6 +79,7 @@ const VIEWS = [
   "stats",
   "health",
   "split",
+  "suggest-songs",
   "new-releases",
   "managed",
   "import-export",
@@ -247,6 +249,7 @@ initCombineView();
 initStatsView();
 initHealthView();
 initSplitView();
+initSuggestSongsView();
 initUpgradeView();
 initImportExportView();
 initNewReleasesView();

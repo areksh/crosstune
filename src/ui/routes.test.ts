@@ -57,6 +57,13 @@ describe("tool routes", () => {
     expect(viewOf(parseRoute("#/p/12345/split"))).toBe("split");
   });
 
+  it("reads Suggest songs on a playlist only", () => {
+    expect(parseRoute("#/p/12345/suggest-songs")).toEqual({ kind: "playlist", id: "qobuz:12345", tool: "suggest-songs" });
+    expect(viewOf(parseRoute("#/p/12345/suggest-songs"))).toBe("suggest-songs");
+    expect(parseRoute("#/favourites/spotify/suggest-songs")).toEqual({ kind: "favourites", service: "spotify" });
+    expect(parseRoute("#/all/qobuz/suggest-songs")).toEqual({ kind: "all", service: "qobuz" });
+  });
+
   it("reads new-playlist tools and Jobs", () => {
     expect(parseRoute("#/new/artists")).toEqual({ kind: "new", tool: "artists" });
     expect(parseRoute("#/new/nonsense")).toEqual({ kind: "home" });

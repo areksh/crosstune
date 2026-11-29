@@ -7,7 +7,7 @@
 
 import { serviceOf, shortId, type PlaylistId } from "../services/ids.js";
 
-export const SOURCE_TOOLS = ["repeats", "upgrade", "stats", "export", "similar", "combine", "split", "health"] as const;
+export const SOURCE_TOOLS = ["repeats", "upgrade", "stats", "export", "similar", "combine", "split", "suggest-songs", "health"] as const;
 export type SourceTool = (typeof SOURCE_TOOLS)[number];
 
 export const NEW_TOOLS = ["artists", "albums", "similar", "word-play", "combine", "import"] as const;
@@ -30,6 +30,7 @@ const VIEWS: Record<SourceTool, string> = {
   similar: "similar",
   combine: "combine",
   split: "split",
+  "suggest-songs": "suggest-songs",
   health: "health",
 };
 
@@ -50,6 +51,7 @@ const LABELS: Record<SourceTool | NewTool, string> = {
   similar: "Similar artists",
   combine: "Combine",
   split: "Split",
+  "suggest-songs": "Suggest songs",
   health: "Library health",
   artists: "Playlist from artists",
   albums: "Playlist from albums",
@@ -114,6 +116,7 @@ function playlistFill(tool: SourceTool, id: PlaylistId): Omit<Fill, "view"> | un
     case "combine":
       return { fields: { "combine-source-first": text } };
     case "split":
+    case "suggest-songs":
       // The view reads its source from the route.
       return {};
     case "health":
