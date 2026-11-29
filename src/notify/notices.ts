@@ -26,6 +26,8 @@ export interface JobInfo {
   suggestions: number;
   /** Paused because its playlist was deleted or cannot be read. */
   paused: boolean;
+  /** The last run used the similar artists it already had (kept in its state, so it stands between passes). */
+  similarStale?: true;
 }
 
 export interface PassFacts {
@@ -202,18 +204,18 @@ export function noticesOf(facts: PassFacts): Notice[] {
       failing(id, info.name, info.failures);
     }
   }
-  // A managed playlist that ran on the similar artists it already had. As
-  // above, the error's text is left out.
-  for (const report of facts.jobs.reports) {
-    if (report.result.similarStale === true && facts.jobInfo.get(report.jobId)?.notify !== "off") {
+  // A managed playlist whose last run used the similar artists it already had.
+  // As above, the error's text is left out.
+  for (const [id, info] of facts.jobInfo) {
+    if (info.similarStale === true && info.notify !== "off") {
       notices.push({
-        key: `similar:${report.jobId}`,
+        key: `similar:${id}`,
         kind: "similar",
         event: "failures",
         standing: true,
         urgent: false,
-        text: `${report.name}: similar artists could not be refreshed, so it is using the list it had.`,
-        subject: { id: report.jobId, name: report.name },
+        text: `${info.name}: similar artists could not be refreshed, so it is using the list it had.`,
+        subject: { id, name: info.name },
       });
     }
   }

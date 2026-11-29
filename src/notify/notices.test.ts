@@ -104,9 +104,8 @@ describe("noticesOf", () => {
     expect(noticesOf(facts({ jobInfo: asking("off") }))).toEqual([]);
   });
 
-  it("tells of stale similar artists as a standing notice, without any error text", () => {
-    const r = report("j1", "Discover", { status: "partial", similarStale: true, notes: ["Similar artists could not be refreshed (https://x?api_key=k); kept the previous list."] });
-    const notices = noticesOf(facts({ jobs: ran([r]), jobInfo: new Map([["j1", info("Discover")]]) }));
+  it("tells of stale similar artists as a standing notice, even in a pass that did not run the job", () => {
+    const notices = noticesOf(facts({ jobInfo: new Map([["j1", info("Discover", { similarStale: true })]]) }));
     expect(notices).toEqual([
       {
         key: "similar:j1",
@@ -121,9 +120,8 @@ describe("noticesOf", () => {
   });
 
   it("leaves the stale similar artists notice out for a job with notify off, and keeps it for failures only", () => {
-    const r = report("j1", "Discover", { similarStale: true });
     const keys = (notify: "off" | "failures") =>
-      noticesOf(facts({ jobs: ran([r]), jobInfo: new Map([["j1", info("Discover", { notify })]]) })).map((n) => n.key);
+      noticesOf(facts({ jobInfo: new Map([["j1", info("Discover", { notify, similarStale: true })]]) })).map((n) => n.key);
     expect(keys("off")).toEqual([]);
     expect(keys("failures")).toEqual(["similar:j1"]);
   });

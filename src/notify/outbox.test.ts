@@ -124,6 +124,21 @@ describe("toSend", () => {
   });
 });
 
+describe("toSend, stale similar artists", () => {
+  const similar = notice({ key: "similar:j1", kind: "similar", event: "failures", standing: true, subject: { id: "j1", name: "Discover" } });
+
+  it("sends it once, holds it back on the next pass, and forgets it after a successful refresh", () => {
+    const first = toSend([similar], on, { sent: {} }, at(0), none, known);
+    expect(first.send).toEqual([similar]);
+    const second = toSend([similar], on, first.state, at(1), none, known);
+    expect(second.send).toEqual([]);
+    expect(second.state.sent["similar:j1"]).toBeDefined();
+    const cleared = toSend([], on, second.state, at(2), none, known);
+    expect(cleared.send).toEqual([]);
+    expect(cleared.state.sent).toEqual({});
+  });
+});
+
 describe("afterFailure", () => {
   const conflict = notice({ key: "conflict:l1", kind: "conflict", event: "conflicts", standing: true, urgent: true, subject: { id: "l1", name: "Mix" } });
 

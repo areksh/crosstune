@@ -50,6 +50,9 @@ export function passFacts(
         info.failures = state.consecutiveFailures;
         info.suggestions = state.suggestions.length;
         info.paused = state.paused?.reason === "playlist-deleted";
+        if (state.lastResult?.similarStale === true) {
+          info.similarStale = true;
+        }
       } catch {
         // An unreadable state counts as nothing to tell.
       }
