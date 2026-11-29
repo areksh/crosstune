@@ -124,7 +124,15 @@ export async function suggestSongsRoutes(req: ApiRequest, deps: ApiDeps): Promis
     checkAllOn(service, [playlistId]);
     const playlist = await service.getPlaylistTracks(playlistId);
     const answers = await askSeeds(client, seeds.value);
-    const candidates = rankCandidates(answers, playlist, filter.value);
+    // Ranked as the run's first find ranked it: the songs this run suggested (and
+    // the user then added) count as not yet held, so `skip` still points at the
+    // same place. They stay out of the batch through `exclude` and the playlist.
+    const excluded = new Set<string>(exclude);
+    const candidates = rankCandidates(
+      answers,
+      playlist.filter((track) => !excluded.has(track.id)),
+      filter.value,
+    );
     const found = await findSuggestions(service, candidates.slice(skip.value), {
       playlist,
       filter: filter.value,

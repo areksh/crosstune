@@ -121,6 +121,21 @@ describe("suggest songs routes", () => {
     expect((await call("find", findBody({ ignoreNever: "yes" })))?.status).toBe(400);
   });
 
+  it("keeps its place in the ranking after the run's songs are added to the playlist", async () => {
+    const { call, service } = setup({ similar: sim(["A1", "B22", "C333", "D4444", "E55555", "F666666"]) });
+    const playlist = [...held];
+    service.getPlaylistTracks.mockImplementation(async () => [...playlist]);
+    type Found = { suggestions: { track: Track }[]; next: number };
+    const first = (await call("find", findBody()))?.body as Found;
+    expect(first.suggestions.map((s) => s.track.title)).toEqual(["A1", "B22"]);
+    const added = first.suggestions.map((s) => s.track);
+    playlist.push(...added);
+    const exclude = added.map((track) => track.id);
+    const then = (await call("find", findBody({ skip: first.next, exclude })))?.body as Found;
+    expect(then.suggestions.map((s) => s.track.title)).toEqual(["C333", "D4444"]);
+    expect(then.next).toBe(4);
+  });
+
   it("passes exclude through", async () => {
     const { call } = setup({ similar: sim(["A1"]) });
     const res = await call("find", findBody({ exclude: [tid(102)] }));

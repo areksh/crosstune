@@ -403,11 +403,13 @@ async function onAdd(): Promise<void> {
       where.service,
     );
     if (mine !== run) return;
-    // Added, or already there: either way the song leaves the list and stays out of a further find.
+    // Added, or already there: either way the song leaves the list and stays out of a further find
+    // (the playlist holds it). Only the added ones join `exclude`: a later find ranks without them,
+    // as the run's first find did, and one already there before the run must stay held.
     const sent = new Set(picked.map((song) => song.row));
     rows = rows.filter((row) => !sent.has(row));
     sent.forEach((row) => row.item.remove());
-    finding = afterAdd(finding, trackIds, sent.size);
+    finding = afterAdd(finding, result.added, sent.size);
     const n = result.added.length;
     showError(
       resultNode,
