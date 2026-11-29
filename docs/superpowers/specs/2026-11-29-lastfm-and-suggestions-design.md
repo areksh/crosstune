@@ -129,6 +129,23 @@ over a Last.fm web sign-in, which is only needed to write (love, scrobble).
   are not retried. Errors map to a `LastfmError` with a kind (`bad-key`,
   `no-user`, `not-found`, `rate-limited`, `unavailable`), which the router maps
   like `ServiceError` (4xx for the user's to fix, 502 for Last.fm's).
+- **Cache** (the user's decision: answers are remembered). Similar songs and
+  similar artists change slowly, so the client keeps each `track.getSimilar` and
+  `artist.getSimilar` answer for **30 days**, and a "Last.fm does not know this"
+  answer for 7 days. A cached answer is read before the limiter, so it costs no
+  request and no wait. Keyed by method and the normalised request (artist and
+  title lower-cased and trimmed; the request, not Last.fm's autocorrected
+  answer). Where it lives (my call): `$XDG_CACHE_HOME/crosstune/lastfm/`
+  (default `~/.cache/crosstune/lastfm/`), not the config folder: it is
+  disposable and should not be in backups. Split into a fixed number of files
+  by a hash of the key, so one write never rewrites everything; each file is
+  written atomically (write then rename), expired entries are dropped when a
+  file is written, and a file that cannot be read is treated as empty and
+  replaced. The server and a scheduled pass may write at once: the worst case
+  is a lost entry, never a broken file. The cache is pure data in a small
+  store module with the file glue injected, so it is tested without a disk.
+  **Clear Last.fm cache** in Settings and `settings lastfm --clear-cache`
+  empty it; **Turn off** empties it too.
 - **Settings:** a `lastfm` key in `settings.json`:
   `{ username: string, apiKey: string } | absent`. Absent means off, and
   nothing calls Last.fm. Its public view masks the key (last four characters).
@@ -140,7 +157,8 @@ over a Last.fm web sign-in, which is only needed to write (love, scrobble).
   injected-probe pattern of `doctor.ts`.
 - **ADR-0021** records: Last.fm as a non-service source; read-only with an API
   key rather than a sign-in; what is sent (artist and song names, the
-  username) and only when on; the pacing.
+  username) and only when on; the pacing; the on-disk cache and why it is
+  under the cache folder rather than the config folder.
 
 ### 2. Where similar artists come from
 
@@ -190,11 +208,17 @@ the never-list and a count. The service is the playlist's own, taken from the
 tag of its id (`serviceOf`), never from the page's `X-Music-Service` header:
 
 1. **Seeds:** the playlist's songs, one per song signature (`trackSignature`),
-   at most 100; a longer playlist gives 100 spread evenly across it, so a
-   suggestion reflects the whole playlist, not its first part.
+   up to a cap **the user sets** (the user's decision): 50, 100, 250, 500 or
+   **all songs**, default 100 (my call: about 25 seconds the first time at
+   Last.fm's pace, near-instant once cached). Under a cap, a longer playlist
+   gives that many spread evenly across it, so a suggestion reflects the whole
+   playlist, not its first part. The form says roughly how long a first run
+   takes for the choice made ("about 4 minutes the first time" for 1,000
+   uncached songs), counting cached seeds as free.
 2. **Ask:** `similarTracks(artist, title, 30)` per seed, through
-   `mapWithConcurrency` (the limiter sets the real pace). A seed Last.fm does
-   not know is counted, not an error.
+   `mapWithConcurrency` (the limiter sets the real pace; the cache answers
+   most of a repeat run). A seed Last.fm does not know is counted, not an
+   error.
 3. **Rank:** pool the candidates by a normalised artist + title key. A
    candidate's score is the sum of its `match` over the seeds that named it;
    ties go to the one more seeds named, then to the stronger single match.
@@ -242,22 +266,45 @@ line naming one to three of the playlist's songs, the grade (likely ones show
 their options to pick from, as transfer's review does), and a tick. Exact
 matches ticked by default; likely ones unticked. **Add ticked songs**. When
 Last.fm is off, the view says so and links to Settings, and asks nothing.
-Routes: `POST /api/playlists/:id/suggest-songs` (resolve, body `{ count }`) and
-the existing add route for the commit, or a `suggest-songs/apply` route if the
-add needs the journal entry labelled differently (builder's call).
+The form has the count and the "use up to N of the playlist's songs" choice.
 
-**CLI:** `suggest-songs <playlist> [--count N] [--apply]`: prints the ranked list with
-grades and "because of"; `--apply` adds the exact ones (likely ones are listed
-and not written, as the CLI does elsewhere without review).
+**Progress** (the user's decision: a progress bar). The router stays a pure
+request -> response function, with no streaming and no work held on the
+server between requests: the page drives the work in batches, as the Similar
+artists view already does (`fetchTracksInBatches`, `src/web/views/similar.ts`),
+and shows a `<progress>` bar with a line saying what it is on: "Asking Last.fm
+about your songs: 140 / 500", then "Finding them on TIDAL: 12 / 25". Each
+request is kept short (about 25 Last.fm requests, or about 10 searches), so a
+batch never runs into a time-out and the bar moves steadily. A **Stop** button
+ends the asking early and goes on to rank and find from what has come back
+(my call: with no cap a run can be long, and a partial answer is still
+useful). The batching protocol is the builder's (one way: a first request
+returns the chosen seeds; "ask" requests warm the cache batch by batch; "find"
+requests re-rank from the cache, which is then all hits, and find the next
+few). The pure feature exposes the steps separately (choose seeds, ask, rank,
+find) so both the page's batches and the CLI's single run compose them.
+
+Routes under `/api/playlists/:id/suggest-songs/...` for those steps, and the
+existing add route for the commit, or a `suggest-songs/apply` route if the add
+needs the journal entry labelled differently (builder's call).
+
+**CLI:** `suggest-songs <playlist> [--count N] [--from-songs N|all] [--apply]`:
+progress on stderr as other commands log it ("Asking Last.fm 140/500"); prints
+the ranked list with grades and "because of"; `--apply` adds the exact ones
+(likely ones are listed and not written, as the CLI does elsewhere without
+review).
 
 ### Tests
 
 The Last.fm parsers against recorded-shape replies (one-item objects, string
 numbers, error bodies); the client with a fake `fetch` (pacing, retries, error
-kinds, the key never in a thrown message); the similar-source wrapper with
+kinds, the key never in a thrown message); the cache store (hits skip the
+limiter, the 30- and 7-day expiries, a broken file read as empty, clearing);
+the similar-source wrapper with
 stubbed services and a stubbed Last.fm (exact-name rule, `"service"` being
 today's behaviour, failures not falling back); `suggest-songs` with stubs
-(seeding and spreading, ranking and ties, leaving out playlist songs and the
+(seeding, spreading and the cap including all songs, a stopped ask ranked
+from what came back, ranking and ties, leaving out playlist songs and the
 never-list, grading, dropping post-find duplicates); settings reading and the
 masked view; `args.ts` for the new flags; router validation. No live calls in
 the suite; a live check with the `run-crosstune` skill against a scratch
@@ -266,8 +313,8 @@ playlist "... (delete me)".
 ## Left to the builder
 
 - Whether the limiter lives in the client or a shared helper.
-- Whether results of `track.getSimilar` are cached for the length of one run
-  only (assumed) or on disk; on-disk caching is not required.
+- The number of cache files and the hash; the batch sizes; the batching
+  protocol between page and server (within the constraints above).
 - The exact wording, layout and the commit route (see above).
 - README and CHANGELOG entries; the CLAUDE.md architecture line for
   `src/lastfm/`.
