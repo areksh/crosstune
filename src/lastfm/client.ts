@@ -31,10 +31,14 @@ export interface LastfmClientOptions {
   limiter: Limiter;
   cache?: LastfmCache;
   sleep?: (ms: number) => Promise<void>;
+  /** How long one request may take; {@link REQUEST_TIMEOUT_MS} unless a test says otherwise. */
+  timeoutMs?: number;
 }
 
 const ENDPOINT = "https://ws.audioscrobbler.com/2.0/";
 const RETRY_WAITS_MS = [1000, 2000, 4000];
+/** A request that has not answered by then is given up as unavailable (and retried). */
+export const REQUEST_TIMEOUT_MS = 10_000;
 /** A stored answer is the full list; callers ask for this many and slice. */
 const FULL = 30;
 
@@ -43,6 +47,7 @@ const realSleep = (ms: number): Promise<void> => new Promise((resolve) => setTim
 export function createLastfmClient(options: LastfmClientOptions): LastfmClient {
   const { apiKey, username, limiter, cache } = options;
   const sleep = options.sleep ?? realSleep;
+  const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
 
   async function requestOnce(params: Record<string, string>): Promise<Record<string, unknown>> {
     await limiter.take();
@@ -51,7 +56,10 @@ export function createLastfmClient(options: LastfmClientOptions): LastfmClient {
     let status: number;
     let body: unknown;
     try {
-      const res = await options.fetch(url.toString(), { headers: { "User-Agent": "crosstune" } });
+      const res = await options.fetch(url.toString(), {
+        headers: { "User-Agent": "crosstune" },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
       status = res.status;
       body = await res.json().catch(() => undefined);
     } catch {
@@ -74,13 +82,17 @@ export function createLastfmClient(options: LastfmClientOptions): LastfmClient {
     }
   }
 
-  function cached<T>(key: string): { value: T | null } | undefined {
+  /** A stored list, or null for "Last.fm does not know it"; anything else is a miss. */
+  function cached<T>(key: string): { value: T[] | null } | undefined {
     if (!cache) return undefined;
+    let hit: { value: unknown } | undefined;
     try {
-      return cache.get<T>(key);
+      hit = cache.get<unknown>(key);
     } catch {
       return undefined; // the cache is disposable
     }
+    if (hit === undefined || (hit.value !== null && !Array.isArray(hit.value))) return undefined;
+    return hit as { value: T[] | null };
   }
 
   function remember(key: string, value: unknown): void {
@@ -93,7 +105,7 @@ export function createLastfmClient(options: LastfmClientOptions): LastfmClient {
   }
 
   async function lookup<T>(key: string, params: Record<string, string>, parse: (b: Record<string, unknown>) => T[], limit: number): Promise<T[] | undefined> {
-    const hit = cached<T[]>(key);
+    const hit = cached<T>(key);
     if (hit) return hit.value === null ? undefined : hit.value.slice(0, limit);
     let all: T[];
     try {

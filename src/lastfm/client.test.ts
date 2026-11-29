@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { LastfmCache } from "./cache.js";
+import { cacheKey, type LastfmCache } from "./cache.js";
 import { createLastfmClient, type LastfmClientOptions } from "./client.js";
 import type { LastfmError } from "./parse.js";
 
@@ -113,6 +113,27 @@ describe("createLastfmClient", () => {
   it("hasTracks is false without a cache", () => {
     const { client } = setup([{ body: tracksBody }], { cache: undefined });
     expect(client.hasTracks("a", "b")).toBe(false);
+  });
+  it("gives up on a request that does not answer in time, as unavailable", async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    const { options } = setup([{ body: {} }]);
+    const hanging = (async (_u: unknown, init?: { signal?: AbortSignal }) => {
+      signals.push(init?.signal);
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      });
+    }) as unknown as typeof fetch;
+    const client = createLastfmClient({ ...options, fetch: hanging, timeoutMs: 5 });
+    await expect(client.similarTracks("a", "b", 30)).rejects.toMatchObject({ kind: "unavailable" });
+    expect(signals).toHaveLength(4);
+    expect(signals.every((signal) => signal instanceof AbortSignal)).toBe(true);
+  });
+  it("takes a cached value of the wrong shape as a miss", async () => {
+    const { client, calls, options } = setup([{ body: tracksBody }]);
+    options.cache!.set(cacheKey("track.getsimilar", "a", "b"), { not: "a list" });
+    expect(client.hasTracks("a", "b")).toBe(false);
+    expect(await client.similarTracks("a", "b", 30)).toHaveLength(2);
+    expect(calls).toHaveLength(1);
   });
   it("goes on when the cache throws", async () => {
     const broken: LastfmCache = { get: () => { throw new Error("disk"); }, set: () => { throw new Error("disk"); }, clear: () => {} };
