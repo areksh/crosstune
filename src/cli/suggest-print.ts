@@ -5,12 +5,24 @@
 
 import type { SongSuggestion } from "../features/suggest-songs.js";
 
-/** `3. Title -- Artist  [exact]  because of: Song, Song` (the song only, when nothing is known). */
+/** How many of the seeds that named a song a line shows. */
+const BECAUSE_SHOWN = 3;
+
+/**
+ * `3. Roads (Live) -- Portishead  [likely]  because of: Teardrop – Massive
+ * Attack, Angel – Massive Attack, Unfinished Sympathy – Massive Attack and 2
+ * more`: the found track with its version, then up to three of the seeds that
+ * named it (nothing, when none is known).
+ */
 export function suggestionLine(index: number, suggestion: SongSuggestion): string {
   const { track, grade, candidate } = suggestion;
+  const title = track.version === undefined ? track.title : `${track.title} (${track.version})`;
   const artist = track.artist ?? candidate.artist;
-  const because = candidate.because.length > 0 ? `  because of: ${candidate.because.join(", ")}` : "";
-  return `${index}. ${track.title} -- ${artist}  [${grade}]${because}`;
+  const seeds = candidate.because.slice(0, BECAUSE_SHOWN).map((seed) => `${seed.title} – ${seed.artist}`);
+  const more = candidate.because.length - seeds.length;
+  const because =
+    seeds.length === 0 ? "" : `  because of: ${seeds.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+  return `${index}. ${title} -- ${artist}  [${grade}]${because}`;
 }
 
 /**
