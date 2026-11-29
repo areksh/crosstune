@@ -11,8 +11,10 @@ import type { LastfmSimilar } from "../lastfm/client.js";
 import type { SimilarFrom } from "../settings/model.js";
 import { labelOf, ServiceError } from "./errors.js";
 import { mapWithConcurrency } from "../features/concurrency.js";
-import { onlyNamed } from "./gap-filler.js";
+import type { MatchMemory } from "../features/match.js";
+import { fillGaps, onlyNamed } from "./gap-filler.js";
 import type { ArtistId } from "./ids.js";
+import type { ServiceName } from "./names.js";
 import type { Artist } from "./model.js";
 import type { Capabilities, MusicService } from "./service.js";
 
@@ -127,6 +129,42 @@ export function similarVia(
         return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
       },
     });
+  };
+}
+
+export interface SimilarLayers {
+  /** A newly connected service, gap-filled and under the saved default: what the hub holds (before recording). */
+  wrap(service: MusicService): MusicService;
+  /** A request's own choice of source over a page's service: see {@link similarVia}. */
+  similarVia: (service: MusicService, from: SimilarFrom) => MusicService;
+}
+
+/**
+ * The layers each connected service is wrapped in for similar artists, as the
+ * connections build them. Below: the service with its gaps filled from the
+ * other connected services as they are below the saved default (so a
+ * gap-filled service's own answer, and a request's choice, never turn into
+ * the saved default's). Above: the saved default, read on every call.
+ */
+export function similarLayers(options: {
+  connected: () => readonly ServiceName[];
+  savedFrom: () => SimilarFrom;
+  lastfm: () => LastfmSimilar | undefined;
+  matches: MatchMemory;
+}): SimilarLayers {
+  /** Each service with its gaps filled, below the saved similar-artist source. */
+  const inner = new Map<ServiceName, MusicService>();
+  const sources: SimilarSources = {
+    donors: () => options.connected().flatMap((name) => inner.get(name) ?? []),
+    lastfm: options.lastfm,
+  };
+  return {
+    wrap(service) {
+      const filled = fillGaps(service, sources.donors, options.matches);
+      inner.set(service.name, filled);
+      return withSimilarSource(filled, options.savedFrom, sources);
+    },
+    similarVia: similarVia((page) => inner.get(page.name) ?? page, sources),
   };
 }
 

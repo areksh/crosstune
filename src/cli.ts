@@ -578,8 +578,7 @@ import { commitTransfer, resolveTransfer } from "./features/transfer.js";
 import { homeService, jobServices } from "./jobs/model.js";
 import { unflag } from "./jobs/stores.js";
 import { labelOf, ServiceError } from "./services/errors.js";
-import { fillGaps } from "./services/gap-filler.js";
-import { readableSimilarFrom, similarVia, withSimilarSource, type SimilarSources } from "./services/similar-source.js";
+import { readableSimilarFrom, similarLayers, withSimilarSource } from "./services/similar-source.js";
 import type { LastfmClient } from "./lastfm/client.js";
 import { ServiceHub } from "./services/hub.js";
 import { isServiceName, SERVICE_LABELS, SERVICES, type ServiceName } from "./services/names.js";
@@ -1088,34 +1087,24 @@ function lastfmOfProcess(): () => LastfmClient | undefined {
   return processLastfm;
 }
 
-/**
- * Where similar artists can be taken from: the connected services below the
- * saved-default wrapper (so a request's own choice is never overridden by it),
- * and Last.fm when it is on.
- */
-function similarSources(inner: ReadonlyMap<ServiceName, MusicService>, hub: ServiceHub): SimilarSources {
-  return { donors: () => hub.connected().flatMap((name) => inner.get(name) ?? []), lastfm: () => lastfmOfProcess()() };
-}
-
 function openConnections(journal: Journal): Connections {
   const hub = new ServiceHub();
   const store = fileAccountStore();
   const matches = fileMatches();
-  /** Each service with its gaps filled, below the saved similar-artist source. */
-  const inner = new Map<ServiceName, MusicService>();
-  const sources = similarSources(inner, hub);
-  // Read wherever a capability is read: a bad settings file must not break a write or a job.
-  const savedFrom = readableSimilarFrom(() => fileSettings().read().settings.defaults.similarFrom, (message) => logger.warn(message));
+  // Gaps filled from the other connected services, below the saved similar-artist source; the saved
+  // one is read wherever a capability is read: a bad settings file must not break a write or a job.
+  const layers = similarLayers({
+    connected: () => hub.connected(),
+    savedFrom: readableSimilarFrom(() => fileSettings().read().settings.defaults.similarFrom, (message) => logger.warn(message)),
+    lastfm: () => lastfmOfProcess()(),
+    matches,
+  });
   const accounts = new Accounts({
     hub,
     store,
     connectors: connectors(store),
     // What a service cannot say is asked of the others; every write is recorded.
-    wrap: (service) => {
-      const filled = fillGaps(service, () => hub.connected().map((name) => hub.service(name)), matches);
-      inner.set(service.name, filled);
-      return recordingClient<MusicService>(withSimilarSource(filled, savedFrom, sources), journal);
-    },
+    wrap: (service) => recordingClient<MusicService>(layers.wrap(service), journal),
     onChange: (service) => {
       // A service that works again lets the jobs it stopped run.
       if (hub.connected().includes(service)) {
@@ -1136,7 +1125,7 @@ function openConnections(journal: Journal): Connections {
     // Two sign-ins started together both come back here.
     stillNeeded: () => SERVICES.some((service) => accounts.waiting(service)),
   });
-  return { hub, accounts, listener, similarVia: similarVia((page) => inner.get(page.name) ?? page, sources) };
+  return { hub, accounts, listener, similarVia: layers.similarVia };
 }
 
 /** How each service is signed in to, over the real stores. */

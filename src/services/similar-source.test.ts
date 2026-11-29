@@ -6,7 +6,7 @@ import type { SimilarFrom } from "../settings/model.js";
 import { tagId, type ArtistId, type ServiceName } from "./ids.js";
 import type { Artist } from "./model.js";
 import { CAN, cannot, type MusicService } from "./service.js";
-import { readableSimilarFrom, SIMILAR_NAMES_MAX, similarVia, withSimilarSource } from "./similar-source.js";
+import { readableSimilarFrom, SIMILAR_NAMES_MAX, similarLayers, similarVia, withSimilarSource } from "./similar-source.js";
 
 const artist = (service: ServiceName, n: number, name: string): Artist => ({ id: tagId<ArtistId>(service, n), name });
 
@@ -174,6 +174,76 @@ describe("similarVia over a saved-default wrapper", () => {
     expect(via(page, "service").capabilities.similarArtists).toEqual(inner.capabilities.similarArtists);
     expect(via(page, "tidal").name).toBe("qobuz");
   });
+});
+
+describe("similarLayers, as the connections wrap each service", () => {
+  /** Qobuz and a gap-filled Spotify, both connected, under a saved default; Last.fm on or off. */
+  function connections(saved: SimilarFrom, lastfmOn: boolean) {
+    const names = ["Massive Attack", "Portishead", "From Last.fm"];
+    const known = (service: ServiceName) => names.map((name, n) => artist(service, n + 1, name));
+    const qobuz = stub("qobuz", known("qobuz"), [artist("qobuz", 2, "Portishead")]);
+    const spotify = stub("spotify", known("spotify"));
+    const lastfm = lastfmStub();
+    lastfm.similarArtists.mockResolvedValue([{ name: "From Last.fm", match: 1 }]);
+    const layers = similarLayers({
+      connected: () => ["qobuz", "spotify"],
+      savedFrom: () => saved,
+      lastfm: () => (lastfmOn ? lastfm : undefined),
+      matches: { get: () => undefined, set: () => {} } as never,
+    });
+    // What the hub holds (the recording wrapper on top only records writes).
+    const hub = { qobuz: layers.wrap(qobuz), spotify: layers.wrap(spotify) };
+    /** Who answered a similar-artist question: Qobuz itself, Last.fm, or the error. */
+    const who = async (ask: () => Promise<Artist[]>): Promise<string> => {
+      vi.mocked(qobuz.getSimilarArtists).mockClear();
+      lastfm.similarArtists.mockClear();
+      try {
+        await ask();
+      } catch (error) {
+        return (error as Error).message;
+      }
+      const asked = [
+        ...(vi.mocked(qobuz.getSimilarArtists).mock.calls.length > 0 ? ["qobuz"] : []),
+        ...(lastfm.similarArtists.mock.calls.length > 0 ? ["lastfm"] : []),
+      ];
+      return asked.join("+");
+    };
+    return { hub, layers, who };
+  }
+
+  const savedDefaults: [SimilarFrom, boolean][] = [
+    ["service", true],
+    ["qobuz", true],
+    ["tidal", true],
+    ["lastfm", true],
+    ["lastfm", false],
+  ];
+  const spotifySeed = tagId<ArtistId>("spotify", 1);
+  const OFF = "Last.fm is off. Turn it on in Settings to take similar artists from it.";
+  const NO_TIDAL = "Connect TIDAL to take similar artists from it.";
+
+  for (const [saved, lastfmOn] of savedDefaults) {
+    const label = `saved ${saved}${saved === "lastfm" ? (lastfmOn ? " (on)" : " (off)") : ""}`;
+
+    it(`${label}: a request's own source answers on Spotify and Qobuz pages`, async () => {
+      const { hub, layers, who } = connections(saved, lastfmOn);
+      const asked = (page: MusicService, seedId: ArtistId, from: SimilarFrom) =>
+        who(() => layers.similarVia(page, from).getSimilarArtists(seedId, 5));
+      for (const [page, seedId] of [[hub.spotify, spotifySeed], [hub.qobuz, seed]] as const) {
+        expect(await asked(page, seedId, "service")).toBe("qobuz");
+        expect(await asked(page, seedId, "qobuz")).toBe("qobuz");
+        expect(await asked(page, seedId, "tidal")).toBe(NO_TIDAL);
+        expect(await asked(page, seedId, "lastfm")).toBe(lastfmOn ? "lastfm" : OFF);
+      }
+    });
+
+    it(`${label}: the saved default answers where no request chooses (a job)`, async () => {
+      const { hub, who } = connections(saved, lastfmOn);
+      const expected = saved === "tidal" ? NO_TIDAL : saved === "lastfm" ? (lastfmOn ? "lastfm" : OFF) : "qobuz";
+      expect(await who(() => hub.spotify.getSimilarArtists(spotifySeed, 5))).toBe(expected);
+      expect(await who(() => hub.qobuz.getSimilarArtists(seed, 5))).toBe(expected);
+    });
+  }
 });
 
 describe("readableSimilarFrom", () => {
