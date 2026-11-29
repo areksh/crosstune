@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A saved default for where similar artists come from** (`settings default
+  similar-from service|qobuz|tidal|lastfm`, and a select in Settings). It starts
+  as `service`, as before; the tools that use it follow.
 - **Last.fm, read-only.** Give crosstune a Last.fm username and API key
   (`settings lastfm <username> <api-key>`, or the settings API) and it can read
   Last.fm's similar artists and songs. The pair is checked before it is saved,

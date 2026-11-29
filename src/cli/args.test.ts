@@ -1581,6 +1581,7 @@ describe("parseSettingsArgs", () => {
     [["default", "fit", "none"], { action: "default", change: { fitMinutes: null } }],
     [["default", "service", "tidal"], { action: "default", change: { service: "tidal" } }],
     [["default", "service", "none"], { action: "default", change: { service: null } }],
+    [["default", "similar-from", "lastfm"], { action: "default", change: { similarFrom: "lastfm" } }],
     [["lastfm"], { action: "lastfm-show" }],
     [["lastfm", "rj", "a".repeat(32)], { action: "lastfm-set", username: "rj", apiKey: "a".repeat(32) }],
     [["lastfm", "off"], { action: "lastfm-off" }],
@@ -1611,6 +1612,7 @@ describe("parseSettingsArgs", () => {
     [["default", "fit", "abc"], /from 1 to 1440, or none/],
     [["default", "service", "napster"], /settings default service needs one of: qobuz, tidal, spotify, or none/],
     [["default", "service"], /settings default service needs one of: qobuz, tidal, spotify, or none/],
+    [["default", "similar-from", "deezer"], /settings default similar-from needs one of: service, qobuz, tidal, lastfm/],
     [["default", "fit", "60", "extra"], /from 1 to 1440, or none/],
   ])("parseSettingsArgs(%j) throws", (argv, message) => expect(() => parseSettingsArgs(argv)).toThrow(message));
 });

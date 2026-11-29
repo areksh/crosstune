@@ -192,10 +192,10 @@ describe("defaults", () => {
   it("an old file reads as NO_DEFAULTS with no problem", () => {
     expect(readSettings({ version: 1, never: {}, offerNeverAfterRemove: true }).settings.defaults).toEqual(NO_DEFAULTS);
     expect(readSettings({ version: 1 }).problems).toEqual([]);
-    expect(NO_DEFAULTS).toEqual({ keep: [], publicPlaylists: false, fitMinutes: null, service: null });
+    expect(NO_DEFAULTS).toEqual({ keep: [], publicPlaylists: false, fitMinutes: null, service: null, similarFrom: "service" });
   });
   it("reads good stored defaults", () => {
-    const stored = { keep: ["first-added", "highest-quality"], publicPlaylists: true, fitMinutes: 60, service: "tidal" };
+    const stored = { keep: ["first-added", "highest-quality"], publicPlaylists: true, fitMinutes: 60, service: "tidal", similarFrom: "lastfm" };
     expect(readSettings({ defaults: stored })).toEqual({ settings: { ...DEFAULT_SETTINGS, defaults: stored }, problems: [] });
   });
   it("drops each invalid value with a problem and keeps the others", () => {
@@ -206,7 +206,7 @@ describe("defaults", () => {
     expect(problems).toHaveLength(4);
     expect(problems[0]).toMatch(/^defaults\.keep: /);
     const mixed = readSettings({ defaults: { keep: ["newest"], publicPlaylists: true, fitMinutes: 1.5, service: "spotify" } });
-    expect(mixed.settings.defaults).toEqual({ keep: ["newest"], publicPlaylists: true, fitMinutes: null, service: "spotify" });
+    expect(mixed.settings.defaults).toEqual({ keep: ["newest"], publicPlaylists: true, fitMinutes: null, service: "spotify", similarFrom: "service" });
     expect(mixed.problems).toHaveLength(1);
   });
   it("drops a keep of three or a repeat, and a defaults that is not an object", () => {
@@ -232,18 +232,29 @@ describe("defaults", () => {
   const current: Settings = {
     ...DEFAULT_SETTINGS,
     never: { artists: ["A"], tracks: [], albums: [] },
-    defaults: { keep: ["newest"], publicPlaylists: true, fitMinutes: 60, service: "qobuz" },
+    defaults: { keep: ["newest"], publicPlaylists: true, fitMinutes: 60, service: "qobuz", similarFrom: "service" },
   };
   it("merges only the keys given, leaving the never-list and the other defaults", () => {
     const next = changeSettings(current, { defaults: { fitMinutes: 90 } });
-    expect(next.defaults).toEqual({ keep: ["newest"], publicPlaylists: true, fitMinutes: 90, service: "qobuz" });
+    expect(next.defaults).toEqual({ keep: ["newest"], publicPlaylists: true, fitMinutes: 90, service: "qobuz", similarFrom: "service" });
     expect(next.never).toEqual(current.never);
     expect(changeSettings(current, { defaults: { keep: ["oldest", "last-added"], publicPlaylists: false, service: "spotify" } }).defaults)
-      .toEqual({ keep: ["oldest", "last-added"], publicPlaylists: false, fitMinutes: 60, service: "spotify" });
+      .toEqual({ keep: ["oldest", "last-added"], publicPlaylists: false, fitMinutes: 60, service: "spotify", similarFrom: "service" });
   });
   it("clears keep with [] and fit and service with null", () => {
     expect(changeSettings(current, { defaults: { keep: [], fitMinutes: null, service: null } }).defaults)
-      .toEqual({ keep: [], publicPlaylists: true, fitMinutes: null, service: null });
+      .toEqual({ keep: [], publicPlaylists: true, fitMinutes: null, service: null, similarFrom: "service" });
+  });
+  it("reads a missing similarFrom as service", () => expect(readSettings({}).settings.defaults.similarFrom).toBe("service"));
+  it("reports a bad similarFrom", () => {
+    const r = readSettings({ defaults: { similarFrom: "deezer" } });
+    expect(r.settings.defaults.similarFrom).toBe("service");
+    expect(r.problems.join()).toMatch(/similarFrom/);
+  });
+  it("changes similarFrom", () => expect(changeSettings(current, { defaults: { similarFrom: "lastfm" } }).defaults.similarFrom).toBe("lastfm"));
+  it("refuses an unknown source", () => {
+    expect(() => changeSettings(current, { defaults: { similarFrom: "x" } })).toThrow(SettingsError);
+    expect(() => changeSettings(current, { defaults: { similarFrom: "x" } })).toThrow("defaults.similarFrom must be one of: service, qobuz, tidal, lastfm");
   });
   it.each([
     [{ defaults: "x" }, /defaults must be an object/],

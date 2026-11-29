@@ -418,7 +418,7 @@ import {
   type NeverList,
   type RemovedArtists,
 } from "./features/never-list.js";
-import { changeSettings, NO_DEFAULTS, type Defaults, type Settings, type SettingsStore } from "./settings/model.js";
+import { changeSettings, NO_DEFAULTS, SIMILAR_LABELS, type Defaults, type Settings, type SettingsStore } from "./settings/model.js";
 import {
   commitUpgrades,
   formatUpgradeReport,
@@ -2413,6 +2413,7 @@ function showDefaults(defaults: Defaults): void {
   logger.info(`  New playlists: ${defaults.publicPlaylists ? "public" : "private"}`);
   logger.info(`  Fit to length: ${defaults.fitMinutes === null ? "(not saved)" : `${defaults.fitMinutes} minutes`}`);
   logger.info(`  Service: ${defaults.service === null ? "(not saved)" : SERVICE_LABELS[defaults.service]}`);
+  logger.info(`  Similar artists from: ${defaults.similarFrom === "service" ? "the service the tool runs on" : SIMILAR_LABELS[defaults.similarFrom]}`);
 }
 
 /** `settings lastfm ...`: the public view only; the key is never printed. */

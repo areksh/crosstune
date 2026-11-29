@@ -4,7 +4,7 @@
 
 import type { BackupChange } from "../backup/change.js";
 import { isServiceName, SERVICES, type ServiceName } from "../services/names.js";
-import { MAX_FIT_MINUTES, type Defaults } from "../settings/model.js";
+import { isSimilarFrom, MAX_FIT_MINUTES, SIMILAR_SOURCES, type Defaults } from "../settings/model.js";
 import { serviceOf, type PlaylistId } from "../services/ids.js";
 import {
   COMBINE_KEEPS,
@@ -2114,8 +2114,13 @@ function parseDefaultChange(argv: readonly string[]): Partial<Defaults> {
         throw new Error(`settings default service needs one of: ${SERVICES.join(", ")}, or none`);
       }
       return { service: value };
+    case "similar-from":
+      if (!isSimilarFrom(value) || extra.length > 0) {
+        throw new Error(`settings default similar-from needs one of: ${SIMILAR_SOURCES.join(", ")}`);
+      }
+      return { similarFrom: value };
     default:
-      throw new Error("settings default needs one of: keep, public, fit, service");
+      throw new Error("settings default needs one of: keep, public, fit, service, similar-from");
   }
 }
 

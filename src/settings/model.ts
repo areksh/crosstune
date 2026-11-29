@@ -22,9 +22,19 @@ export interface Defaults {
   /** A length to fit playlists to, in minutes (1..1440). */
   fitMinutes: number | null;
   service: ServiceName | null;
+  /** Where a tool that needs similar artists gets them: "service" is the one the tool runs on. */
+  similarFrom: SimilarFrom;
 }
 
-export const NO_DEFAULTS: Defaults = { keep: [], publicPlaylists: false, fitMinutes: null, service: null };
+export const SIMILAR_SOURCES = ["service", "qobuz", "tidal", "lastfm"] as const;
+export type SimilarFrom = (typeof SIMILAR_SOURCES)[number];
+/** How each named source reads in a sentence. */
+export const SIMILAR_LABELS: Record<Exclude<SimilarFrom, "service">, string> = { qobuz: "Qobuz", tidal: "TIDAL", lastfm: "Last.fm" };
+export function isSimilarFrom(value: unknown): value is SimilarFrom {
+  return typeof value === "string" && (SIMILAR_SOURCES as readonly string[]).includes(value);
+}
+
+export const NO_DEFAULTS: Defaults = { keep: [], publicPlaylists: false, fitMinutes: null, service: null, similarFrom: "service" };
 export const MAX_FIT_MINUTES = 1440;
 
 export interface Settings {
@@ -87,6 +97,7 @@ export function cloneDefaults(defaults: Defaults): Defaults {
 const KEEP_MESSAGE = `defaults.keep must be one or two of: ${KEEP_STRATEGIES.join(", ")}`;
 const FIT_MESSAGE = `defaults.fitMinutes must be a whole number from 1 to ${MAX_FIT_MINUTES}, or null`;
 const SERVICE_MESSAGE = `defaults.service must be one of: ${SERVICES.join(", ")}, or null`;
+const SIMILAR_MESSAGE = `defaults.similarFrom must be one of: ${SIMILAR_SOURCES.join(", ")}`;
 const PUBLIC_MESSAGE = "defaults.publicPlaylists must be true or false";
 
 const isKeep = (value: unknown): value is KeepStrategy[] =>
@@ -193,6 +204,12 @@ export function readSettings(raw: unknown): SettingsRead {
       target.service = service;
     } else if (service !== undefined && service !== null) {
       problems.push(`defaults.service: ${JSON.stringify(service)} is not one of: ${SERVICES.join(", ")}`);
+    }
+    const similarFrom = storedDefaults["similarFrom"];
+    if (isSimilarFrom(similarFrom)) {
+      target.similarFrom = similarFrom;
+    } else if (similarFrom !== undefined) {
+      problems.push(`defaults.similarFrom: ${JSON.stringify(similarFrom)} is not one of: ${SIMILAR_SOURCES.join(", ")}`);
     }
   }
   return { settings, problems };
@@ -323,6 +340,12 @@ function changeDefaults(current: Defaults, change: unknown): Defaults {
           throw new SettingsError(SERVICE_MESSAGE);
         }
         next.service = value;
+        break;
+      case "similarFrom":
+        if (!isSimilarFrom(value)) {
+          throw new SettingsError(SIMILAR_MESSAGE);
+        }
+        next.similarFrom = value;
         break;
       default:
         throw new SettingsError(`unknown default: ${key}`);

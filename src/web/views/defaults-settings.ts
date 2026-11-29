@@ -10,9 +10,10 @@
 import type { KeepStrategy } from "../../features/deduplicate.js";
 import { SERVICE_LABELS, type ServiceName } from "../../services/names.js";
 import { fieldValues, fitOptions, forgetOnDefaultChange, KEEP_FIELDS, FIT_FIELDS, keepToSave } from "../../ui/defaults.js";
-import type { Defaults, Settings } from "../../settings/model.js";
+import { isSimilarFrom, SIMILAR_LABELS, SIMILAR_SOURCES, type Defaults, type Settings } from "../../settings/model.js";
 import { el, showError } from "../dom.js";
 import { onSettingsLoaded, saveSettings, settings } from "../never.js";
+import { lastfmOn } from "./lastfm-settings.js";
 import { VIEW_SHOWN } from "../route-state.js";
 import { connectedServices, forgetService, rememberedService } from "../service.js";
 
@@ -55,6 +56,25 @@ function buildOptions(defaults: Defaults): void {
   );
 }
 
+/** Where similar artists can come from; a source that cannot be used now stays listed, disabled, with the reason. */
+async function buildSimilarOptions(saved: Defaults["similarFrom"]): Promise<void> {
+  const connected: readonly ServiceName[] = connectedServices();
+  const lastfm = await lastfmOn();
+  const option = (value: Defaults["similarFrom"]): HTMLOptionElement => {
+    if (value === "service") {
+      return new Option("The service the tool runs on", value);
+    }
+    const label = SIMILAR_LABELS[value];
+    const reason = value === "lastfm" ? (lastfm ? "" : " (off)") : connected.includes(value) ? "" : " (not connected)";
+    const made = new Option(`${label}${reason}`, value);
+    // The saved one stays choosable, so showing it does not change it.
+    made.disabled = reason !== "" && value !== saved;
+    return made;
+  };
+  select("defaults-similar-from").replaceChildren(...SIMILAR_SOURCES.map(option));
+  select("defaults-similar-from").value = saved;
+}
+
 function syncThen(): void {
   const then = select("defaults-keep-then");
   then.disabled = select("defaults-keep").value === "";
@@ -75,6 +95,7 @@ function fillFrom(loaded: Settings): void {
   el<HTMLInputElement>("defaults-public").checked = defaults.publicPlaylists;
   select("defaults-fit").value = defaults.fitMinutes === null ? "" : String(defaults.fitMinutes);
   select("defaults-service").value = defaults.service ?? "";
+  void buildSimilarOptions(defaults.similarFrom);
 }
 
 function show(): void {
@@ -96,6 +117,7 @@ async function onSave(): Promise<void> {
   save.disabled = true;
   showError(el("defaults-error"), undefined);
   showError(el("defaults-result"), undefined);
+  const similar = select("defaults-similar-from").value;
   const serviceBefore = settings()?.defaults.service ?? null;
   try {
     const saved = await saveSettings({
@@ -104,6 +126,7 @@ async function onSave(): Promise<void> {
         publicPlaylists: el<HTMLInputElement>("defaults-public").checked,
         fitMinutes: fit === "" ? null : Number(fit),
         service: service === "" ? null : service,
+        similarFrom: isSimilarFrom(similar) ? similar : "service",
       },
     });
     // A new default service opens the next load there, not on the service this browser remembers.
