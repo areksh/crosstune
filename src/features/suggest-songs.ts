@@ -16,7 +16,7 @@ import { mapWithConcurrency } from "./concurrency.js";
 import { normalise, trackSignature } from "./deduplicate.js";
 import { sameArtist } from "./match.js";
 import { baseTitle, takeWords, withoutFeaturing } from "./song-text.js";
-import { nameExclusion, trackExclusion, type TrackFilter } from "./track-filter.js";
+import { labelled, nameExclusion, trackExclusion, type TrackFilter } from "./track-filter.js";
 
 export const SEED_CAPS = [50, 100, 250, 500, "all"] as const;
 export type SeedCap = (typeof SEED_CAPS)[number];
@@ -203,7 +203,9 @@ function isSubset(a: readonly string[], b: readonly string[]): boolean {
 /**
  * Grade what a search for a candidate returned: exact (the song, as the
  * candidate's artist), likely (a different take, an artist that only
- * overlaps, a title that is near) or undefined (nothing fits).
+ * overlaps, a title that is near) or undefined (nothing fits). A result is
+ * read as "Title (Version)": Qobuz and TIDAL keep "Live" or "Remix" in the
+ * version, Spotify in the title.
  */
 export function gradeResults(
   candidate: Pick<Candidate, "artist" | "title">,
@@ -216,9 +218,12 @@ export function gradeResults(
   const usable = results.filter((r) => r.other === undefined && r.streamable !== false);
   const fits: Track[] = [];
   const near: Track[] = [];
+  const named = new Map<Track, string>();
   for (const result of usable) {
     if (!sameArtist(result, asked)) continue;
-    const title = baseTitle(result.title);
+    const full = labelled(result.title, result.version);
+    named.set(result, full);
+    const title = baseTitle(full);
     if (title === base) fits.push(result);
     else if (title.length > 0 && base.length > 0 && (title.includes(base) || base.includes(title))) {
       near.push(result);
@@ -226,7 +231,7 @@ export function gradeResults(
   }
   const options = (first: Track): Track[] =>
     [first, ...[...fits, ...near].filter((t) => t !== first)].slice(0, MAX_OPTIONS);
-  const plain = fits.find((fit) => isSubset(takeWords(fit.title), wanted));
+  const plain = fits.find((fit) => isSubset(takeWords(named.get(fit)!), wanted));
   if (plain !== undefined) {
     const same = plain.artist !== undefined && normalise(plain.artist) === artist;
     return { grade: same ? "exact" : "likely", track: plain, options: options(plain) };

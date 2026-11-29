@@ -313,7 +313,7 @@ export function applyTrackFilter(
 }
 
 /** "Title (Version)", as Qobuz displays it, so terms can match either part. */
-function labelled(title: string, version: string | undefined): string {
+export function labelled(title: string, version: string | undefined): string {
   return version === undefined ? title : `${title} (${version})`;
 }
 

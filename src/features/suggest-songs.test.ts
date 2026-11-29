@@ -194,6 +194,27 @@ describe("gradeResults", () => {
     const results = [t("A", "Song", { other: "local" }), t("A", "Song", { streamable: false })];
     expect(gradeResults({ artist: "A", title: "Song" }, results)).toBeUndefined();
   });
+  describe("with the take in its own version field (Qobuz, TIDAL)", () => {
+    const portishead = { artist: "Portishead", title: "Roads" };
+    it("is never exact for a live, remix or karaoke take of a plain song", () => {
+      for (const version of ["Live", "Remix", "Karaoke Version"]) {
+        expect(gradeResults(portishead, [t("Portishead", "Roads", { version })])?.grade).toBe("likely");
+      }
+    });
+    it("passes over a live take listed first for the studio one", () => {
+      const live = t("Portishead", "Roads", { version: "Live" });
+      const studio = t("Portishead", "Roads");
+      const r = gradeResults(portishead, [live, studio]);
+      expect(r?.track).toBe(studio);
+      expect(r?.grade).toBe("exact");
+    });
+    it("is exact for a remaster, and for a remix Last.fm named as one", () => {
+      expect(gradeResults(portishead, [t("Portishead", "Roads", { version: "2014 Remaster" })])?.grade).toBe("exact");
+      expect(
+        gradeResults({ artist: "Portishead", title: "Roads (Remix)" }, [t("Portishead", "Roads", { version: "Remix" })])?.grade,
+      ).toBe("exact");
+    });
+  });
   it("offers at most eight options, the chosen one first", () => {
     const results = Array.from({ length: 12 }, () => t("A", "Song"));
     const r = gradeResults({ artist: "A", title: "Song" }, results)!;
