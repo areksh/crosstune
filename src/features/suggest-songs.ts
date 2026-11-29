@@ -37,7 +37,7 @@ export interface SeedSong {
  * episode, video or a track without an artist; over a cap, spread evenly over
  * the whole playlist, in playlist order.
  */
-export function chooseSeeds(tracks: readonly Track[], cap: SeedCap): SeedSong[] {
+export function chooseSeeds(tracks: readonly Track[], cap: SeedCap | number): SeedSong[] {
   const seen = new Set<string>();
   const songs: SeedSong[] = [];
   for (const track of tracks) {

@@ -6,7 +6,7 @@ import { LastfmError } from "../lastfm/parse.js";
 import { tagId, type PlaylistId, type TrackId } from "../services/ids.js";
 import type { Track } from "../services/model.js";
 import type { ApiDeps, ApiRequest } from "./router.js";
-import { suggestSongsRoutes } from "./suggest-songs-routes.js";
+import { MAX_SEEDS, suggestSongsRoutes } from "./suggest-songs-routes.js";
 
 const PL = "qobuz:1";
 const tid = (n: number): TrackId => tagId<TrackId>("qobuz", n);
@@ -30,7 +30,7 @@ function setup(options: { lastfm?: boolean; similar?: (artist: string, title: st
   } as unknown as ApiDeps;
   const call = (action: string, body: unknown) =>
     suggestSongsRoutes({ method: "POST", path: `/api/suggest-songs/${action}`, headers: {}, body } as ApiRequest, deps);
-  return { call, similarTracks, searchTracks };
+  return { call, similarTracks, searchTracks, service };
 }
 
 const seed = (n: number) => ({ artist: "Band", title: `Song${n}` });
@@ -52,6 +52,18 @@ describe("suggest songs routes", () => {
       ],
       uncached: 1,
     });
+  });
+
+  it("never returns more seeds than find accepts, even on all", async () => {
+    const many = Array.from({ length: MAX_SEEDS + 500 }, (_, n) => ({ id: tid(n + 1), title: `T${n}`, artist: `A${n}` }));
+    const { call, service } = setup();
+    service.getPlaylistTracks.mockResolvedValueOnce(many);
+    const res = await call("seeds", { playlistId: PL, cap: "all" });
+    const seeds = (res?.body as { seeds: { title: string }[] }).seeds;
+    expect(seeds).toHaveLength(MAX_SEEDS);
+    expect(seeds[0]?.title).toBe("T0");
+    expect(seeds[MAX_SEEDS - 1]!.title).not.toBe(`T${MAX_SEEDS + 499}`);
+    expect((await call("find", { playlistId: PL, seeds, skip: 0, want: 1, exclude: [] }))?.status).toBe(200);
   });
 
   it("refuses a bad cap", async () => {

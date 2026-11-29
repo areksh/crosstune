@@ -19,12 +19,14 @@ import { LastfmError } from "../lastfm/parse.js";
 import type { MusicService } from "../services/service.js";
 import { checkAllOn, readId, type PlaylistId, type TrackId } from "../services/ids.js";
 import { failed } from "./lastfm-routes.js";
-import { neverOf, parseFilterInput, type ApiDeps, type ApiRequest, type ApiResponse } from "./router.js";
+import { neverOf, parseFilterInput } from "./filter-input.js";
+import type { ApiDeps, ApiRequest, ApiResponse } from "./router.js";
 
 export const SUGGEST_PREFIX = "/api/suggest-songs/";
 
 const MAX_ASK = 25;
-const MAX_SEEDS = 5000;
+/** The most seeds one run holds: `seeds` never returns more, `find` takes no more. */
+export const MAX_SEEDS = 5000;
 const MAX_TEXT = 300;
 const MAX_FIND_WANT = 10;
 const MAX_EXCLUDE = 5000;
@@ -93,7 +95,10 @@ export async function suggestSongsRoutes(req: ApiRequest, deps: ApiDeps): Promis
       const cap = body["cap"];
       if (!SEED_CAPS.some((allowed) => allowed === cap)) return fail(400, `cap must be one of ${SEED_CAPS.join(", ")}`);
       checkAllOn(service, [playlistId]);
-      const seeds = chooseSeeds(await service.getPlaylistTracks(playlistId), cap as SeedCap);
+      const tracks = await service.getPlaylistTracks(playlistId);
+      let seeds = chooseSeeds(tracks, cap as SeedCap);
+      // "all" on a very large playlist: spread MAX_SEEDS evenly, as a numeric cap does.
+      if (seeds.length > MAX_SEEDS) seeds = chooseSeeds(tracks, MAX_SEEDS);
       return { status: 200, body: { seeds, uncached: seeds.filter((seed) => !client.hasTracks(seed.artist, seed.title)).length } };
     }
 
