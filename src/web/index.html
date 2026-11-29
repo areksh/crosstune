@@ -2569,6 +2569,40 @@
           <fieldset id="notify-events" class="choice-group">
             <legend>Tell me when</legend>
           </fieldset>
+          <h2 class="settings-head">Last.fm</h2>
+          <p class="hint">
+            crosstune reads your Last.fm listening and Last.fm's similar songs and
+            artists. It writes nothing there. Song and artist names are sent to
+            Last.fm only while this is on.
+          </p>
+          <p id="lastfm-error" class="error" hidden></p>
+          <div id="lastfm-off">
+            <div class="filter-grid">
+              <label class="field">
+                <span>Username</span>
+                <input id="lastfm-username" type="text" autocomplete="off" spellcheck="false" />
+              </label>
+              <label class="field">
+                <span>API key</span>
+                <input id="lastfm-key" type="password" autocomplete="off" spellcheck="false" />
+              </label>
+            </div>
+            <p class="hint">
+              <a href="https://www.last.fm/api/account/create" rel="noreferrer" target="_blank">Get an API key</a>
+            </p>
+            <div class="actions">
+              <button id="lastfm-save" type="button">Turn on</button>
+            </div>
+          </div>
+          <div id="lastfm-on" hidden>
+            <p id="lastfm-state" class="hint"></p>
+            <div class="actions">
+              <button id="lastfm-check" type="button" class="secondary">Check</button>
+              <button id="lastfm-clear" type="button" class="secondary">Clear Last.fm cache</button>
+              <button id="lastfm-turn-off" type="button" class="secondary">Turn off</button>
+            </div>
+          </div>
+          <p id="lastfm-result" class="result" role="status" hidden></p>
           <h2 class="settings-head">Your data</h2>
           <p class="hint">
             <a href="#/import-export">Import, export or back up everything</a>.
