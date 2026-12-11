@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Compare playlists.** Put two playlists side by side, on one service or
+  across services, or a playlist and your favourites: songs, artists and
+  albums only in each and in both, the overlap, artists out of step (their
+  share of songs far from the rest, as when one is cut to a single song in a
+  "3 each" playlist), and songs held in another version or quality. Remove the
+  extra artists or songs from the side that has them, add them to the other,
+  or make one like the other; each change is reviewed and can be undone. In the
+  web UI: tick two playlists and choose *Compare*, or *Compare with...* on a
+  playlist; on the command line, `compare <a> <b> [--include-credits]
+  [--remove-extra-artists a|b] [--copy-missing-to a|b] [--apply]`. Artists are
+  main artists (by id within one service, by name across services) unless
+  co-credits are asked for.
+
 - **ListenBrainz and MusicBrainz as sources, beside Last.fm.** Last.fm now
   answers only for an API key whose owner has Last.fm Pro, so ListenBrainz can
   take its place with no account. *Settings > Sources* has a section for each

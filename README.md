@@ -91,6 +91,14 @@ each item labelled with its service.
   favourites) into one, each song once; or keep only what the first has and
   the others lack, or only what they all share. Shows how they overlap before
   saving. Available on the CLI and in the web UI.
+- **Compare playlists** -- put two playlists (on any services, or a playlist
+  and your favourites) side by side: the songs, artists and albums only in
+  each and in both, how much they overlap, artists whose share of songs is out
+  of step with the rest (one cut to a single song in a "3 each" playlist), and
+  songs both hold in another version or quality. Then act on the differences:
+  remove the extra artists or songs from the playlist that has them, add them
+  to the other, or make one like the other. Every change is reviewed first and
+  can be undone. Available on the CLI and in the web UI.
 - **Library stats** -- what your favourites, a playlist or your whole library
   is made of: tracks, artists and hours of music, the hi-res / CD-quality
   split, tracks by decade, and your most-saved artists and albums. Any decade
@@ -555,6 +563,35 @@ each name as a term matching only that name and a `/pattern/` line as that
 pattern; a dry run says which would be added. Without `--never`, a run that
 removed songs ends by showing the `settings never add` command for the
 artists not already on the list.
+
+```sh
+# Two playlists side by side (reports only)
+npm run dev -- compare 12345678 87654321
+
+# Remove from the first the artists the second does not have (dry run, then --apply)
+npm run dev -- compare 12345678 87654321 --remove-extra-artists a
+npm run dev -- compare 12345678 87654321 --remove-extra-artists a --apply
+
+# Add to the second the songs it lacks
+npm run dev -- compare 12345678 87654321 --copy-missing-to b --apply
+```
+
+`compare <a> <b>` takes two playlist ids or links (on any services), or a
+playlist and `favourites` (on that playlist's service). It reports the songs,
+artists and albums only in each and in both, the artists out of step (in both,
+with a share of songs at least twice as far from the usual share as the rest:
+in a "10 each" and a "3 each" playlist, an artist with 10 and 1), and songs
+held in another version or quality. Songs match as in `combine` (the same id,
+else ISRC, else artist and title). Artists are main artists, matched by the
+service's artist id within one service and by name across services;
+`--include-credits` counts joint and featured artists too (services also list
+producers and publishers there). With `--apply`, `--remove-extra-artists a|b`
+removes from that side every song by the artists the other side lacks, and
+`--copy-missing-to a|b` adds to that side the songs it lacks (those on another
+service are left to the web page or `copy`). Each is its own History entry.
+Favourites and playlists that are not yours are compared, never changed. In the
+web UI, tick two playlists in the sidebar and choose *Compare*, or open
+*Compare with...* on a playlist.
 
 ```sh
 # Merge two playlists into a new one, each song once (dry run, then --apply)

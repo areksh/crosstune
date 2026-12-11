@@ -107,6 +107,9 @@ Layers, dependencies pointing downwards only:
   (ISRC, then name; remembered choices; ADR-0012). Resolve fan-out goes through
   `mapWithConcurrency` (`concurrency.ts`), which preserves input order.
   Other tools' import files are read by `import-formats.ts` (and `plist.ts`).
+  Compare (`compare.ts`) reuses Combine's song grouping (`groupCopies`); its
+  removals go through `POST /api/compare/remove` (`src/server/compare-routes.ts`)
+  and its adds through `/api/commit` or the transfer routes.
 - `src/settings/` -- the pure settings model (the never-list, two switches
   and the saved defaults -- keep, public, fit, service; ADR-0018); the file is
   `src/cli/settings-store.ts`.
