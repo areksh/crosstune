@@ -546,6 +546,8 @@ export function checkLastfmConnection(answer: LastfmAnswer): CheckResult {
     case "bad-key":
     case "no-user":
       return { id, label, status: "fail", detail: answer.error === "bad-key" ? "Last.fm refused the API key." : "Last.fm does not know this user.", fix: "Check the username and API key in Settings." };
+    case "pro-required":
+      return { id, label, status: "fail", detail: "Last.fm answers this API key only if the account that owns it has Last.fm Pro.", fix: "Subscribe to Last.fm Pro on the account that made the API key, or turn Last.fm off in Settings." };
     case "rate-limited":
       return { id, label, status: "warn", detail: "Last.fm asked us to slow down.", fix: "Run crosstune doctor again in a minute." };
     default:

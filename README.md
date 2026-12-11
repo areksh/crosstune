@@ -1545,7 +1545,10 @@ Last.fm names are then found on a real service by the usual matching.
 
 **Getting an API key.** Register a Last.fm API application (the "API accounts"
 page of your Last.fm account; any name will do) and note its 32-character API
-key and your Last.fm username. Enter both in *Settings*, under *Last.fm*, or:
+key and your Last.fm username. Since 1 December 2026 Last.fm answers an API key
+only if the account that made it has **Last.fm Pro**; without it every lookup is
+refused, and crosstune says so (in *Settings*, `doctor` and the tools) rather
+than retrying. Enter both in *Settings*, under *Last.fm*, or:
 
 ```sh
 npm run dev -- settings lastfm <username> <api-key>   # turn it on (checked with Last.fm first)

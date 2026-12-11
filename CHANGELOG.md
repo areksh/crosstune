@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Last.fm's "Pro required" answer.** Since 1 December 2026 Last.fm refuses
+  every lookup (HTTP 403, error 33) for an API key whose owner has no Last.fm
+  Pro. crosstune read it as "Last.fm is not answering just now" and retried
+  each request three times; it now says that the key's owner needs Last.fm Pro,
+  at once, in Settings, `doctor`, Similar artists and Suggest songs.
+
 ### Added
 
 - **Suggest songs.** Songs that fit a playlist, from Last.fm's similar songs:

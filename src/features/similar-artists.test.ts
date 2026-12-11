@@ -516,6 +516,7 @@ describe("walkSimilarArtists", () => {
   describe("stops at once when the chosen source fails as a whole", () => {
     const failures: [string, Error][] = [
       ["Last.fm refuses the key", new LastfmError("bad-key", "Last.fm refused the API key.")],
+      ["Last.fm wants Pro for the key", new LastfmError("pro-required", "Last.fm answers this API key only if the account that owns it has Last.fm Pro.")],
       ["Last.fm does not know the user", new LastfmError("no-user", "Last.fm does not know this user.")],
       ["Last.fm is rate-limiting", new LastfmError("rate-limited", "Last.fm is asking us to slow down.")],
       ["Last.fm is down", new LastfmError("unavailable", "Last.fm is not answering just now.")],

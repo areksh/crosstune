@@ -6,7 +6,7 @@ export interface SimilarTrack { artist: string; title: string; match: number; mb
 export interface SimilarArtistName { name: string; match: number; mbid?: string }
 export interface LastfmUser { username: string; playcount: number }
 
-export type LastfmErrorKind = "bad-key" | "no-user" | "not-found" | "rate-limited" | "unavailable";
+export type LastfmErrorKind = "bad-key" | "pro-required" | "no-user" | "not-found" | "rate-limited" | "unavailable";
 
 /** Messages are our own fixed sentences: never Last.fm's text, never a URL. */
 export class LastfmError extends Error {
@@ -20,6 +20,7 @@ export class LastfmError extends Error {
 
 const MESSAGES: Record<LastfmErrorKind, string> = {
   "bad-key": "Last.fm refused the API key.",
+  "pro-required": "Last.fm answers this API key only if the account that owns it has Last.fm Pro.",
   "no-user": "Last.fm does not know this user.",
   "not-found": "Last.fm does not know this.",
   "rate-limited": "Last.fm asked us to slow down.",
@@ -44,6 +45,8 @@ export function checkReply(status: number, body: unknown): Record<string, unknow
       case 10:
       case 26:
         return fail("bad-key");
+      case 33:
+        return fail("pro-required");
       case 6:
         return fail("not-found");
       case 29:

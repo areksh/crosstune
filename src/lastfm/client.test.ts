@@ -86,6 +86,11 @@ describe("createLastfmClient", () => {
     await expect(client.similarTracks("a", "b", 30)).rejects.toMatchObject({ kind: "bad-key" });
     expect(calls).toHaveLength(1);
   });
+  it("does not retry a key that needs Last.fm Pro", async () => {
+    const { client, calls } = setup([{ status: 403, body: { error: 33, message: "Pro Required" } }]);
+    await expect(client.similarTracks("a", "b", 30)).rejects.toMatchObject({ kind: "pro-required" });
+    expect(calls).toHaveLength(1);
+  });
   it("never puts the key in an error", async () => {
     const { options } = setup([{ body: {} }]);
     const failing = createLastfmClient({ ...options, fetch: (async (u: unknown) => { throw new TypeError(`fetch failed ${String(u)}`); }) as unknown as typeof fetch });

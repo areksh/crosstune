@@ -27,6 +27,7 @@ export interface LastfmDeps {
 
 const STATUS_BY_KIND: Record<LastfmErrorKind, number> = {
   "bad-key": 400,
+  "pro-required": 403,
   "no-user": 400,
   "not-found": 404,
   "rate-limited": 429,
