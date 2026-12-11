@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A cache of what the services answer, with times you can change.** Opening
+  a large playlist again takes a fraction of a second instead of several
+  (1,393 songs on Qobuz: 4.9 s, then 0.3 s): its songs are kept while the
+  service says the playlist has not changed, which is asked on every open, so
+  what you see is always current. Tools that change a playlist still read it
+  whole first. Song details, ISRC lookups and albums are kept for 30 days,
+  artists and similar artists for 7, artists' top songs and releases and
+  searches for 1; each time, the size limit (200 MB) and whether playlists are
+  kept are shown and changed in *Settings > Your data > Cache* and with
+  `settings cache`, which also clears it. The page also shows a playlist you
+  opened before at once when you go back to it, and checks it behind. Spotify's
+  playlists are always read whole: a read does not say when one changed.
+
 - **Compare playlists.** Put two playlists side by side, on one service or
   across services, or a playlist and your favourites: songs, artists and
   albums only in each and in both, the overlap, artists out of step (their

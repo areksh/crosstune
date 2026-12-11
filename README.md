@@ -1617,8 +1617,9 @@ its last four characters, and appears in no error, log line, notice or
 process (the web UI's server, or one command), however many tools it is
 running; a rate limit or a server failure is retried after 1, 2 and 4
 seconds and then reported. A source that fails is never replaced by another.
-Answers are cached for 30 days ("Last.fm does not know this", 7 days), so
-asking about the same names again costs nothing. The cache is in
+Answers are cached for 30 days ("Last.fm does not know this", 7 days; both
+can be changed, see [Cache](#cache)), so asking about the same names again
+costs nothing. The cache is in
 `$XDG_CACHE_HOME/crosstune/lastfm/` (usually `~/.cache/crosstune/lastfm/`), not
 in the config folder, because it can be fetched again: it is not in backups,
 and deleting it loses nothing. `settings lastfm clear-cache`, the *Clear cache*
@@ -1691,6 +1692,46 @@ npm run dev -- settings musicbrainz clear-cache
 It is paced at 1 request a second for the whole process, cached like the
 others (`$XDG_CACHE_HOME/crosstune/musicbrainz/`), and `doctor` has a
 *MusicBrainz* line that asks about one known ISRC.
+
+#### Cache
+
+crosstune keeps what the services answer on this computer, so the same
+question is not asked twice: opening a large playlist a second time takes a
+fraction of a second instead of several. Each kind of answer is kept for its
+own time, shown and changed in *Settings > Your data > Cache* or with
+`settings cache`:
+
+| Kind | Kept for |
+|---|---|
+| Song details, songs found by ISRC, albums | 30 days |
+| Artists, similar artists | 7 days |
+| Artists' top songs and releases, searches, ISRCs with no song | 1 day |
+| Last.fm, ListenBrainz and MusicBrainz answers ("not known": 7) | 30 days |
+
+A time of 0 turns that kind off. **Playlists stay current:** a playlist's songs
+are kept only while its service says the playlist has not changed (it is asked
+each time one is opened), and only for showing it: every tool that changes a
+playlist reads it whole first, and Upgrade & repair and Library health read
+songs fresh. Qobuz and TIDAL say when a playlist changed; Spotify does not
+reliably, so its playlists are always read whole. The page also keeps the
+playlists opened since it was loaded and shows one at once when you go back
+to it, checking it again behind.
+
+```sh
+npm run dev -- settings cache                   # each kind, its time and default, and the size
+npm run dev -- settings cache track 7           # keep song details for a week
+npm run dev -- settings cache topTracks 0       # never keep artists' top songs
+npm run dev -- settings cache playlists off     # always read playlists whole
+npm run dev -- settings cache size 500          # the size limit, in MB (default 200)
+npm run dev -- settings cache reset             # every time back to its default
+npm run dev -- settings cache clear [<kind>|playlists]
+```
+
+The cache is in `$XDG_CACHE_HOME/crosstune/` (usually `~/.cache/crosstune/`),
+each service's account in its own folder named by a hash of the account id;
+signing out of or forgetting a service removes that service's cache. It is not
+in backups, and deleting it loses nothing. When it grows past its limit the
+least recently used files go first. `doctor` has a *Cache* line.
 
 #### Suggest songs
 

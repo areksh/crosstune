@@ -97,6 +97,16 @@ Layers, dependencies pointing downwards only:
   registry that hands out each source's client (`processSources()`), with the
   `/api/lastfm`, `/api/listenbrainz` and `/api/musicbrainz` routes
   (`src/server/*-routes.ts`) and the Settings Sources area.
+- `src/services/cached-service.ts` -- the cache over each service (ADR-0023),
+  applied in `openConnections` beneath the gap filler: catalogue reads by kind
+  with the user's times (`src/settings/cache.ts`, settings section `cache`), and
+  a playlist's songs kept while its change mark (`playlist-stamp.ts`, probed
+  live: Qobuz and TIDAL yes, Spotify no) is unchanged. Playlists are read whole
+  unless the caller runs in `withSavedPlaylists` (`read-context.ts`; only the
+  open and Compare resolve routes do); `withFreshSongs` (Upgrade, Library
+  health) skips cached song details. Nothing that writes may run in
+  `withSavedPlaylists`. Folders: `$XDG_CACHE_HOME/crosstune/services/<service>/<account hash>/`
+  (`src/cli/service-cache-store.ts`), removed on sign-out.
 - `src/accounts/` -- signing in and out, one account per service (ADR-0011).
 - `src/features/` -- the tools themselves, as pure functions. Each declares the
   minimal client interface it needs; services satisfy these structurally, and
