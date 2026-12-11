@@ -14,6 +14,8 @@ import {
   checkSchedule,
   checkWebFiles,
   checkLastfmConnection,
+  checkListenbrainzConnection,
+  checkMusicbrainzConnection,
   formatDoctor,
   oneLine,
   runDoctor,
@@ -513,6 +515,8 @@ function goodProbes(over: Partial<DoctorProbes> = {}): DoctorProbes {
     signInPort: async () => ({ port: 53683, state: "free" }),
     webFiles: async () => ({ present: true }),
     lastfm: async () => ({ on: false }),
+    listenbrainz: async () => ({ on: false }),
+    musicbrainz: async () => ({ on: false }),
     ...over,
   };
 }
@@ -522,7 +526,7 @@ describe("runDoctor", () => {
     const report = await runDoctor(goodProbes());
     expect(report.at).toBe(NOW.toISOString());
     expect(report.results.map((r) => r.id)).toEqual([
-      "node", "config-dir", "files", "locks", "bundle", "account-qobuz", "schedule", "playlists", "backup-dir", "port", "web-files", "lastfm",
+      "node", "config-dir", "files", "locks", "bundle", "account-qobuz", "schedule", "playlists", "backup-dir", "port", "web-files", "lastfm", "listenbrainz", "musicbrainz",
     ]);
     expect(report.failed).toBe(0);
     expect(report.warnings).toBe(0);
@@ -699,7 +703,7 @@ describe("no advice to remove a file", () => {
   const sweep: [string, Partial<DoctorProbes>][] = [
     ["every probe throwing a store's error", {
       configDir: throwing, files: throwing, locks: throwing, bundle: throwing, accounts: throwing, schedule: throwing,
-      attention: throwing, backupDir: throwing, signInPort: throwing, webFiles: throwing, lastfm: throwing,
+      attention: throwing, backupDir: throwing, signInPort: throwing, webFiles: throwing, lastfm: throwing, listenbrainz: throwing, musicbrainz: throwing,
     }],
     ["every probe answering badly", {
       configDir: async () => ({ path: "/c d", exists: true, mode: 0o755, writable: false, owner: "you" }),
@@ -860,4 +864,24 @@ describe("checkLastfmConnection", () => {
     expect(checkLastfmConnection({ on: true, error: "pro-required" })).toMatchObject({ status: "fail", fix: expect.stringContaining("Last.fm Pro") }));
   it.each(["rate-limited", "unavailable"] as const)("warns on %s", (error) =>
     expect(checkLastfmConnection({ on: true, error }).status).toBe("warn"));
+});
+
+describe("checkListenbrainzConnection", () => {
+  it("skips when off", () => expect(checkListenbrainzConnection({ on: false })).toMatchObject({ id: "listenbrainz", label: "ListenBrainz", status: "skip" }));
+  it("skips offline", () => expect(checkListenbrainzConnection({ on: true, offline: true }).status).toBe("skip"));
+  it("is ok with the user", () => expect(checkListenbrainzConnection({ on: true, user: "rj" })).toMatchObject({ status: "ok", detail: "Signed in as rj." }));
+  it("is ok without a user", () => expect(checkListenbrainzConnection({ on: true }).status).toBe("ok"));
+  it("fails on a refused token and says to paste a new one", () =>
+    expect(checkListenbrainzConnection({ on: true, error: "bad-credentials" })).toMatchObject({
+      status: "fail",
+      fix: "Paste a new token from listenbrainz.org/settings: crosstune settings listenbrainz <token>",
+    }));
+  it.each(["rate-limited", "unavailable"] as const)("warns on %s", (error) => expect(checkListenbrainzConnection({ on: true, error }).status).toBe("warn"));
+});
+
+describe("checkMusicbrainzConnection", () => {
+  it("skips when off", () => expect(checkMusicbrainzConnection({ on: false })).toMatchObject({ id: "musicbrainz", label: "MusicBrainz", status: "skip" }));
+  it("skips offline", () => expect(checkMusicbrainzConnection({ on: true, offline: true }).status).toBe("skip"));
+  it("is ok when it answers", () => expect(checkMusicbrainzConnection({ on: true }).status).toBe("ok"));
+  it("warns when unavailable", () => expect(checkMusicbrainzConnection({ on: true, error: "unavailable" }).status).toBe("warn"));
 });

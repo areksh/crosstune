@@ -1569,6 +1569,9 @@ describe("global flags stop at --", () => {
 });
 
 describe("parseSettingsArgs", () => {
+  it("refuses an unknown listenbrainz word", () => expect(() => parseSettingsArgs(["listenbrainz", "maybe"])).toThrow("Use settings listenbrainz [on | <token> | check | off | clear-cache]"));
+  it("refuses extra listenbrainz words", () => expect(() => parseSettingsArgs(["listenbrainz", "on", "x"])).toThrow(/settings listenbrainz/));
+  it("refuses an unknown musicbrainz word", () => expect(() => parseSettingsArgs(["musicbrainz", "check"])).toThrow("Use settings musicbrainz [on | off | clear-cache]"));
   it("refuses a lastfm name without a key", () => expect(() => parseSettingsArgs(["lastfm", "rj"])).toThrow(/settings lastfm/));
 
   it.each([
@@ -1596,6 +1599,16 @@ describe("parseSettingsArgs", () => {
     [["lastfm", "off"], { action: "lastfm-off" }],
     [["lastfm", "check"], { action: "lastfm-check" }],
     [["lastfm", "clear-cache"], { action: "lastfm-clear-cache" }],
+    [["listenbrainz"], { action: "listenbrainz-show" }],
+    [["listenbrainz", "on"], { action: "listenbrainz-on" }],
+    [["listenbrainz", "12345678-1234-1234-1234-123456789abc"], { action: "listenbrainz-on", token: "12345678-1234-1234-1234-123456789abc" }],
+    [["listenbrainz", "check"], { action: "listenbrainz-check" }],
+    [["listenbrainz", "off"], { action: "listenbrainz-off" }],
+    [["listenbrainz", "clear-cache"], { action: "listenbrainz-clear-cache" }],
+    [["musicbrainz"], { action: "musicbrainz-show" }],
+    [["musicbrainz", "on"], { action: "musicbrainz-on" }],
+    [["musicbrainz", "off"], { action: "musicbrainz-off" }],
+    [["musicbrainz", "clear-cache"], { action: "musicbrainz-clear-cache" }],
   ])("parseSettingsArgs(%j)", (argv, expected) => expect(parseSettingsArgs(argv)).toEqual(expected));
 
   it.each([

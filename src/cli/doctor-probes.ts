@@ -31,7 +31,7 @@ import { fileLastPass } from "./last-pass-store.js";
 import { fileLinkStore, isLinkStateShape } from "./link-store.js";
 import { linksOnDisk, standingAttention } from "./pass-facts.js";
 import { SourceError } from "../sources/errors.js";
-import { sourceRegistry } from "./source-store.js";
+import { sourceRegistry, type SourceRegistry } from "./source-store.js";
 import { fileSettings } from "./settings-store.js";
 import { isHistoryShape } from "./snapshot-store.js";
 import { DEFAULT_SIGN_IN_PORT } from "./sign-in-listener.js";
@@ -156,6 +156,12 @@ export interface ProbeDeps {
   uid?: number;
   /** How long each service's resume may take (default {@link SERVICE_LIMIT_MS}). */
   serviceLimitMs?: number;
+  /**
+   * The process's source registry (one MusicBrainz limiter for the whole
+   * process). Without it the probes build their own, which only a process with
+   * none of its own should do.
+   */
+  sources?: SourceRegistry;
 }
 
 const SIGN_IN_HOST = "127.0.0.1";
@@ -226,6 +232,10 @@ export function realProbes(deps: ProbeDeps): DoctorProbes {
   const { dir } = deps;
   const uid = deps.uid ?? process.getuid?.();
   const ownerOf = (st: Stats): { owner?: Owner } => (uid === undefined ? {} : { owner: st.uid === uid ? "you" : "other" });
+
+  let ownRegistry: SourceRegistry | undefined;
+  const sources = (): SourceRegistry => deps.sources ?? (ownRegistry ??= sourceRegistry({ dir, fetch: deps.fetch }));
+  const kindOf = (error: unknown) => (error instanceof SourceError ? error.kind : ("unavailable" as const));
 
   const fileAnswer = (name: string, secret: boolean, cost: string): FileAnswer => {
     const path = join(dir, name);
@@ -417,7 +427,7 @@ export function realProbes(deps: ProbeDeps): DoctorProbes {
 
     // Reads the section and asks Last.fm one question; never writes, and never says the key or a URL.
     lastfm: async () => {
-      const client = sourceRegistry({ dir, fetch: deps.fetch }).lastfm();
+      const client = sources().lastfm();
       if (client === undefined) {
         return { on: false as const };
       }
@@ -428,7 +438,40 @@ export function realProbes(deps: ProbeDeps): DoctorProbes {
         const { username, playcount } = await client.check();
         return { on: true as const, username: oneLine(username, 40), playcount };
       } catch (error) {
-        return { on: true as const, error: error instanceof SourceError ? error.kind : ("unavailable" as const) };
+        return { on: true as const, error: kindOf(error) };
+      }
+    },
+
+    // The token is never in the answer; the user name is the one ListenBrainz gave.
+    listenbrainz: async () => {
+      const client = sources().listenbrainz();
+      if (client === undefined) {
+        return { on: false as const };
+      }
+      if (deps.offline) {
+        return { on: true as const, offline: true as const };
+      }
+      try {
+        const { user } = await client.check();
+        return { on: true as const, ...(user !== undefined && { user: oneLine(user, 40) }) };
+      } catch (error) {
+        return { on: true as const, error: kindOf(error) };
+      }
+    },
+
+    musicbrainz: async () => {
+      const client = sources().musicbrainz();
+      if (client === undefined) {
+        return { on: false as const };
+      }
+      if (deps.offline) {
+        return { on: true as const, offline: true as const };
+      }
+      try {
+        await client.check();
+        return { on: true as const };
+      } catch (error) {
+        return { on: true as const, error: kindOf(error) };
       }
     },
 

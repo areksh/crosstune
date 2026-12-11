@@ -2150,7 +2150,11 @@ export type SettingsArgs =
   | { action: "default"; change: Partial<Defaults> }
   | { action: "lastfm-show" }
   | { action: "lastfm-set"; username: string; apiKey: string }
-  | { action: "lastfm-check" | "lastfm-off" | "lastfm-clear-cache" };
+  | { action: "lastfm-check" | "lastfm-off" | "lastfm-clear-cache" }
+  | { action: "listenbrainz-show" }
+  | { action: "listenbrainz-on"; token?: string }
+  | { action: "listenbrainz-check" | "listenbrainz-off" | "listenbrainz-clear-cache" }
+  | { action: "musicbrainz-show" | "musicbrainz-on" | "musicbrainz-off" | "musicbrainz-clear-cache" };
 
 /**
  * Parse the arguments for the `settings` command: nothing (show), `never add
@@ -2224,6 +2228,36 @@ export function parseSettingsArgs(argv: readonly string[]): SettingsArgs {
         throw new Error("Use settings lastfm [<username> <api-key> | check | off | clear-cache]");
       }
       return { action: "lastfm-set", username: first, apiKey: second };
+    }
+    case "listenbrainz": {
+      const [first, ...extra] = rest;
+      const usage = "Use settings listenbrainz [on | <token> | check | off | clear-cache]";
+      if (first === undefined) {
+        return { action: "listenbrainz-show" };
+      }
+      if (extra.length > 0) {
+        throw new Error(usage);
+      }
+      if (first === "on") {
+        return { action: "listenbrainz-on" };
+      }
+      if (first === "check" || first === "off" || first === "clear-cache") {
+        return { action: `listenbrainz-${first}` };
+      }
+      if (first.length === 36) {
+        return { action: "listenbrainz-on", token: first };
+      }
+      throw new Error(usage);
+    }
+    case "musicbrainz": {
+      const [first, ...extra] = rest;
+      if (first === undefined && extra.length === 0) {
+        return { action: "musicbrainz-show" };
+      }
+      if ((first === "on" || first === "off" || first === "clear-cache") && extra.length === 0) {
+        return { action: `musicbrainz-${first}` };
+      }
+      throw new Error("Use settings musicbrainz [on | off | clear-cache]");
     }
     default:
       throw new Error(`Unknown settings action: ${action}`);

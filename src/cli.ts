@@ -128,6 +128,8 @@
  *   crosstune settings default fit <minutes>|none
  *   crosstune settings default service qobuz|tidal|spotify|none
  *   crosstune settings lastfm [<username> <api-key> | check | off | clear-cache]
+ *   crosstune settings listenbrainz [on | <token> | check | off | clear-cache]
+ *   crosstune settings musicbrainz [on | off | clear-cache]
  *       Show or change the never-list (artists, and song or album terms you
  *       never want added; plain terms or /patterns/) and the two switches
  *       around it. The never-list applies to the playlist builders,
@@ -137,6 +139,11 @@
  *       new-releases|smart|discovery ... --never-list apply|ignore`).
  *       `settings lastfm <username> <api-key>` turns Last.fm on (read-only,
  *       checked first; only the key's last four characters are ever shown).
+ *       `settings listenbrainz on` turns ListenBrainz on without a token (an
+ *       existing token is kept; `off` then `on` drops it); a 36-character User
+ *       Token from listenbrainz.org/settings is checked first, and only its last
+ *       four characters are ever shown. `settings musicbrainz on` turns on
+ *       MusicBrainz lookups (ListenBrainz's own lookups need no switch).
  *
  *   crosstune upgrade (--favourites | --playlist <id> | --all-playlists)
  *                        [--allow-signature-match] [--remove-unplayable] [--apply]
@@ -532,6 +539,8 @@ import { fileSettings } from "./cli/settings-store.js";
 import { similarClient } from "./cli/similar-choice.js";
 import { fileLastfm, fileListenbrainz, fileMusicbrainz, processSources } from "./cli/source-store.js";
 import { checkLastfm, publicLastfm } from "./lastfm/settings.js";
+import { checkListenbrainz, publicListenbrainz } from "./listenbrainz/settings.js";
+import { publicMusicbrainz } from "./musicbrainz/settings.js";
 import { fileNotify, fileNotifyState } from "./cli/notify-store.js";
 import { TEST_MESSAGE } from "./notify/message.js";
 import {
@@ -1063,7 +1072,7 @@ function doctorAccounts(): Accounts {
 
 /** `crosstune doctor`'s checks, over the real probes. */
 function doctorReport(offline: boolean, ownsSignInPort: boolean): Promise<DoctorReport> {
-  return runDoctor(realProbes({ dir: configDir(), offline, accounts: doctorAccounts(), fetch, ownsSignInPort }));
+  return runDoctor(realProbes({ dir: configDir(), offline, accounts: doctorAccounts(), fetch, ownsSignInPort, sources: processSources() }));
 }
 
 async function runDoctorCommand(args: DoctorArgs): Promise<void> {
@@ -2496,10 +2505,96 @@ async function runLastfmSettings(args: Extract<SettingsArgs, { action: `lastfm-$
   }
 }
 
+/** `settings listenbrainz ...`: the public view only; the token is never printed. */
+async function runListenbrainzSettings(args: Extract<SettingsArgs, { action: `listenbrainz-${string}` }>): Promise<void> {
+  const store = fileListenbrainz();
+  const showPublic = (): void => {
+    const view = publicListenbrainz(store.read());
+    output.set("listenbrainz", view);
+    if (!view.on) {
+      logger.info("ListenBrainz: off");
+    } else if (view.tokenEnds === undefined) {
+      logger.info("ListenBrainz: on, no token");
+    } else {
+      logger.info(`ListenBrainz: on, signed in as ${view.user ?? "(unknown)"} (token …${view.tokenEnds})`);
+    }
+  };
+  switch (args.action) {
+    case "listenbrainz-show":
+      showPublic();
+      return;
+    case "listenbrainz-on": {
+      if (args.token !== undefined) {
+        const config = checkListenbrainz({ token: args.token });
+        const { user } = await processSources().listenbrainzFor(config).check();
+        store.write({ ...config, ...(user !== undefined && { user }) });
+      } else if (store.read() === undefined) {
+        store.write({});
+      }
+      showPublic();
+      return;
+    }
+    case "listenbrainz-check": {
+      const client = processSources().listenbrainz();
+      if (client === undefined) {
+        throw new Error("ListenBrainz is not turned on. Use: crosstune settings listenbrainz on");
+      }
+      const { user } = await client.check();
+      logger.info(user !== undefined ? `Signed in as ${user}.` : "ListenBrainz answers (no token).");
+      return;
+    }
+    case "listenbrainz-off":
+      store.write(undefined);
+      processSources().clearCache("listenbrainz");
+      showPublic();
+      return;
+    case "listenbrainz-clear-cache":
+      processSources().clearCache("listenbrainz");
+      logger.info("ListenBrainz's cached answers are cleared.");
+      return;
+  }
+}
+
+/** `settings musicbrainz ...`. */
+function runMusicbrainzSettings(args: Extract<SettingsArgs, { action: `musicbrainz-${string}` }>): void {
+  const store = fileMusicbrainz();
+  const showPublic = (): void => {
+    const view = publicMusicbrainz(store.read());
+    output.set("musicbrainz", view);
+    logger.info(view.on ? "MusicBrainz: on" : "MusicBrainz: off");
+  };
+  switch (args.action) {
+    case "musicbrainz-show":
+      showPublic();
+      return;
+    case "musicbrainz-on":
+      store.write({});
+      showPublic();
+      return;
+    case "musicbrainz-off":
+      store.write(undefined);
+      processSources().clearCache("musicbrainz");
+      showPublic();
+      return;
+    case "musicbrainz-clear-cache":
+      processSources().clearCache("musicbrainz");
+      logger.info("MusicBrainz's cached answers are cleared.");
+      return;
+  }
+}
+
 /** `settings`: show or change the never-list and the two switches around it. */
 async function runSettings(args: SettingsArgs): Promise<void> {
   if (args.action.startsWith("lastfm-")) {
     await runLastfmSettings(args as Extract<SettingsArgs, { action: `lastfm-${string}` }>);
+    return;
+  }
+  if (args.action.startsWith("listenbrainz-")) {
+    await runListenbrainzSettings(args as Extract<SettingsArgs, { action: `listenbrainz-${string}` }>);
+    return;
+  }
+  if (args.action.startsWith("musicbrainz-")) {
+    runMusicbrainzSettings(args as Extract<SettingsArgs, { action: `musicbrainz-${string}` }>);
     return;
   }
   const store = fileSettings();
@@ -4032,6 +4127,8 @@ function printUsage(): void {
       "  crosstune settings never-in-managed on|off",
       "  crosstune settings default keep <strategy>[,<strategy>]|none | public on|off | fit <minutes>|none | service <service>|none | similar-from service|qobuz|tidal|lastfm",
       "  crosstune settings lastfm [<username> <api-key> | check | off | clear-cache]",
+      "  crosstune settings listenbrainz [on | <token> | check | off | clear-cache]",
+      "  crosstune settings musicbrainz [on | off | clear-cache]",
       "  crosstune forget <qobuz|tidal|spotify>",
       "  crosstune copy (--playlist <id> | --favourites --from <service>) --to <service> [--name <name>] [--apply] [--accept-likely]",
       "  crosstune sync",

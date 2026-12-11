@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountView } from "../accounts/accounts.js";
 import { emptyJobState } from "../jobs/model.js";
 import { runDoctor } from "./doctor.js";
+import { SourceError } from "../sources/errors.js";
+import type { SourceRegistry } from "./source-store.js";
 import { judgeFile, KEPT_FILES, KEPT_FOLDERS, realProbes, type ProbeDeps } from "./doctor-probes.js";
 
 // The notify outbox must never be reached by the doctor: any call fails the test that made it.
@@ -617,4 +619,40 @@ describe("nothing is changed", () => {
       expect(accounts.resumeOne).toHaveBeenCalledTimes(offline ? 0 : 3);
     },
   );
+});
+
+describe("the ListenBrainz and MusicBrainz probes", () => {
+  const registry = (parts: Partial<SourceRegistry>): SourceRegistry => parts as SourceRegistry;
+
+  it("answer off when the registry has no client", async () => {
+    const sources = registry({ listenbrainz: () => undefined, musicbrainz: () => undefined, lastfm: () => undefined });
+    const probes = realProbes(deps({ offline: false, sources }));
+    expect(await probes.listenbrainz()).toEqual({ on: false });
+    expect(await probes.musicbrainz()).toEqual({ on: false });
+    expect(await probes.lastfm()).toEqual({ on: false });
+  });
+
+  it("ask nothing offline", async () => {
+    const check = vi.fn();
+    const sources = registry({ listenbrainz: () => ({ check }) as never, musicbrainz: () => ({ check }) as never });
+    const probes = realProbes(deps({ offline: true, sources }));
+    expect(await probes.listenbrainz()).toEqual({ on: true, offline: true });
+    expect(await probes.musicbrainz()).toEqual({ on: true, offline: true });
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it("give the user name on one line, and a source error's kind", async () => {
+    const sources = registry({
+      listenbrainz: () => ({ check: async () => ({ user: "rj\nsecond" }) }) as never,
+      musicbrainz: () => ({ check: async () => { throw new SourceError("musicbrainz", "rate-limited", "x"); } }) as never,
+    });
+    const probes = realProbes(deps({ offline: false, sources }));
+    expect(await probes.listenbrainz()).toEqual({ on: true, user: "rj second" });
+    expect(await probes.musicbrainz()).toEqual({ on: true, error: "rate-limited" });
+  });
+
+  it("call any other failure unavailable", async () => {
+    const sources = registry({ listenbrainz: () => ({ check: async () => { throw new Error("boom"); } }) as never });
+    expect(await realProbes(deps({ offline: false, sources })).listenbrainz()).toEqual({ on: true, error: "unavailable" });
+  });
 });
