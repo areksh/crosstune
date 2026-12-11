@@ -1,0 +1,182 @@
+import { describe, expect, it, vi } from "vitest";
+
+import type { SourceCache } from "../sources/cache.js";
+import type { RecordingIds } from "../sources/capabilities.js";
+import type { SourceError } from "../sources/errors.js";
+import { ARTIST_ALGORITHM, RECORDING_ALGORITHM, createListenbrainzClient } from "./client.js";
+
+interface Call { url: string; headers: Record<string, string> }
+type Reply = { status?: number; body?: unknown } | Error;
+
+function setup(replies: Reply[], opts: { token?: string; mb?: Partial<RecordingIds> } = {}) {
+  const calls: Call[] = [];
+  let i = 0;
+  const fakeFetch = (async (url: unknown, init?: { headers?: Record<string, string> }) => {
+    calls.push({ url: String(url), headers: Object.fromEntries(Object.entries(init?.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v])) });
+    const r = replies[Math.min(i++, replies.length - 1)]!;
+    if (r instanceof Error) throw r;
+    return { status: r.status ?? 200, json: async () => r.body };
+  }) as unknown as typeof fetch;
+  const store = new Map<string, unknown>();
+  const cache: SourceCache = {
+    get: (k) => (store.has(k) ? { value: store.get(k) as never } : undefined),
+    set: (k, v) => void store.set(k, v),
+    clear: () => store.clear(),
+  };
+  const musicbrainz = {
+    recordingIds: vi.fn(async () => undefined as string[] | undefined),
+    artistIds: vi.fn(async () => undefined as string[] | undefined),
+    ...opts.mb,
+  } as unknown as RecordingIds & { recordingIds: ReturnType<typeof vi.fn>; artistIds: ReturnType<typeof vi.fn> };
+  const client = createListenbrainzClient({
+    fetch: fakeFetch, limiter: { take: async () => {} }, cache, musicbrainz, sleep: async () => {},
+    ...(opts.token ? { token: opts.token } : {}),
+  });
+  return { client, calls, musicbrainz, store };
+}
+
+const rec = (mbid: string, title: string, artist: string, score: number) => ({ recording_mbid: mbid, recording_name: title, artist_credit_name: artist, score, reference_mbid: "ref" });
+const params = (c: Call) => Object.fromEntries(new URL(c.url).searchParams);
+const rejection = async (p: Promise<unknown>): Promise<SourceError> => {
+  try {
+    await p;
+  } catch (e) {
+    return e as SourceError;
+  }
+  throw new Error("did not reject");
+};
+
+describe("similarTracks", () => {
+  it("uses the ISRC through MusicBrainz and makes no metadata lookup", async () => {
+    const recordingIds = vi.fn(async () => ["ref"]);
+    const { client, calls } = setup([{ body: [] }], { token: "t", mb: { recordingIds } });
+    await client.similarTracks("A", "T", 5, { isrc: "GBAYE9200070" });
+    expect(recordingIds).toHaveBeenCalledWith({ artist: "A", title: "T", isrc: "GBAYE9200070" });
+    expect(calls.some((c) => c.url.includes("/1/metadata/lookup"))).toBe(false);
+    expect(calls).toHaveLength(1);
+    expect(new URL(calls[0]!.url).origin).toBe("https://labs.api.listenbrainz.org");
+    expect(params(calls[0]!)).toEqual({ recording_mbids: "ref", algorithm: RECORDING_ALGORITHM });
+    expect(calls[0]!.headers["authorization"]).toBe("Token t");
+  });
+
+  it("with a token and no ISRC, looks the names up with the token", async () => {
+    const { client, calls } = setup([
+      { body: { recording_mbid: "ref", recording_name: "T", artist_credit_name: "A" } },
+      { body: [rec("r1", "One", "X", 200)] },
+    ], { token: "t" });
+    const out = await client.similarTracks("A", "T", 5);
+    expect(out).toEqual([{ artist: "X", title: "One", match: 1, mbid: "r1" }]);
+    expect(calls[0]!.url).toContain("https://api.listenbrainz.org/1/metadata/lookup/");
+    expect(params(calls[0]!)).toEqual({ artist_name: "A", recording_name: "T" });
+    expect(calls[0]!.headers["authorization"]).toBe("Token t");
+  });
+
+  it("ignores a lookup naming a different artist and asks MusicBrainz' search", async () => {
+    const recordingIds = vi.fn(async () => ["ref"]);
+    const { client, calls } = setup([
+      { body: { recording_mbid: "wrong", recording_name: "T", artist_credit_name: "Someone Else" } },
+      { body: [rec("r1", "One", "X", 1)] },
+    ], { token: "t", mb: { recordingIds } });
+    await client.similarTracks("A", "T", 5);
+    expect(recordingIds).toHaveBeenCalledWith({ artist: "A", title: "T" });
+    expect(params(calls[1]!)["recording_mbids"]).toBe("ref");
+  });
+
+  it("makes no metadata lookup without a token", async () => {
+    const recordingIds = vi.fn(async () => ["ref"]);
+    const { client, calls } = setup([{ body: [rec("r1", "One", "X", 1)] }], { mb: { recordingIds } });
+    await client.similarTracks("A", "T", 5);
+    expect(calls.some((c) => c.url.includes("/1/metadata/lookup"))).toBe(false);
+    expect(calls[0]!.headers["authorization"]).toBeUndefined();
+  });
+
+  it("falls through a lookup with no recording_mbid", async () => {
+    const recordingIds = vi.fn(async () => undefined);
+    const { client } = setup([{ body: {} }], { token: "t", mb: { recordingIds } });
+    expect(await client.similarTracks("A", "T", 5)).toBeUndefined();
+    expect(recordingIds).toHaveBeenCalledTimes(1);
+  });
+
+  it("scores 200, 100 become 1, 0.5 and the reference is not returned", async () => {
+    const { client } = setup([{ body: [rec("ref", "Self", "A", 999), rec("r1", "One", "X", 200), rec("r2", "Two", "Y", 100)] }], { mb: { recordingIds: async () => ["ref"] } });
+    expect((await client.similarTracks("A", "T", 5))?.map((t) => [t.mbid, t.match])).toEqual([["r1", 1], ["r2", 0.5]]);
+  });
+
+  it("slices to the limit but caches the full list", async () => {
+    const { client, calls } = setup([{ body: [rec("r1", "One", "X", 2), rec("r2", "Two", "Y", 1)] }], { mb: { recordingIds: async () => ["ref"] } });
+    expect(await client.similarTracks("A", "T", 1)).toHaveLength(1);
+    expect(await client.similarTracks("A", "T", 5)).toHaveLength(2);
+    expect(calls).toHaveLength(1);
+    expect(client.hasTracks("A", "T")).toBe(true);
+  });
+
+  it("an empty list is not known, and cached so a second call makes no request", async () => {
+    const { client, calls } = setup([{ body: [] }], { mb: { recordingIds: async () => ["ref"] } });
+    expect(await client.similarTracks("A", "T", 5)).toBeUndefined();
+    expect(await client.similarTracks("A", "T", 5)).toBeUndefined();
+    expect(calls).toHaveLength(1);
+    expect(client.hasTracks("A", "T")).toBe(true);
+  });
+
+  it("labs 400 is not known, not an error", async () => {
+    const { client } = setup([{ status: 400, body: {} }], { mb: { recordingIds: async () => ["ref"] } });
+    expect(await client.similarTracks("A", "T", 5)).toBeUndefined();
+  });
+
+  it("an unresolvable song is not known and makes no request", async () => {
+    const { client, calls } = setup([{ body: [] }]);
+    expect(await client.similarTracks("A", "T", 5)).toBeUndefined();
+    expect(calls).toHaveLength(0);
+    expect(client.hasTracks("A", "T")).toBe(true);
+  });
+
+  it("a revoked token is bad-credentials without the token in the message", async () => {
+    const { client } = setup([{ status: 401, body: { error: "Invalid authorization token." } }], { token: "SECRET-TOKEN" });
+    const e = await rejection(client.similarTracks("A", "T", 5));
+    expect(e.kind).toBe("bad-credentials");
+    expect(e.message).not.toContain("SECRET-TOKEN");
+  });
+
+  it("makes no request for blank names", async () => {
+    const { client, calls } = setup([{ body: [] }]);
+    expect(await client.similarTracks(" ", "T", 5)).toBeUndefined();
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe("similarArtists", () => {
+  it("resolves one id and normalises scores", async () => {
+    const { client, calls } = setup(
+      [{ body: [{ artist_mbid: "a1", name: "Muse", score: 50, reference_mbid: "rad" }, { artist_mbid: "a2", name: "Blur", score: 25, reference_mbid: "rad" }] }],
+      { mb: { artistIds: async () => ["rad"] } },
+    );
+    expect(await client.similarArtists("Radiohead", 5)).toEqual([{ name: "Muse", match: 1, mbid: "a1" }, { name: "Blur", match: 0.5, mbid: "a2" }]);
+    expect(params(calls[0]!)).toEqual({ artist_mbids: "rad", algorithm: ARTIST_ALGORITHM });
+  });
+  it("is not known when MusicBrainz gives no id, and caches that", async () => {
+    const artistIds = vi.fn(async () => undefined);
+    const { client, calls } = setup([{ body: [] }], { mb: { artistIds } });
+    expect(await client.similarArtists("Nobody", 5)).toBeUndefined();
+    expect(await client.similarArtists("Nobody", 5)).toBeUndefined();
+    expect(artistIds).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe("check", () => {
+  it("with a valid token gives the user", async () => {
+    const { client, calls } = setup([{ body: { code: 200, valid: true, user_name: "someone" } }], { token: "t" });
+    expect(await client.check()).toEqual({ user: "someone" });
+    expect(calls[0]!.url).toBe("https://api.listenbrainz.org/1/validate-token");
+  });
+  it("valid:false is bad-credentials", async () => {
+    const { client } = setup([{ body: { valid: false, message: "Invalid token" } }], { token: "t" });
+    expect((await rejection(client.check())).kind).toBe("bad-credentials");
+  });
+  it("without a token makes one labs call for Radiohead", async () => {
+    const { client, calls } = setup([{ body: [] }]);
+    expect(await client.check()).toEqual({});
+    expect(calls).toHaveLength(1);
+    expect(params(calls[0]!)["artist_mbids"]).toBe("a74b1b7f-71a5-4011-9441-d0b5e4122711");
+  });
+});

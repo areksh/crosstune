@@ -1,0 +1,150 @@
+import type { SourceCache } from "../sources/cache.js";
+import { cacheKey } from "../sources/cache.js";
+import type { RecordingIds, SimilarArtistName, SimilarArtists, SimilarSongs, SimilarTrack, SongHint } from "../sources/capabilities.js";
+import { SourceError } from "../sources/errors.js";
+import { sourceRequest, type SourceHttp } from "../sources/http.js";
+import type { Limiter } from "../sources/limiter.js";
+import { sameName } from "../sources/names-match.js";
+import { checkReply, labsList, parseLookup, parseSimilarArtists, parseSimilarRecordings, parseValidation } from "./parse.js";
+
+export const ARTIST_ALGORITHM = "session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30";
+export const RECORDING_ALGORITHM = "session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30";
+
+export interface ListenbrainzClient extends SimilarSongs, SimilarArtists {
+  /** With a token: validate-token's user name; without: one labs call. */
+  check(): Promise<{ user?: string }>;
+}
+
+export interface ListenbrainzClientOptions {
+  token?: string;
+  fetch: typeof fetch;
+  limiter: Limiter;
+  cache?: SourceCache;
+  /** Turns names into MusicBrainz ids. */
+  musicbrainz: RecordingIds;
+  sleep?: (ms: number) => Promise<void>;
+  timeoutMs?: number;
+}
+
+const API = "https://api.listenbrainz.org/1/";
+const LABS = "https://labs.api.listenbrainz.org/";
+/** Radiohead, for the tokenless check. */
+const CHECK_ARTIST_MBID = "a74b1b7f-71a5-4011-9441-d0b5e4122711";
+
+export function createListenbrainzClient(options: ListenbrainzClientOptions): ListenbrainzClient {
+  const { cache, musicbrainz } = options;
+  const token = options.token?.trim() || undefined;
+  const http: SourceHttp = {
+    fetch: options.fetch,
+    limiter: options.limiter,
+    source: "listenbrainz",
+    ...(options.sleep ? { sleep: options.sleep } : {}),
+    ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+  };
+  const headers: Record<string, string> = token ? { Authorization: `Token ${token}` } : {};
+
+  function get(base: string, path: string, params: Record<string, string>): Promise<unknown> {
+    const url = new URL(path, base);
+    for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+    return sourceRequest(http, { url: url.toString(), headers }, ({ status, body }) => checkReply(status, body));
+  }
+
+  function cached<T>(key: string): { value: T[] | null } | undefined {
+    if (!cache) return undefined;
+    let hit: { value: unknown } | undefined;
+    try {
+      hit = cache.get<unknown>(key);
+    } catch {
+      return undefined;
+    }
+    if (hit === undefined || (hit.value !== null && !Array.isArray(hit.value))) return undefined;
+    return hit as { value: T[] | null };
+  }
+
+  function remember(key: string, value: unknown): void {
+    if (!cache) return;
+    try {
+      cache.set(key, value);
+    } catch {
+      // the cache is disposable
+    }
+  }
+
+  /** A labs question: the list, or undefined when ListenBrainz does not know the reference. */
+  async function labs<T>(path: string, param: string, id: string, algorithm: string, parse: (list: Record<string, unknown>[], ref: string) => T[]): Promise<T[] | undefined> {
+    try {
+      const all = parse(labsList(await get(LABS, path, { [param]: id, algorithm })), id);
+      return all.length > 0 ? all : undefined;
+    } catch (e) {
+      if (e instanceof SourceError && e.kind === "not-found") return undefined;
+      throw e;
+    }
+  }
+
+  /** Looks the pair up by name (a token is needed); a refused token is the error, anything else is no match. */
+  async function lookupByName(artist: string, title: string): Promise<string | undefined> {
+    if (!token) return undefined;
+    let found;
+    try {
+      found = parseLookup(await get(API, "metadata/lookup/", { artist_name: artist, recording_name: title }));
+    } catch (e) {
+      if (e instanceof SourceError && e.kind === "not-found") return undefined;
+      throw e;
+    }
+    return found && sameName(found.artist, artist) && sameName(found.title, title) ? found.mbid : undefined;
+  }
+
+  async function recordingId(artist: string, title: string, hint: SongHint | undefined): Promise<string | undefined> {
+    const key = cacheKey("lb.recording-id", artist, title);
+    const hit = cached<string>(key);
+    if (hit) return hit.value?.[0];
+    let id: string | undefined;
+    if (hint?.isrc) id = (await musicbrainz.recordingIds({ artist, title, isrc: hint.isrc }))?.[0];
+    id ??= await lookupByName(artist, title);
+    id ??= (await musicbrainz.recordingIds({ artist, title }))?.[0];
+    remember(key, id === undefined ? null : [id]);
+    return id;
+  }
+
+  async function artistId(name: string): Promise<string | undefined> {
+    const key = cacheKey("lb.artist-id", name);
+    const hit = cached<string>(key);
+    if (hit) return hit.value?.[0];
+    const id = (await musicbrainz.artistIds(name))?.[0];
+    remember(key, id === undefined ? null : [id]);
+    return id;
+  }
+
+  const tracksKey = (artist: string, title: string): string => cacheKey("lb.similar-recordings", RECORDING_ALGORITHM, artist, title);
+
+  return {
+    async similarTracks(artist, title, limit, hint): Promise<SimilarTrack[] | undefined> {
+      if (artist.trim() === "" || title.trim() === "") return undefined;
+      const key = tracksKey(artist, title);
+      const hit = cached<SimilarTrack>(key);
+      if (hit) return hit.value === null ? undefined : hit.value.slice(0, limit);
+      const id = await recordingId(artist, title, hint);
+      const all = id === undefined ? undefined : await labs("similar-recordings/json", "recording_mbids", id, RECORDING_ALGORITHM, parseSimilarRecordings);
+      remember(key, all ?? null);
+      return all?.slice(0, limit);
+    },
+    hasTracks(artist, title) {
+      return cached(tracksKey(artist, title)) !== undefined;
+    },
+    async similarArtists(name, limit): Promise<SimilarArtistName[] | undefined> {
+      if (name.trim() === "") return undefined;
+      const key = cacheKey("lb.similar-artists", ARTIST_ALGORITHM, name);
+      const hit = cached<SimilarArtistName>(key);
+      if (hit) return hit.value === null ? undefined : hit.value.slice(0, limit);
+      const id = await artistId(name);
+      const all = id === undefined ? undefined : await labs("similar-artists/json", "artist_mbids", id, ARTIST_ALGORITHM, parseSimilarArtists);
+      remember(key, all ?? null);
+      return all?.slice(0, limit);
+    },
+    async check() {
+      if (token) return parseValidation(await get(API, "validate-token", {}));
+      await labs("similar-artists/json", "artist_mbids", CHECK_ARTIST_MBID, ARTIST_ALGORITHM, parseSimilarArtists);
+      return {};
+    },
+  };
+}
