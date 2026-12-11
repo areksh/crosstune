@@ -253,9 +253,18 @@ function artistRows(songs: readonly ComparedSong[], includeGuests: boolean): Art
     row.b = row.songsB.length;
   }
   flagOutOfStep(all.filter((r) => r.a > 0 && r.b > 0));
+  return sortArtistRows(all);
+}
+
+/** Only in A, only in B, then in both; each by song count, then name, then key. */
+export function sortArtistRows(rows: ArtistRow[]): ArtistRow[] {
   const group = (r: ArtistRow): number => (r.b === 0 ? 0 : r.a === 0 ? 1 : 2);
-  return all.sort(
-    (x, y) => group(x) - group(y) || y.a + y.b - (x.a + x.b) || x.name.localeCompare(y.name),
+  return rows.sort(
+    (x, y) =>
+      group(x) - group(y) ||
+      y.a + y.b - (x.a + x.b) ||
+      x.name.localeCompare(y.name) ||
+      (x.key < y.key ? -1 : x.key > y.key ? 1 : 0),
   );
 }
 

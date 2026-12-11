@@ -88,6 +88,7 @@ describe("newToolService", () => {
   });
   it("is every service for Combine under All", () => {
     expect(newToolService({ tab: "all", tool: "combine", connected: both, preferred: "tidal" })).toBe("all");
+    expect(newToolService({ tab: "all", tool: "compare", connected: both, preferred: "tidal" })).toBe("all");
   });
   it("is the preferred service for a one-service tool when the page is on all of them", () => {
     expect(newToolService({ tab: "all", tool: "artists", connected: both, remembered: "all", preferred: "tidal" })).toBe("tidal");

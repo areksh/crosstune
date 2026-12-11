@@ -4,7 +4,7 @@ import { newToolView, sourceToolFill, toolLabel, toolsFor } from "./tools.js";
 
 describe("toolsFor", () => {
   it("offers each source its tools", () => {
-    expect(toolsFor("playlist")).toEqual(["repeats", "upgrade", "stats", "export", "similar", "combine", "split", "suggest-songs"]);
+    expect(toolsFor("playlist")).toEqual(["repeats", "upgrade", "stats", "export", "similar", "combine", "compare", "split", "suggest-songs"]);
     expect(toolsFor("favourites")).toEqual(["repeats", "upgrade", "stats", "export", "split"]);
     expect(toolsFor("all")).toEqual(["repeats", "upgrade", "stats", "export", "health"]);
   });
@@ -89,5 +89,23 @@ describe("newToolView", () => {
     expect(newToolView("artists")).toBe("playlist");
     expect(newToolView("import")).toBe("import-export");
     expect(newToolView("word-play")).toBe("word-play");
+  });
+});
+
+describe("compare", () => {
+  it("is a playlist's tool and a new tool, never on Favourites or All", () => {
+    expect(toolsFor("favourites")).not.toContain("compare");
+    expect(toolsFor("all")).not.toContain("compare");
+    expect(newToolView("compare")).toBe("compare");
+    expect(toolLabel("compare")).toBe("Compare playlists");
+    expect(toolLabel("compare", "playlist")).toBe("Compare with…");
+  });
+
+  it("puts the playlist in the first side", () => {
+    expect(sourceToolFill("compare", { kind: "playlist", id: "tidal:x" as PlaylistId })).toEqual({
+      view: "compare",
+      fields: { "compare-a": "tidal:x" },
+    });
+    expect(sourceToolFill("compare", { kind: "favourites" })).toBeUndefined();
   });
 });

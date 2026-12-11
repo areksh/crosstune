@@ -49,7 +49,7 @@ export function hostingDecision(input: {
 
 /**
  * The service a tool that starts a new playlist must work on: the tab's when it
- * is one; every service for Combine under All; for another tool with the page
+ * is one; every service for Combine and Compare under All; for another tool with the page
  * on all of them, the saved default service when it is connected (the tool
  * works on one at a time); else undefined, the page's own standing.
  */
@@ -64,7 +64,7 @@ export function newToolService(input: {
   if (tab !== "all") {
     return tab as ServiceName;
   }
-  if (tool === "combine") {
+  if (tool === "combine" || tool === "compare") {
     return "all";
   }
   return remembered === "all" && connected.length > 1 && preferred != null && connected.includes(preferred) ? preferred : undefined;

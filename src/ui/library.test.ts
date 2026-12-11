@@ -102,6 +102,13 @@ describe("groupActions", () => {
     expect(groupActions([own("qobuz:1")]).combine).toBe(false);
   });
 
+  it("offers Compare for exactly two, across services too", () => {
+    expect(groupActions([own("qobuz:1"), own("tidal:x")]).compare).toBe(true);
+    expect(groupActions([own("qobuz:1", false), own("qobuz:2", false)]).compare).toBe(true);
+    expect(groupActions([own("qobuz:1")]).compare).toBe(false);
+    expect(groupActions([own("qobuz:1"), own("qobuz:2"), own("qobuz:3")]).compare).toBe(false);
+  });
+
   it("offers Remove artists only for one service's own playlists", () => {
     expect(groupActions([own("qobuz:1"), own("qobuz:2")]).removeArtists).toBe("qobuz");
     expect(groupActions([own("qobuz:1")]).removeArtists).toBe("qobuz");

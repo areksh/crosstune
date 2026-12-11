@@ -7,10 +7,10 @@
 
 import { serviceOf, shortId, type PlaylistId } from "../services/ids.js";
 
-export const SOURCE_TOOLS = ["repeats", "upgrade", "stats", "export", "similar", "combine", "split", "suggest-songs", "health"] as const;
+export const SOURCE_TOOLS = ["repeats", "upgrade", "stats", "export", "similar", "combine", "compare", "split", "suggest-songs", "health"] as const;
 export type SourceTool = (typeof SOURCE_TOOLS)[number];
 
-export const NEW_TOOLS = ["artists", "albums", "similar", "word-play", "combine", "import"] as const;
+export const NEW_TOOLS = ["artists", "albums", "similar", "word-play", "combine", "compare", "import"] as const;
 export type NewTool = (typeof NEW_TOOLS)[number];
 
 export type Source = { kind: "playlist"; id: PlaylistId } | { kind: "favourites" } | { kind: "all" };
@@ -29,6 +29,7 @@ const VIEWS: Record<SourceTool, string> = {
   export: "import-export",
   similar: "similar",
   combine: "combine",
+  compare: "compare",
   split: "split",
   "suggest-songs": "suggest-songs",
   health: "health",
@@ -40,6 +41,7 @@ const NEW_VIEWS: Record<NewTool, string> = {
   similar: "similar",
   "word-play": "word-play",
   combine: "combine",
+  compare: "compare",
   import: "import-export",
 };
 
@@ -50,6 +52,7 @@ const LABELS: Record<SourceTool | NewTool, string> = {
   export: "Export",
   similar: "Similar artists",
   combine: "Combine",
+  compare: "Compare playlists",
   split: "Split",
   "suggest-songs": "Suggest songs",
   health: "Library health",
@@ -65,6 +68,11 @@ const ALL_LABELS: Partial<Record<SourceTool, string>> = {
   // Favourites and every playlist: the whole library.
   stats: "Library stats",
   export: "Export all",
+};
+
+/** A playlist's own wording, where a tool reads differently there. */
+const PLAYLIST_LABELS: Partial<Record<SourceTool, string>> = {
+  compare: "Compare with…",
 };
 
 export function isSourceTool(value: unknown): value is SourceTool {
@@ -84,7 +92,13 @@ export function toolsFor(source: Source["kind"]): SourceTool[] {
 }
 
 export function toolLabel(tool: SourceTool | NewTool, source?: Source["kind"]): string {
-  return (source === "all" && isSourceTool(tool) ? ALL_LABELS[tool] : undefined) ?? LABELS[tool];
+  const special =
+    source === "all" && isSourceTool(tool)
+      ? ALL_LABELS[tool]
+      : source === "playlist" && isSourceTool(tool)
+        ? PLAYLIST_LABELS[tool]
+        : undefined;
+  return special ?? LABELS[tool];
 }
 
 export function newToolView(tool: NewTool): string {
@@ -115,6 +129,8 @@ function playlistFill(tool: SourceTool, id: PlaylistId): Omit<Fill, "view"> | un
       return { fields: { "similar-source-link": playlistLink(id) }, radios: { "similar-source": "playlist" } };
     case "combine":
       return { fields: { "combine-source-first": text } };
+    case "compare":
+      return { fields: { "compare-a": text } };
     case "split":
     case "suggest-songs":
       // The view reads its source from the route.
