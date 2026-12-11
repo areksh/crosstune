@@ -47,16 +47,59 @@ const rejection = async (p: Promise<unknown>): Promise<SourceError> => {
 };
 
 describe("similarTracks", () => {
-  it("uses the ISRC through MusicBrainz and makes no metadata lookup", async () => {
-    const recordingIds = vi.fn(async () => ["ref"]);
-    const { client, calls } = setup([{ body: [] }], { token: "t", mb: { recordingIds } });
+  it("uses the ISRC through MusicBrainz, canonicalises the id and makes no metadata lookup", async () => {
+    const recordingIds = vi.fn(async () => ["odd"]);
+    const { client, calls } = setup([{ body: [{ canonical_recording_mbid: "ref" }] }, { body: [] }], { token: "t", mb: { recordingIds } });
     await client.similarTracks("A", "T", 5, { isrc: "GBAYE9200070" });
     expect(recordingIds).toHaveBeenCalledWith({ artist: "A", title: "T", isrc: "GBAYE9200070" });
     expect(calls.some((c) => c.url.includes("/1/metadata/lookup"))).toBe(false);
-    expect(calls).toHaveLength(1);
-    expect(new URL(calls[0]!.url).origin).toBe("https://labs.api.listenbrainz.org");
-    expect(params(calls[0]!)).toEqual({ recording_mbids: "ref", algorithm: RECORDING_ALGORITHM });
-    expect(calls[0]!.headers["authorization"]).toBe("Token t");
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.url).toContain("https://labs.api.listenbrainz.org/recording-mbid-lookup/json");
+    expect(params(calls[0]!)).toEqual({ recording_mbid: "odd" });
+    expect(new URL(calls[1]!.url).origin).toBe("https://labs.api.listenbrainz.org");
+    expect(params(calls[1]!)).toEqual({ recording_mbids: "ref", algorithm: RECORDING_ALGORITHM });
+    expect(calls[1]!.headers["authorization"]).toBe("Token t");
+  });
+
+  it("without a token and no ISRC, asks labs acr-lookup first and never MusicBrainz when it matches", async () => {
+    const { client, calls, musicbrainz } = setup([
+      { body: [{ recording_mbid: "canon", recording_name: "Karma Police", artist_credit_name: "Radiohead" }] },
+      { body: [rec("r1", "One", "X", 1)] },
+    ]);
+    expect(await client.similarTracks("Radiohead", "Karma Police", 5)).toHaveLength(1);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.url).toContain("https://labs.api.listenbrainz.org/acr-lookup/json");
+    expect(params(calls[0]!)).toEqual({ artist_credit_name: "Radiohead", recording_name: "Karma Police" });
+    expect(params(calls[1]!)["recording_mbids"]).toBe("canon");
+    expect(musicbrainz.recordingIds).not.toHaveBeenCalled();
+  });
+
+  it("an acr-lookup naming another artist is ignored; MusicBrainz' search id is canonicalised", async () => {
+    const recordingIds = vi.fn(async () => ["live"]);
+    const { client, calls } = setup([
+      { body: [{ recording_mbid: "wrong", recording_name: "T", artist_credit_name: "Someone Else" }] },
+      { body: [{ canonical_recording_mbid: "canon" }] },
+      { body: [rec("r1", "One", "X", 1)] },
+    ], { mb: { recordingIds } });
+    expect(await client.similarTracks("A", "T", 5)).toHaveLength(1);
+    expect(recordingIds).toHaveBeenCalledWith({ artist: "A", title: "T" });
+    expect(calls[1]!.url).toContain("recording-mbid-lookup/json");
+    expect(params(calls[1]!)["recording_mbid"]).toBe("live");
+    expect(params(calls[2]!)["recording_mbids"]).toBe("canon");
+  });
+
+  it("an acr-lookup that stays unavailable falls through to MusicBrainz", async () => {
+    const recordingIds = vi.fn(async () => ["ref"]);
+    const { client, calls } = setup([{ status: 503 }, { status: 503 }, { status: 503 }, { status: 503 }, { body: [] }, { body: [rec("r1", "One", "X", 1)] }], { mb: { recordingIds } });
+    expect(await client.similarTracks("A", "T", 5)).toHaveLength(1);
+    expect(recordingIds).toHaveBeenCalledWith({ artist: "A", title: "T" });
+    expect(calls).toHaveLength(6);
+  });
+
+  it("keeps the id itself when the canonical lookup fails", async () => {
+    const { client, calls } = setup([{ status: 404 }, { body: [rec("r1", "One", "X", 1)] }], { mb: { recordingIds: async () => ["odd"] } });
+    await client.similarTracks("A", "T", 5, { isrc: "I" });
+    expect(params(calls[1]!)["recording_mbids"]).toBe("odd");
   });
 
   it("with a token and no ISRC, looks the names up with the token", async () => {
@@ -75,19 +118,21 @@ describe("similarTracks", () => {
     const recordingIds = vi.fn(async () => ["ref"]);
     const { client, calls } = setup([
       { body: { recording_mbid: "wrong", recording_name: "T", artist_credit_name: "Someone Else" } },
+      { body: [] },
+      { body: [] },
       { body: [rec("r1", "One", "X", 1)] },
     ], { token: "t", mb: { recordingIds } });
     await client.similarTracks("A", "T", 5);
     expect(recordingIds).toHaveBeenCalledWith({ artist: "A", title: "T" });
-    expect(params(calls[1]!)["recording_mbids"]).toBe("ref");
+    expect(params(calls[3]!)["recording_mbids"]).toBe("ref");
   });
 
   it("a lookup that stays unavailable falls through to MusicBrainz' search", async () => {
     const recordingIds = vi.fn(async () => ["ref"]);
-    const { client, calls } = setup([{ status: 503 }, { status: 503 }, { status: 503 }, { status: 503 }, { body: [rec("r1", "One", "X", 1)] }], { token: "t", mb: { recordingIds } });
+    const { client, calls } = setup([{ status: 503 }, { status: 503 }, { status: 503 }, { status: 503 }, { body: [] }, { body: [] }, { body: [rec("r1", "One", "X", 1)] }], { token: "t", mb: { recordingIds } });
     expect(await client.similarTracks("A", "T", 5)).toHaveLength(1);
     expect(recordingIds).toHaveBeenCalledWith({ artist: "A", title: "T" });
-    expect(calls).toHaveLength(5);
+    expect(calls).toHaveLength(7);
   });
 
   it("a refused token in the lookup stops without asking MusicBrainz", async () => {
@@ -118,10 +163,10 @@ describe("similarTracks", () => {
   });
 
   it("slices to the limit but caches the full list", async () => {
-    const { client, calls } = setup([{ body: [rec("r1", "One", "X", 2), rec("r2", "Two", "Y", 1)] }], { mb: { recordingIds: async () => ["ref"] } });
+    const { client, calls } = setup([{ body: [] }, { body: [] }, { body: [rec("r1", "One", "X", 2), rec("r2", "Two", "Y", 1)] }], { mb: { recordingIds: async () => ["ref"] } });
     expect(await client.similarTracks("A", "T", 1)).toHaveLength(1);
     expect(await client.similarTracks("A", "T", 5)).toHaveLength(2);
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(3);
     expect(client.hasTracks("A", "T")).toBe(true);
   });
 
@@ -129,7 +174,7 @@ describe("similarTracks", () => {
     const { client, calls } = setup([{ body: [] }], { mb: { recordingIds: async () => ["ref"] } });
     expect(await client.similarTracks("A", "T", 5)).toBeUndefined();
     expect(await client.similarTracks("A", "T", 5)).toBeUndefined();
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(3);
     expect(client.hasTracks("A", "T")).toBe(true);
   });
 
@@ -138,10 +183,10 @@ describe("similarTracks", () => {
     expect(await client.similarTracks("A", "T", 5)).toBeUndefined();
   });
 
-  it("an unresolvable song is not known and makes no request", async () => {
+  it("an unresolvable song is not known after one acr-lookup and no similar-recordings request", async () => {
     const { client, calls } = setup([{ body: [] }]);
     expect(await client.similarTracks("A", "T", 5)).toBeUndefined();
-    expect(calls).toHaveLength(0);
+    expect(calls).toHaveLength(1);
     expect(client.hasTracks("A", "T")).toBe(true);
   });
 

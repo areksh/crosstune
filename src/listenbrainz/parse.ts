@@ -76,6 +76,21 @@ export function parseLookup(body: unknown): { mbid: string; title: string; artis
   return { mbid, title: text(body["recording_name"]), artist: text(body["artist_credit_name"]) };
 }
 
+/** Labs `acr-lookup`: the canonical recording for a pair of names, with the names it was found under. */
+export function parseAcrLookup(list: Record<string, unknown>[]): { mbid: string; title: string; artist: string } | undefined {
+  const first = list[0];
+  if (!first) return undefined;
+  const mbid = text(first["recording_mbid"]);
+  if (mbid === "") return undefined;
+  return { mbid, title: text(first["recording_name"]), artist: text(first["artist_credit_name"]) };
+}
+
+/** Labs `recording-mbid-lookup`: the canonical id of a recording, or undefined when the reply has none. */
+export function parseCanonical(list: Record<string, unknown>[]): string | undefined {
+  const mbid = text(list[0]?.["canonical_recording_mbid"]);
+  return mbid === "" ? undefined : mbid;
+}
+
 /** `/1/validate-token`: the user name of a valid token; a refused one is bad-credentials. */
 export function parseValidation(body: unknown): { user?: string } {
   if (!isObject(body)) fail("unavailable");

@@ -67,7 +67,7 @@ describe("suggest songs routes", () => {
       ((await setup(o).call("seeds", { playlistId: PL, cap: 100, from }))?.body as { perSecond: number }).perSecond;
     expect(await perSecond({}, "lastfm")).toBe(4);
     expect(await perSecond({ listenbrainz: true, token: true }, "listenbrainz")).toBe(2);
-    expect(await perSecond({ listenbrainz: true }, "listenbrainz")).toBe(1 / 3);
+    expect(await perSecond({ listenbrainz: true }, "listenbrainz")).toBe(1 / 2);
   });
 
   it("accepts seeds without an isrc and passes one that is there", async () => {

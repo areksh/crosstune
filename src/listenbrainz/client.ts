@@ -5,7 +5,7 @@ import { SourceError } from "../sources/errors.js";
 import { sourceRequest, type SourceHttp } from "../sources/http.js";
 import type { Limiter } from "../sources/limiter.js";
 import { sameName } from "../sources/names-match.js";
-import { checkReply, labsList, parseLookup, parseSimilarArtists, parseSimilarRecordings, parseValidation } from "./parse.js";
+import { checkReply, labsList, parseAcrLookup, parseCanonical, parseLookup, parseSimilarArtists, parseSimilarRecordings, parseValidation } from "./parse.js";
 
 export const ARTIST_ALGORITHM = "session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30";
 export const RECORDING_ALGORITHM = "session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30";
@@ -97,14 +97,43 @@ export function createListenbrainzClient(options: ListenbrainzClientOptions): Li
     return found && sameName(found.artist, artist) && sameName(found.title, title) ? found.mbid : undefined;
   }
 
+  /** ListenBrainz's own name lookup (labs, no token): the canonical recording, when the names match. */
+  async function acrLookup(artist: string, title: string): Promise<string | undefined> {
+    let found;
+    try {
+      found = parseAcrLookup(labsList(await get(LABS, "acr-lookup/json", { artist_credit_name: artist, recording_name: title })));
+    } catch (e) {
+      if (e instanceof SourceError && e.kind !== "bad-credentials") return undefined;
+      throw e;
+    }
+    return found && sameName(found.artist, artist) && sameName(found.title, title) ? found.mbid : undefined;
+  }
+
+  /** Similar songs are keyed by the canonical recording; MusicBrainz may give any recording of the song. */
+  async function canonical(id: string): Promise<string> {
+    try {
+      return parseCanonical(labsList(await get(LABS, "recording-mbid-lookup/json", { recording_mbid: id }))) ?? id;
+    } catch (e) {
+      if (e instanceof SourceError && e.kind !== "bad-credentials") return id;
+      throw e;
+    }
+  }
+
   async function recordingId(artist: string, title: string, hint: SongHint | undefined): Promise<string | undefined> {
     const key = cacheKey("lb.recording-id", artist, title);
     const hit = cached<string>(key);
     if (hit) return hit.value?.[0];
     let id: string | undefined;
-    if (hint?.isrc) id = (await musicbrainz.recordingIds({ artist, title, isrc: hint.isrc }))?.[0];
+    if (hint?.isrc) {
+      const first = (await musicbrainz.recordingIds({ artist, title, isrc: hint.isrc }))?.[0];
+      if (first !== undefined) id = await canonical(first);
+    }
     id ??= await lookupByName(artist, title);
-    id ??= (await musicbrainz.recordingIds({ artist, title }))?.[0];
+    id ??= await acrLookup(artist, title);
+    if (id === undefined) {
+      const first = (await musicbrainz.recordingIds({ artist, title }))?.[0];
+      if (first !== undefined) id = await canonical(first);
+    }
     remember(key, id === undefined ? null : [id]);
     return id;
   }

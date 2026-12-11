@@ -1617,8 +1617,10 @@ cache* and *Turn off*.
 
 **What it sends, and MusicBrainz.** ListenBrainz's answers are about
 MusicBrainz ids, so crosstune looks the songs and artists up on MusicBrainz
-first, by the song's ISRC when it has one, otherwise by exact name, and with a
-token by ListenBrainz's own name lookup for songs. **Turning ListenBrainz on
+first. Songs go by the ISRC when there is one, then (with a token) ListenBrainz's
+metadata lookup, then ListenBrainz's own name lookup, then an exact-name
+MusicBrainz search; the id found is turned into the song's canonical recording,
+which is the one ListenBrainz has data for. **Turning ListenBrainz on
 therefore also permits these MusicBrainz lookups**, whether or not MusicBrainz is
 turned on below. What leaves your computer is artist names, song titles and
 ISRCs, and the token if you set one. A name MusicBrainz cannot match exactly is

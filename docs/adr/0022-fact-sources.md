@@ -36,13 +36,17 @@ This generalises ADR-0021 to every fact source; its rules stand for each.
   `crosstune/<version> ( https://github.com/areksh/crosstune )` and no user
   detail.
 - **ListenBrainz uses MusicBrainz, and says so.** ListenBrainz's labs answers
-  take MBIDs. They are found, in order, by the song's ISRC through MusicBrainz,
-  then (with a token) by ListenBrainz's name lookup, then by an exact,
-  single, case- and accent-insensitive name match in MusicBrainz's search;
-  otherwise the answer is "not known" (ADR-0012's caution). Turning ListenBrainz
+  take the *canonical* recording's MBID (MusicBrainz's search and ISRC lookups
+  return arbitrary recordings, such as a live take, for which labs knows
+  nothing). It is found, in order, by the song's ISRC through MusicBrainz, then
+  (with a token) by ListenBrainz's metadata lookup, then by labs' own
+  `acr-lookup` on the names (no token needed), then by an exact, single, case-
+  and accent-insensitive name match in MusicBrainz's search; ids from
+  MusicBrainz are turned canonical with labs' `recording-mbid-lookup`.
+  Otherwise the answer is "not known" (ADR-0012's caution). Turning ListenBrainz
   on is the user's say for those MusicBrainz requests, whether or not
   MusicBrainz is turned on as a source; Settings says so. Artists always use the
-  MusicBrainz name search: a token speeds up song questions only. The resolved
+  MusicBrainz name search: a token only speeds things up. The resolved
   ids are cached with ListenBrainz's cache, so turning it off removes them.
 - **Signed in is faster, through the headers.** Without a token ListenBrainz is
   paced at 1 request a second, with one at 2, and in both cases a source's

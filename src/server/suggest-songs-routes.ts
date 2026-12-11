@@ -73,7 +73,7 @@ function parseSeeds(raw: unknown, max: number): Parsed<SeedSong[]> {
  */
 function asksPerSecond(from: SuggestFrom, deps: ApiDeps): number {
   if (from === "lastfm") return 4;
-  return deps.sources?.stores?.listenbrainz.read()?.token !== undefined ? 2 : 1 / 3;
+  return deps.sources?.stores?.listenbrainz.read()?.token !== undefined ? 2 : 1 / 2;
 }
 
 function parsePlaylist(raw: unknown): PlaylistId | undefined {
