@@ -89,6 +89,8 @@ export interface StartServerOptions {
   /** Notification channels and the test send (see ApiDeps). */
   notify?: ApiDeps["notify"];
   cache?: ApiDeps["cache"];
+  /** The preferences routes (see ApiDeps). */
+  preferencesApi?: ApiDeps["preferencesApi"];
   sources?: ApiDeps["sources"];
   /** Where a request can take similar artists from (see ApiDeps). */
   similarVia?: ApiDeps["similarVia"];
@@ -246,6 +248,7 @@ async function handle(
         ...(options.preferences !== undefined && { preferences: options.preferences }),
         ...(options.notify !== undefined && { notify: options.notify }),
         ...(options.cache !== undefined && { cache: options.cache }),
+        ...(options.preferencesApi !== undefined && { preferencesApi: options.preferencesApi }),
         ...(options.sources !== undefined && { sources: options.sources }),
         ...(options.similarVia !== undefined && { similarVia: options.similarVia }),
         ...(options.backup !== undefined && { backup: options.backup }),

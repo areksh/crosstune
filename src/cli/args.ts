@@ -3,6 +3,7 @@
  */
 
 import { CACHE_KINDS, type CacheKind } from "../settings/cache.js";
+import { PREFERENCE_DEFAULTS, PREFERENCE_GROUPS, type PreferenceGroup } from "../settings/preferences.js";
 import type { BackupChange } from "../backup/change.js";
 import { isServiceName, SERVICES, type ServiceName } from "../services/names.js";
 import { isSimilarFrom, isSuggestFrom, MAX_FIT_MINUTES, NO_DEFAULTS, NUMBER_DEFAULTS, SIMILAR_SOURCES, SUGGEST_SOURCES, type Defaults, type NumberDefault, type SimilarFrom, type SuggestFrom } from "../settings/model.js";
@@ -2330,7 +2331,70 @@ export type SettingsArgs =
   | { action: "musicbrainz-show" | "musicbrainz-on" | "musicbrainz-off" | "musicbrainz-clear-cache" }
   | { action: "cache-show" | "cache-reset" }
   | { action: "cache-set"; change: { days?: Partial<Record<CacheKind, number>>; playlists?: boolean; maxMegabytes?: number } }
-  | { action: "cache-clear"; kind?: CacheKind | "playlists" };
+  | { action: "cache-clear"; kind?: CacheKind | "playlists" }
+  | { action: "preferences-show" }
+  | { action: "preferences-reset"; group?: PreferenceGroup; yes: boolean }
+  | { action: "preferences-set"; change: Record<string, Record<string, unknown>>; yes: boolean };
+
+const kebab = (field: string): string => field.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+
+/**
+ * `settings preferences [reset]`, `settings <group> reset [--yes]` and
+ * `settings <group> <field> <value> [--yes]` (the fields in kebab-case). Ranges
+ * are checked where the change is applied; `--yes` goes ahead with a change that
+ * shortens how long things are kept.
+ */
+function parsePreferencesArgs(group: string, words: readonly string[]): SettingsArgs {
+  const yes = words.includes("--yes");
+  const [first, value, ...extra] = words.filter((w) => w !== "--yes");
+  if (group === "preferences") {
+    if (first === undefined) {
+      return { action: "preferences-show" };
+    }
+    if (first !== "reset" || value !== undefined) {
+      throw new Error(`Unknown argument: ${value === undefined ? first : value}`);
+    }
+    return { action: "preferences-reset", yes };
+  }
+  const name = group as PreferenceGroup;
+  const fields = Object.keys(PREFERENCE_DEFAULTS[name]);
+  if (first === undefined) {
+    throw new Error(`Use settings ${group} <${fields.map(kebab).join(" | ")}> <value>, or settings ${group} reset`);
+  }
+  if (first === "reset") {
+    if (value !== undefined) {
+      throw new Error(`Unknown argument: ${value}`);
+    }
+    return { action: "preferences-reset", group: name, yes };
+  }
+  const field = fields.find((f) => kebab(f) === first);
+  if (field === undefined) {
+    throw new Error(`Unknown setting: ${group} ${first} (one of ${fields.map(kebab).join(", ")})`);
+  }
+  if (value === undefined) {
+    throw new Error(`settings ${group} ${first} needs a value`);
+  }
+  if (extra.length > 0) {
+    throw new Error(`Unknown argument: ${extra[0]}`);
+  }
+  if (value.startsWith("--")) {
+    throw new Error(`Unknown argument: ${value}`);
+  }
+  const sample: unknown = (PREFERENCE_DEFAULTS[name] as Record<string, unknown>)[field];
+  let parsed: unknown = value;
+  if (typeof sample === "boolean") {
+    if (value !== "on" && value !== "off") {
+      throw new Error(`settings ${group} ${first} needs on or off`);
+    }
+    parsed = value === "on";
+  } else if (typeof sample === "number") {
+    if (!/^\d+$/.test(value)) {
+      throw new Error(`settings ${group} ${first} needs a whole number`);
+    }
+    parsed = Number(value);
+  }
+  return { action: "preferences-set", change: { [group]: { [field]: parsed } }, yes };
+}
 
 /**
  * Parse the arguments for the `settings` command: nothing (show), `never add
@@ -2343,7 +2407,8 @@ export type SettingsArgs =
  * `listenbrainz` (show), `listenbrainz on|<token>`, `listenbrainz check|off|clear-cache`,
  * `musicbrainz` (show), `musicbrainz on|off|clear-cache`, `cache` (show),
  * `cache <kind> <days>`, `cache playlists on|off`, `cache size <megabytes>`,
- * `cache reset`, `cache clear [<kind>|playlists]`. Terms are
+ * `cache reset`, `cache clear [<kind>|playlists]`, `preferences [reset]`,
+ * `<ui|schedule|kept|advanced> <field> <value> [--yes]` and `<group> reset`. Terms are
  * checked here so a typo fails before anything is read.
  *
  * @throws {Error} on an unknown action, a missing or invalid term or value.
@@ -2352,6 +2417,9 @@ export function parseSettingsArgs(argv: readonly string[]): SettingsArgs {
   const [action, ...rest] = argv;
   if (action === undefined || (action === "show" && rest.length === 0)) {
     return { action: "show" };
+  }
+  if (action === "preferences" || (PREFERENCE_GROUPS as readonly string[]).includes(action)) {
+    return parsePreferencesArgs(action, rest);
   }
   switch (action) {
     case "cache":

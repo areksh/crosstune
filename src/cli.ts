@@ -135,6 +135,8 @@
  *   crosstune settings lastfm [<username> <api-key> | check | off | clear-cache]
  *   crosstune settings listenbrainz [on | <token> | check | off | clear-cache]
  *   crosstune settings musicbrainz [on | off | clear-cache]
+ *   crosstune settings preferences [reset]
+ *   crosstune settings <ui|schedule|kept|advanced> <field> <value> [--yes] | reset [--yes]
  *       Show or change the never-list (artists, and song or album terms you
  *       never want added; plain terms or /patterns/) and the two switches
  *       around it. The never-list applies to the playlist builders,
@@ -400,7 +402,18 @@ import { doctorAccounts as doctorAccountsOf } from "./cli/doctor-accounts.js";
 import { realProbes } from "./cli/doctor-probes.js";
 import { filePreferences, preferencesReader } from "./cli/preferences-store.js";
 import { serveStart, fellBackLine } from "./cli/serve-options.js";
-import { ceilingQuality, PREFERENCE_DEFAULTS, type Preferences } from "./settings/preferences.js";
+import {
+  applyPreferencesChange,
+  ceilingQuality,
+  PREFERENCE_DEFAULTS,
+  PREFERENCE_GROUPS,
+  PREFERENCE_LABELS,
+  resetPreferences,
+  type Preferences,
+} from "./settings/preferences.js";
+import { shortened, shorteningMessage } from "./settings/shortening.js";
+import { keptCounts } from "./cli/kept-counts.js";
+import type { PreferencesDeps } from "./server/preferences-routes.js";
 import { shared } from "./server/shared.js";
 import { openInBrowser } from "./cli/open-browser.js";
 import {
@@ -1319,6 +1332,7 @@ async function startUi(
       newId: () => randomBytes(4).toString("hex"),
       test: (channels) => send(channels, TEST_MESSAGE, realSendDeps()),
     },
+    preferencesApi: preferencesApi(),
     cache: {
       settings: fileCacheSettings(),
       size: () => cacheFolderSize(cacheDir()),
@@ -2887,7 +2901,64 @@ function runCacheSettings(args: Extract<SettingsArgs, { action: `cache-${string}
   output.set("cache", settings);
 }
 
+/** The preferences' routes: the file, what a shortening would remove, and the process taking a change at once. */
+function preferencesApi(): PreferencesDeps {
+  return {
+    store: filePreferences(),
+    counts: (current, next) => keptCounts(configDir(), current, next, new Date()),
+    onChanged: applyLivePreferences,
+  };
+}
+
+/** What the running process holds from the preferences (the rest is read again where it is used). */
+function applyLivePreferences(preferences: Preferences): void {
+  setReadsAtOnce(preferences.advanced.readsAtOnce);
+  setLengthSlack(preferences.advanced.lengthSlackSeconds);
+}
+
+/** `settings preferences`, `settings <group> <field> <value>` and `settings <group> reset`. */
+function runPreferencesSettings(args: Extract<SettingsArgs, { action: `preferences-${string}` }>): void {
+  const store = filePreferences();
+  let preferences = store.read();
+  if (args.action !== "preferences-show") {
+    const current = preferences;
+    const next =
+      args.action === "preferences-set" ? applyPreferencesChange(current, args.change) : resetPreferences(current, args.group);
+    if (!args.yes && shortened(current.kept, next.kept)) {
+      let counts: { versions: number; logEntries: number };
+      try {
+        counts = keptCounts(configDir(), current.kept, next.kept, new Date());
+      } catch (error) {
+        logger.error(`Could not count what would be removed: ${(error as Error).message}`);
+        process.exitCode = 1;
+        return;
+      }
+      logger.error(`${shorteningMessage(counts)} Run it again with --yes to go ahead.`);
+      process.exitCode = 1;
+      return;
+    }
+    preferences = args.action === "preferences-set" ? store.update(args.change) : store.reset(args.group);
+    applyLivePreferences(preferences);
+  }
+  for (const group of PREFERENCE_GROUPS) {
+    logger.info(`${group}:`);
+    const values: Record<string, unknown> = preferences[group];
+    const defaults: Record<string, unknown> = PREFERENCE_DEFAULTS[group];
+    const labels: Record<string, string> = PREFERENCE_LABELS[group];
+    for (const field of Object.keys(values)) {
+      const value = typeof values[field] === "boolean" ? onOff(values[field] === true) : String(values[field]);
+      const mark = values[field] === defaults[field] ? "" : "  (changed)";
+      logger.info(`  ${field.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}: ${value}  ${labels[field] ?? ""}${mark}`);
+    }
+  }
+  output.set("preferences", preferences);
+}
+
 async function runSettings(args: SettingsArgs): Promise<void> {
+  if (args.action.startsWith("preferences-")) {
+    runPreferencesSettings(args as Extract<SettingsArgs, { action: `preferences-${string}` }>);
+    return;
+  }
   if (args.action.startsWith("cache-")) {
     runCacheSettings(args as Extract<SettingsArgs, { action: `cache-${string}` }>);
     return;

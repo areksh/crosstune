@@ -37,6 +37,7 @@ import { LINKS_PREFIX, linkRoutes } from "./link-routes.js";
 import { BACKUP_PREFIX, backupRoutes, type BackupDeps } from "./backup-routes.js";
 import { SourceError } from "../sources/errors.js";
 import { CACHE_PREFIX, cacheRoutes, type CacheDeps } from "./cache-routes.js";
+import { PREFERENCES_PREFIX, preferencesRoutes, type PreferencesDeps } from "./preferences-routes.js";
 import { LASTFM_PREFIX, lastfmRoutes } from "./lastfm-routes.js";
 import { LISTENBRAINZ_PREFIX, listenbrainzRoutes } from "./listenbrainz-routes.js";
 import { MUSICBRAINZ_PREFIX, musicbrainzRoutes } from "./musicbrainz-routes.js";
@@ -294,6 +295,8 @@ export interface ApiDeps {
   similarVia?: (service: MusicService, from: SimilarFrom) => MusicService;
   /** The saved preferences (read again by the caller as it likes); the defaults without it. */
   preferences?: () => Preferences;
+  /** Showing, changing and resetting the preferences; without it the preferences routes answer 404. */
+  preferencesApi?: PreferencesDeps;
   /** The signed-in user's id on each service (with `accounts`). */
   ownerIds?: ReadonlySet<UserId>;
   nonce: string;
@@ -451,6 +454,7 @@ const FOR_ALL = [
   SETTINGS_PREFIX,
   NOTIFY_PREFIX,
   CACHE_PREFIX,
+  PREFERENCES_PREFIX,
   LASTFM_PREFIX,
   LISTENBRAINZ_PREFIX,
   MUSICBRAINZ_PREFIX,
@@ -536,6 +540,12 @@ async function route(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
   }
   if ((req.path === CACHE_PREFIX || req.path.startsWith(`${CACHE_PREFIX}/`)) && deps.cache !== undefined) {
     const answer = await cacheRoutes(req, deps.cache);
+    if (answer !== undefined) {
+      return answer;
+    }
+  }
+  if ((req.path === PREFERENCES_PREFIX || req.path.startsWith(`${PREFERENCES_PREFIX}/`)) && deps.preferencesApi !== undefined) {
+    const answer = await preferencesRoutes(req, deps.preferencesApi, deps.port);
     if (answer !== undefined) {
       return answer;
     }

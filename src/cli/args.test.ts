@@ -2046,6 +2046,38 @@ describe("parseSettingsArgs: cache", () => {
   });
 });
 
+describe("parseSettingsArgs: preferences", () => {
+  it("shows, sets by kebab-case name, and resets", () => {
+    expect(parseSettingsArgs(["preferences"])).toEqual({ action: "preferences-show" });
+    expect(parseSettingsArgs(["preferences", "reset"])).toEqual({ action: "preferences-reset", yes: false });
+    expect(parseSettingsArgs(["kept", "reset"])).toEqual({ action: "preferences-reset", group: "kept", yes: false });
+    expect(parseSettingsArgs(["kept", "reset", "--yes"])).toEqual({ action: "preferences-reset", group: "kept", yes: true });
+    expect(parseSettingsArgs(["ui", "port", "4567"])).toEqual({ action: "preferences-set", change: { ui: { port: 4567 } }, yes: false });
+    expect(parseSettingsArgs(["ui", "open-browser", "off"])).toEqual({ action: "preferences-set", change: { ui: { openBrowser: false } }, yes: false });
+    expect(parseSettingsArgs(["kept", "snapshot-daily-days", "30", "--yes"])).toEqual({
+      action: "preferences-set",
+      change: { kept: { snapshotDailyDays: 30 } },
+      yes: true,
+    });
+    expect(parseSettingsArgs(["schedule", "job-at", "07:30"])).toEqual({ action: "preferences-set", change: { schedule: { jobAt: "07:30" } }, yes: false });
+    expect(parseSettingsArgs(["advanced", "upgrade-ceiling", "24/96"])).toEqual({
+      action: "preferences-set",
+      change: { advanced: { upgradeCeiling: "24/96" } },
+      yes: false,
+    });
+  });
+
+  it("refuses an unknown setting, a missing or unusable value, and stray words", () => {
+    expect(() => parseSettingsArgs(["kept", "nope", "3"])).toThrow(/^Unknown setting: kept nope \(one of snapshot-all-days, /);
+    expect(() => parseSettingsArgs(["kept", "snapshot-daily-days"])).toThrow("settings kept snapshot-daily-days needs a value");
+    expect(() => parseSettingsArgs(["kept", "snapshot-daily-days", "many"])).toThrow("settings kept snapshot-daily-days needs a whole number");
+    expect(() => parseSettingsArgs(["ui", "open-browser", "maybe"])).toThrow("settings ui open-browser needs on or off");
+    expect(() => parseSettingsArgs(["ui", "port", "1", "2"])).toThrow("Unknown argument: 2");
+    expect(() => parseSettingsArgs(["ui", "port", "1", "--no"])).toThrow("Unknown argument: --no");
+    expect(() => parseSettingsArgs(["preferences", "kept"])).toThrow("Unknown argument: kept");
+  });
+});
+
 describe("saved tool defaults in the parsers", () => {
   const saved = {
     ...NO_DEFAULTS,
