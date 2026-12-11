@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { HISTORY_TOOLS, toolName } from "../features/history.js";
 import type { LastfmClient } from "../lastfm/client.js";
-import { LastfmError } from "../lastfm/parse.js";
+import { SourceError, sourceError } from "../sources/errors.js";
 import { tagId, type PlaylistId, type TrackId } from "../services/ids.js";
 import type { Track } from "../services/model.js";
 import type { ApiDeps, ApiRequest } from "./router.js";
@@ -15,7 +15,7 @@ const held: Track[] = [
   { id: tid(2), title: "Other", artist: "Band" },
 ];
 
-function setup(options: { lastfm?: boolean; similar?: (artist: string, title: string) => Promise<{ artist: string; title: string; match: number }[] | undefined> } = {}) {
+function setup(options: { lastfm?: boolean; listenbrainz?: boolean; saved?: "lastfm" | "listenbrainz"; token?: boolean; similar?: (artist: string, title: string) => Promise<{ artist: string; title: string; match: number }[] | undefined> } = {}) {
   const similarTracks = vi.fn(options.similar ?? (async () => [] as { artist: string; title: string; match: number }[]));
   const client = { similarTracks, hasTracks: (_a: string, title: string) => title === "Held" } as unknown as LastfmClient;
   const searchTracks = vi.fn(async (query: string): Promise<Track[]> => {
@@ -24,13 +24,21 @@ function setup(options: { lastfm?: boolean; similar?: (artist: string, title: st
     return title.startsWith("Gone") ? [] : [{ id: tid(100 + title.length), title, artist: artist! }];
   });
   const service = { name: "qobuz", getPlaylistTracks: vi.fn(async () => held), searchTracks };
+  const lbTracks = vi.fn(async () => [] as { artist: string; title: string; match: number }[]);
+  const lb = { similarTracks: lbTracks, hasTracks: () => false };
   const deps = {
     service,
-    lastfm: options.lastfm === false ? { client: () => undefined } : { client: () => client },
+    settings: options.saved === undefined ? undefined : { read: () => ({ settings: { defaults: { suggestFrom: options.saved } } }) },
+    sources: {
+      registry: {
+        similarSongs: (name: string) => (name === "lastfm" ? (options.lastfm === false ? undefined : client) : options.listenbrainz === true ? lb : undefined),
+      },
+      stores: { listenbrainz: { read: () => (options.token === true ? { token: "t" } : {}) } },
+    },
   } as unknown as ApiDeps;
   const call = (action: string, body: unknown) =>
     suggestSongsRoutes({ method: "POST", path: `/api/suggest-songs/${action}`, headers: {}, body } as ApiRequest, deps);
-  return { call, similarTracks, searchTracks, service };
+  return { call, lbTracks, similarTracks, searchTracks, service };
 }
 
 const seed = (n: number) => ({ artist: "Band", title: `Song${n}` });
@@ -39,7 +47,40 @@ const sim = (names: string[]) => async () => names.map((title, i) => ({ artist: 
 describe("suggest songs routes", () => {
   it("is 409 when Last.fm is off", async () => {
     const res = await setup({ lastfm: false }).call("seeds", { playlistId: PL, cap: 100 });
-    expect(res).toEqual({ status: 409, body: { error: "Last.fm is off. Turn it on in Settings.", code: "lastfm-off" } });
+    expect(res).toEqual({ status: 409, body: { error: "Last.fm is off. Turn it on in Settings.", code: "source-off", source: "lastfm" } });
+  });
+
+  it("is 409 naming ListenBrainz when it is chosen and off", async () => {
+    const res = await setup().call("seeds", { playlistId: PL, cap: 100, from: "listenbrainz" });
+    expect(res).toEqual({ status: 409, body: { error: "ListenBrainz is off. Turn it on in Settings.", code: "source-off", source: "listenbrainz" } });
+  });
+
+  it("asks the saved source when the body names none", async () => {
+    const { call, lbTracks, similarTracks } = setup({ listenbrainz: true, saved: "listenbrainz" });
+    expect((await call("ask", { seeds: [seed(1)] }))?.status).toBe(200);
+    expect(lbTracks).toHaveBeenCalledTimes(1);
+    expect(similarTracks).not.toHaveBeenCalled();
+  });
+
+  it("reports the pace of each source", async () => {
+    const perSecond = async (o: Parameters<typeof setup>[0], from: string) =>
+      ((await setup(o).call("seeds", { playlistId: PL, cap: 100, from }))?.body as { perSecond: number }).perSecond;
+    expect(await perSecond({}, "lastfm")).toBe(4);
+    expect(await perSecond({ listenbrainz: true, token: true }, "listenbrainz")).toBe(1);
+    expect(await perSecond({ listenbrainz: true }, "listenbrainz")).toBe(1 / 2);
+  });
+
+  it("accepts seeds without an isrc and passes one that is there", async () => {
+    const { call, similarTracks } = setup();
+    expect((await call("ask", { seeds: [seed(1), { ...seed(2), isrc: "GBAYE9700120" }] }))?.status).toBe(200);
+    expect(similarTracks).toHaveBeenCalledWith("Band", "Song1", expect.any(Number), { isrc: undefined });
+    expect(similarTracks).toHaveBeenCalledWith("Band", "Song2", expect.any(Number), { isrc: "GBAYE9700120" });
+  });
+
+  it("refuses an isrc that is not short text, and an unknown source", async () => {
+    expect((await setup().call("ask", { seeds: [{ ...seed(1), isrc: 42 }] }))?.status).toBe(400);
+    expect((await setup().call("ask", { seeds: [{ ...seed(1), isrc: "x".repeat(21) }] }))?.status).toBe(400);
+    expect((await setup().call("ask", { seeds: [seed(1)], from: "spotify" }))?.status).toBe(400);
   });
 
   it("chooses seeds and counts the uncached", async () => {
@@ -51,6 +92,7 @@ describe("suggest songs routes", () => {
         { artist: "Band", title: "Other" },
       ],
       uncached: 1,
+      perSecond: 4,
     });
   });
 
@@ -89,7 +131,7 @@ describe("suggest songs routes", () => {
   });
 
   it("maps a Last.fm failure", async () => {
-    const { call } = setup({ similar: async () => { throw new LastfmError("rate-limited", "slow down"); } });
+    const { call } = setup({ similar: async () => { throw sourceError("lastfm", "rate-limited"); } });
     expect((await call("ask", { seeds: [seed(1)] }))?.status).toBe(429);
   });
 

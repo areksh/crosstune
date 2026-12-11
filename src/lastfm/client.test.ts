@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { cacheKey, type LastfmCache } from "./cache.js";
+import { cacheKey, type SourceCache } from "../sources/cache.js";
 import { createLastfmClient, type LastfmClientOptions } from "./client.js";
-import type { LastfmError } from "./parse.js";
+import { USER_AGENT } from "../sources/version.js";
+import type { SourceError } from "../sources/errors.js";
 
 interface Call { url: string; headers: Record<string, string> }
 
@@ -17,7 +18,7 @@ function setup(replies: Array<{ status?: number; body: unknown } | Error>, extra
     return { status: r.status ?? 200, json: async () => r.body };
   }) as unknown as typeof fetch;
   const store = new Map<string, unknown>();
-  const cache: LastfmCache = {
+  const cache: SourceCache = {
     get: (k) => (store.has(k) ? { value: store.get(k) as never } : undefined),
     set: (k, v) => void store.set(k, v),
     clear: () => store.clear(),
@@ -41,7 +42,7 @@ describe("createLastfmClient", () => {
     const url = new URL(calls[0]!.url);
     expect(url.origin + url.pathname).toBe("https://ws.audioscrobbler.com/2.0/");
     expect(Object.fromEntries(url.searchParams)).toMatchObject({ method: "track.getsimilar", artist: "Massive Attack", track: "Teardrop", limit: "30", autocorrect: "1", format: "json", api_key: "KEY" });
-    expect(calls[0]!.headers["user-agent"]).toBe("crosstune");
+    expect(calls[0]!.headers["user-agent"]).toBe(USER_AGENT);
   });
   it("asks artist.getSimilar", async () => {
     const { client, calls } = setup([{ body: { similarartists: { artist: [{ name: "Portishead", match: "1" }] } } }]);
@@ -83,7 +84,7 @@ describe("createLastfmClient", () => {
   });
   it("does not retry a bad key", async () => {
     const { client, calls } = setup([{ body: { error: 10 } }]);
-    await expect(client.similarTracks("a", "b", 30)).rejects.toMatchObject({ kind: "bad-key" });
+    await expect(client.similarTracks("a", "b", 30)).rejects.toMatchObject({ kind: "bad-credentials" });
     expect(calls).toHaveLength(1);
   });
   it("does not retry a key that needs Last.fm Pro", async () => {
@@ -94,7 +95,7 @@ describe("createLastfmClient", () => {
   it("never puts the key in an error", async () => {
     const { options } = setup([{ body: {} }]);
     const failing = createLastfmClient({ ...options, fetch: (async (u: unknown) => { throw new TypeError(`fetch failed ${String(u)}`); }) as unknown as typeof fetch });
-    await expect(failing.similarTracks("a", "b", 30)).rejects.toSatisfy((e: Error) => e.name === "LastfmError" && !e.message.includes("KEY") && !e.message.includes("api_key") && !e.message.includes("http"));
+    await expect(failing.similarTracks("a", "b", 30)).rejects.toSatisfy((e: Error) => e.name === "SourceError" && !e.message.includes("KEY") && !e.message.includes("api_key") && !e.message.includes("http"));
   });
   it("check reads the user", async () => {
     const { client, calls } = setup([{ body: { user: { name: "rj", playcount: "12" } } }]);
@@ -105,7 +106,7 @@ describe("createLastfmClient", () => {
   });
   it("check maps a missing user to no-user and never caches", async () => {
     const { client, calls } = setup([{ body: { error: 6 } }]);
-    await expect(client.check()).rejects.toSatisfy((e: LastfmError) => e.kind === "no-user");
+    await expect(client.check()).rejects.toSatisfy((e: SourceError) => e.kind === "no-user");
     await expect(client.check()).rejects.toMatchObject({ kind: "no-user" });
     expect(calls).toHaveLength(2);
   });
@@ -141,7 +142,7 @@ describe("createLastfmClient", () => {
     expect(calls).toHaveLength(1);
   });
   it("goes on when the cache throws", async () => {
-    const broken: LastfmCache = { get: () => { throw new Error("disk"); }, set: () => { throw new Error("disk"); }, clear: () => {} };
+    const broken: SourceCache = { get: () => { throw new Error("disk"); }, set: () => { throw new Error("disk"); }, clear: () => {} };
     const { client, calls } = setup([{ body: tracksBody }], { cache: broken });
     expect(await client.similarTracks("a", "b", 30)).toHaveLength(2);
     expect(client.hasTracks("a", "b")).toBe(false);

@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **ListenBrainz and MusicBrainz as sources, beside Last.fm.** Last.fm now
+  answers only for an API key whose owner has Last.fm Pro, so ListenBrainz can
+  take its place with no account. *Settings > Sources* has a section for each
+  (ListenBrainz: turn on, an optional token checked before it is saved, check,
+  clear cache, turn off; MusicBrainz: turn on, clear cache, turn off), and the
+  command line has `settings listenbrainz [on | <token> | check | off |
+  clear-cache]` and `settings musicbrainz [on | off | clear-cache]`. ListenBrainz
+  gives similar artists (a new choice for *Similar artists from*,
+  `--similar-from listenbrainz` and `settings default similar-from`) and similar
+  songs. It looks songs and artists up on MusicBrainz, by ISRC first, and
+  turning it on permits that. MusicBrainz is asked at most once a second by the
+  whole process; a token makes ListenBrainz faster (it is not needed to find
+  songs). Each has a `doctor` check and its own disposable cache (see
+  ADR-0022).
+
+### Changed
+
+- **Suggest songs takes a source.** A *Similar songs from* select on the tool,
+  `suggest-songs --from lastfm|listenbrainz` and a saved default
+  (`settings default suggest-from`, Last.fm unless changed) choose between
+  Last.fm and ListenBrainz; the chosen source answers alone. Each suggested
+  seed's ISRC now travels with it, so ListenBrainz can skip the name search.
+- **The API's `bad-key` error answer is now `bad-credentials`**, since it covers
+  a ListenBrainz token as well as a Last.fm key.
+
 ### Fixed
 
 - **Last.fm's "Pro required" answer.** Since 1 December 2026 Last.fm refuses

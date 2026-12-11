@@ -127,7 +127,11 @@
  *   crosstune settings default public on|off
  *   crosstune settings default fit <minutes>|none
  *   crosstune settings default service qobuz|tidal|spotify|none
+ *   crosstune settings default similar-from service|qobuz|tidal|lastfm|listenbrainz
+ *   crosstune settings default suggest-from lastfm|listenbrainz
  *   crosstune settings lastfm [<username> <api-key> | check | off | clear-cache]
+ *   crosstune settings listenbrainz [on | <token> | check | off | clear-cache]
+ *   crosstune settings musicbrainz [on | off | clear-cache]
  *       Show or change the never-list (artists, and song or album terms you
  *       never want added; plain terms or /patterns/) and the two switches
  *       around it. The never-list applies to the playlist builders,
@@ -137,6 +141,11 @@
  *       new-releases|smart|discovery ... --never-list apply|ignore`).
  *       `settings lastfm <username> <api-key>` turns Last.fm on (read-only,
  *       checked first; only the key's last four characters are ever shown).
+ *       `settings listenbrainz on` turns ListenBrainz on without a token (an
+ *       existing token is kept; `off` then `on` drops it); a 36-character User
+ *       Token from listenbrainz.org/settings is checked first, and only its last
+ *       four characters are ever shown. `settings musicbrainz on` turns on
+ *       MusicBrainz lookups (ListenBrainz's own lookups need no switch).
  *
  *   crosstune upgrade (--favourites | --playlist <id> | --all-playlists)
  *                        [--allow-signature-match] [--remove-unplayable] [--apply]
@@ -193,7 +202,7 @@
  *       similar one takes its place; seeds are used regardless.
  *       --skip-favourite-artists treats your favourite artists like the
  *       playlist's own; --order, --skip-favourites, --one-copy and --fit work
- *       as for playlist-from-artists. --similar-from lastfm|qobuz|tidal|service
+ *       as for playlist-from-artists. --similar-from lastfm|listenbrainz|qobuz|tidal|service
  *       takes similar artists from that source this time; without it the saved
  *       default applies. The command runs on Qobuz alone: TIDAL is refused here
  *       (use the web page), and Last.fm needs `settings lastfm`.
@@ -223,10 +232,11 @@
  *       to your favourites or follows the artists.
  *
  *   crosstune suggest-songs <playlist> [--count N] [--from-songs 50|100|250|500|all] \
- *       [--ignore-never] [--apply]
- *       Ask Last.fm for songs that fit a playlist, find them on the service and
- *       list them (exact or likely); --apply adds the exact ones. Needs
- *       `settings lastfm`.
+ *       [--ignore-never] [--from lastfm|listenbrainz] [--apply]
+ *       Ask Last.fm or ListenBrainz (--from; default the saved one) for songs
+ *       that fit a playlist, find them on the service and list them (exact or
+ *       likely); --apply adds the exact ones. Needs `settings lastfm` or
+ *       `settings listenbrainz on`.
  *
  *   crosstune split (--favourites | --playlist <id or link>) \
  *       --by <decade|genre|artist|year-added|quality|length|count> \
@@ -428,7 +438,8 @@ import {
   type NeverList,
   type RemovedArtists,
 } from "./features/never-list.js";
-import { changeSettings, NO_DEFAULTS, SIMILAR_LABELS, type Defaults, type Settings, type SimilarFrom, type SettingsStore } from "./settings/model.js";
+import { SOURCE_LABELS } from "./sources/names.js";
+import { changeSettings, NO_DEFAULTS, SIMILAR_LABELS, type Defaults, type Settings, type SimilarFrom, type SuggestFrom, type SettingsStore } from "./settings/model.js";
 import {
   commitUpgrades,
   formatUpgradeReport,
@@ -502,6 +513,7 @@ import {
 } from "./features/new-releases.js";
 import { formatHistoryList, selectEntry, toSummary, type HistorySource } from "./features/history.js";
 import { suggestSongs } from "./features/suggest-songs.js";
+import { suggestClient } from "./cli/suggest-choice.js";
 import { suggestionLine, throttledProgress } from "./cli/suggest-print.js";
 import { Journal, recordingClient } from "./features/journal.js";
 import {
@@ -526,8 +538,11 @@ import { fileLinkStateStore, fileLinkStore } from "./cli/link-store.js";
 import { fileMatches } from "./cli/match-store.js";
 import { needsDefaults, takesDefaultFlags, usedLine, withDefaultFlags } from "./cli/default-flags.js";
 import { fileSettings } from "./cli/settings-store.js";
-import { fileLastfm, lastfmCache, lastfmClientFor, lastfmClientFrom } from "./cli/lastfm-store.js";
+import { similarClient } from "./cli/similar-choice.js";
+import { fileLastfm, fileListenbrainz, fileMusicbrainz, processSources } from "./cli/source-store.js";
 import { checkLastfm, publicLastfm } from "./lastfm/settings.js";
+import { checkListenbrainz, publicListenbrainz } from "./listenbrainz/settings.js";
+import { publicMusicbrainz } from "./musicbrainz/settings.js";
 import { fileNotify, fileNotifyState } from "./cli/notify-store.js";
 import { TEST_MESSAGE } from "./notify/message.js";
 import {
@@ -1059,7 +1074,7 @@ function doctorAccounts(): Accounts {
 
 /** `crosstune doctor`'s checks, over the real probes. */
 function doctorReport(offline: boolean, ownsSignInPort: boolean): Promise<DoctorReport> {
-  return runDoctor(realProbes({ dir: configDir(), offline, accounts: doctorAccounts(), fetch, ownsSignInPort }));
+  return runDoctor(realProbes({ dir: configDir(), offline, accounts: doctorAccounts(), fetch, ownsSignInPort, sources: processSources() }));
 }
 
 async function runDoctorCommand(args: DoctorArgs): Promise<void> {
@@ -1080,13 +1095,6 @@ interface Connections {
   listener: SignInListener;
 }
 
-/** The process's one Last.fm getter (one limiter and cache, a client rebuilt only when the config changes). */
-let processLastfm: (() => LastfmClient | undefined) | undefined;
-function lastfmOfProcess(): () => LastfmClient | undefined {
-  processLastfm ??= lastfmClientFrom(fileLastfm());
-  return processLastfm;
-}
-
 function openConnections(journal: Journal): Connections {
   const hub = new ServiceHub();
   const store = fileAccountStore();
@@ -1096,7 +1104,7 @@ function openConnections(journal: Journal): Connections {
   const layers = similarLayers({
     connected: () => hub.connected(),
     savedFrom: readableSimilarFrom(() => fileSettings().read().settings.defaults.similarFrom, (message) => logger.warn(message)),
-    lastfm: () => lastfmOfProcess()(),
+    factSource: (name) => processSources().similarArtists(name),
     matches,
   });
   const accounts = new Accounts({
@@ -1208,8 +1216,6 @@ async function startUi(
   options: { port?: number } = {},
   links?: LinksService,
 ): Promise<RunningServer> {
-  const lastfmStore = fileLastfm();
-  const lastfmClient = lastfmOfProcess();
   return startServer({
     similarVia: chooseSimilar,
     ...(links !== undefined && { links }),
@@ -1222,7 +1228,10 @@ async function startUi(
       newId: () => randomBytes(4).toString("hex"),
       test: (channels) => send(channels, TEST_MESSAGE, realSendDeps()),
     },
-    lastfm: { store: lastfmStore, client: lastfmClient, clientFor: (config) => lastfmClientFor(config), clearCache: () => lastfmCache().clear() },
+    sources: {
+      registry: processSources(),
+      stores: { lastfm: fileLastfm(), listenbrainz: fileListenbrainz(), musicbrainz: fileMusicbrainz() },
+    },
     backup: backupApi(jobs.connect),
     snapshots: snapshotsApi(jobs.connect, hub),
     // One run at a time; the port is the server's own while a sign-in holds it.
@@ -2446,6 +2455,7 @@ function showDefaults(defaults: Defaults): void {
   logger.info(`  Fit to length: ${defaults.fitMinutes === null ? "(not saved)" : `${defaults.fitMinutes} minutes`}`);
   logger.info(`  Service: ${defaults.service === null ? "(not saved)" : SERVICE_LABELS[defaults.service]}`);
   logger.info(`  Similar artists from: ${defaults.similarFrom === "service" ? "the service the tool runs on" : SIMILAR_LABELS[defaults.similarFrom]}`);
+  logger.info(`  Similar songs from: ${SOURCE_LABELS[defaults.suggestFrom]}`);
 }
 
 /** `settings lastfm ...`: the public view only; the key is never printed. */
@@ -2456,14 +2466,14 @@ async function runLastfmSettings(args: Extract<SettingsArgs, { action: `lastfm-$
     output.set("lastfm", view);
     logger.info(view.on ? `Last.fm: on, user ${view.username}, key ending ${view.keyEnds}` : "Last.fm: off");
   };
-  const lastfm = lastfmClientFrom(store);
+  const lastfm = (): LastfmClient | undefined => processSources().lastfm();
   switch (args.action) {
     case "lastfm-show":
       showPublic();
       return;
     case "lastfm-set": {
       const config = checkLastfm({ username: args.username, apiKey: args.apiKey });
-      const { playcount } = await lastfmClientFor(config).check();
+      const { playcount } = await processSources().lastfmFor(config).check();
       store.write(config);
       output.set("playcount", playcount);
       showPublic();
@@ -2482,12 +2492,90 @@ async function runLastfmSettings(args: Extract<SettingsArgs, { action: `lastfm-$
     }
     case "lastfm-off":
       store.write(undefined);
-      lastfmCache().clear();
+      processSources().clearCache("lastfm");
       showPublic();
       return;
     case "lastfm-clear-cache":
-      lastfmCache().clear();
+      processSources().clearCache("lastfm");
       logger.info("Last.fm's cached answers are cleared.");
+      return;
+  }
+}
+
+/** `settings listenbrainz ...`: the public view only; the token is never printed. */
+async function runListenbrainzSettings(args: Extract<SettingsArgs, { action: `listenbrainz-${string}` }>): Promise<void> {
+  const store = fileListenbrainz();
+  const showPublic = (): void => {
+    const view = publicListenbrainz(store.read());
+    output.set("listenbrainz", view);
+    if (!view.on) {
+      logger.info("ListenBrainz: off");
+    } else if (view.tokenEnds === undefined) {
+      logger.info("ListenBrainz: on, no token");
+    } else {
+      logger.info(`ListenBrainz: on, signed in as ${view.user ?? "(unknown)"} (token …${view.tokenEnds})`);
+    }
+  };
+  switch (args.action) {
+    case "listenbrainz-show":
+      showPublic();
+      return;
+    case "listenbrainz-on": {
+      if (args.token !== undefined) {
+        const config = checkListenbrainz({ token: args.token });
+        const { user } = await processSources().listenbrainzFor(config).check();
+        store.write({ ...config, ...(user !== undefined && { user }) });
+      } else if (store.read() === undefined) {
+        store.write({});
+      }
+      showPublic();
+      return;
+    }
+    case "listenbrainz-check": {
+      const client = processSources().listenbrainz();
+      if (client === undefined) {
+        throw new Error("ListenBrainz is not turned on. Use: crosstune settings listenbrainz on");
+      }
+      const { user } = await client.check();
+      logger.info(user !== undefined ? `Signed in as ${user}.` : "ListenBrainz answers (no token).");
+      return;
+    }
+    case "listenbrainz-off":
+      store.write(undefined);
+      processSources().clearCache("listenbrainz");
+      showPublic();
+      return;
+    case "listenbrainz-clear-cache":
+      processSources().clearCache("listenbrainz");
+      logger.info("ListenBrainz's cached answers are cleared.");
+      return;
+  }
+}
+
+/** `settings musicbrainz ...`. */
+function runMusicbrainzSettings(args: Extract<SettingsArgs, { action: `musicbrainz-${string}` }>): void {
+  const store = fileMusicbrainz();
+  const showPublic = (): void => {
+    const view = publicMusicbrainz(store.read());
+    output.set("musicbrainz", view);
+    logger.info(view.on ? "MusicBrainz: on" : "MusicBrainz: off");
+  };
+  switch (args.action) {
+    case "musicbrainz-show":
+      showPublic();
+      return;
+    case "musicbrainz-on":
+      store.write({});
+      showPublic();
+      return;
+    case "musicbrainz-off":
+      store.write(undefined);
+      processSources().clearCache("musicbrainz");
+      showPublic();
+      return;
+    case "musicbrainz-clear-cache":
+      processSources().clearCache("musicbrainz");
+      logger.info("MusicBrainz's cached answers are cleared.");
       return;
   }
 }
@@ -2496,6 +2584,14 @@ async function runLastfmSettings(args: Extract<SettingsArgs, { action: `lastfm-$
 async function runSettings(args: SettingsArgs): Promise<void> {
   if (args.action.startsWith("lastfm-")) {
     await runLastfmSettings(args as Extract<SettingsArgs, { action: `lastfm-${string}` }>);
+    return;
+  }
+  if (args.action.startsWith("listenbrainz-")) {
+    await runListenbrainzSettings(args as Extract<SettingsArgs, { action: `listenbrainz-${string}` }>);
+    return;
+  }
+  if (args.action.startsWith("musicbrainz-")) {
+    runMusicbrainzSettings(args as Extract<SettingsArgs, { action: `musicbrainz-${string}` }>);
     return;
   }
   const store = fileSettings();
@@ -2812,12 +2908,7 @@ function planSimilarArtists(
   }
 
   return async (signedIn: MusicService): Promise<void> => {
-    if (from === "lastfm" && lastfmOfProcess()() === undefined) {
-      throw new Error(
-        `Last.fm is off. Turn it on with: crosstune settings lastfm <username> <api-key>${parsed.similarFrom === undefined ? ", or pass --similar-from service for this run (the saved default is Last.fm)" : ""}`,
-      );
-    }
-    const client = from === "lastfm" ? withSimilarSource(signedIn, () => from, { donors: () => [signedIn], lastfm: () => lastfmOfProcess()() }) : signedIn;
+    const client = similarClient(signedIn, from, parsed.similarFrom !== undefined, (name) => processSources().similarArtists(name));
     if (estimate.large) {
       logger.warn(`large run: ${describeEstimate(estimate)}`);
     }
@@ -3605,19 +3696,18 @@ function planSuggestSongs(argv: string[]): (client: MusicService) => Promise<voi
   const args = parseSuggestSongsArgs(argv);
   const filter = toolFilter(undefined, args.ignoreNever) ?? compileTrackFilter({});
   return async (client: MusicService): Promise<void> => {
-    const lastfm = lastfmOfProcess()();
-    if (lastfm === undefined) {
-      throw new Error("Last.fm is off. Turn it on with: crosstune settings lastfm <username> <api-key>");
-    }
+    const from: SuggestFrom =
+      args.from ?? (fileSettings().read().settings.defaults.suggestFrom);
+    const similar = suggestClient(from, (name) => processSources().similarSongs(name));
     const label = SERVICE_LABELS[client.name];
     const progress = output.json
       ? undefined
       : {
-          asked: throttledProgress("Asking Last.fm", (line) => logger.info(line)),
+          asked: throttledProgress(`Asking ${SOURCE_LABELS[from]}`, (line) => logger.info(line)),
           found: throttledProgress(`Finding on ${label}`, (line) => logger.info(line)),
         };
     const playlist = await client.getPlaylistTracks(args.playlistId);
-    const plan = await suggestSongs(lastfm, client, playlist, { cap: args.cap, count: args.count, filter }, progress);
+    const plan = await suggestSongs(similar, client, playlist, { cap: args.cap, count: args.count, filter }, progress);
     output.assign({ plan, applied: false });
     const { suggestions } = plan;
     if (suggestions.length === 0) {
@@ -4032,8 +4122,10 @@ function printUsage(): void {
       "  crosstune settings never clear",
       "  crosstune settings offer-never on|off",
       "  crosstune settings never-in-managed on|off",
-      "  crosstune settings default keep <strategy>[,<strategy>]|none | public on|off | fit <minutes>|none | service <service>|none | similar-from service|qobuz|tidal|lastfm",
+      "  crosstune settings default keep <strategy>[,<strategy>]|none | public on|off | fit <minutes>|none | service <service>|none | similar-from service|qobuz|tidal|lastfm|listenbrainz | suggest-from lastfm|listenbrainz",
       "  crosstune settings lastfm [<username> <api-key> | check | off | clear-cache]",
+      "  crosstune settings listenbrainz [on | <token> | check | off | clear-cache]",
+      "  crosstune settings musicbrainz [on | off | clear-cache]",
       "  crosstune forget <qobuz|tidal|spotify>",
       "  crosstune copy (--playlist <id> | --favourites --from <service>) --to <service> [--name <name>] [--apply] [--accept-likely]",
       "  crosstune sync",
@@ -4042,8 +4134,8 @@ function printUsage(): void {
       '  crosstune playlist-from-artists --name "<name>" [--tracks N] [--public | --private] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] "Artist" ... [--no-never-list]',
       '  crosstune playlist-from-albums --name "<name>" [--prefer <preference>] [--public | --private] [--discs <list>] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] "Artist - Album" ... [--no-never-list]',
       '  crosstune playlist-from-albums --name "<name>" --discography "<artist>" [--include albums,eps,live,compilations] [--all-versions] [--prefer <preference>] [--public | --private] [--discs <list>] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] [--no-never-list]',
-      '  crosstune similar-artists --name "<name>" [--similar N] [--depth D] [--tracks M] [--max-artists A] [--seed-tracks K] [--public | --private] [--yes] [--replace-repeats] [--skip-favourite-artists] [--similar-from service|qobuz|tidal|lastfm] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] "Artist" ... [--no-never-list]',
-      "  crosstune similar-artists --playlist <id> [--seeds S] [--similar N] [--depth D] [--tracks M] [--max-artists A] [--yes] [--replace-repeats] [--skip-favourite-artists] [--similar-from service|qobuz|tidal|lastfm] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] [--apply] [--no-never-list]",
+      '  crosstune similar-artists --name "<name>" [--similar N] [--depth D] [--tracks M] [--max-artists A] [--seed-tracks K] [--public | --private] [--yes] [--replace-repeats] [--skip-favourite-artists] [--similar-from service|qobuz|tidal|lastfm|listenbrainz] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] "Artist" ... [--no-never-list]',
+      "  crosstune similar-artists --playlist <id> [--seeds S] [--similar N] [--depth D] [--tracks M] [--max-artists A] [--yes] [--replace-repeats] [--skip-favourite-artists] [--similar-from service|qobuz|tidal|lastfm|listenbrainz] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] [--apply] [--no-never-list]",
       "  crosstune deduplicate (--playlist <id> | --favourites | --all-playlists) [--keep <strategy>[,<strategy>...]] [--include-versions] [--apply]",
       '  crosstune new-releases [--since YYYY-MM-DD | --days N] [--playlist <id>] [--include albums,eps,live,compilations] [--exclude-artist <name>]... [--exclude-album <term>]... [--exclude-track <term>]... [--name "<name>" [--public | --private] --apply | --favourite-albums --apply] [--no-never-list]',
       "  crosstune remove-artists (--playlist <id>... | --all-playlists) [--include-guests] [--never] [--apply] <artist>...",
@@ -4053,7 +4145,7 @@ function printUsage(): void {
       "  crosstune import (--favourites | --favourite-albums | --favourite-artists | --playlist <id> | --new-playlist <name> | --account) [--format <json|csv|text|m3u|spotify|apple-xml|apple-text|shazam|tunemymusic|soundiiz>] [--list <name>] [--public | --private] [--apply] [--accept-likely] <file>",
       "  crosstune combine --playlist <id> --playlist <id> [...] [--favourites] [--mode merge|only-first|common] [--order sequential|interleave|shuffle|spread] [--keep highest-quality|first] [--exact-ids-only] [--name <name>] [--public | --private] [--apply]",
       "  crosstune split (--favourites | --playlist <id or link>) --by <decade|genre|artist|year-added|quality|length|count> [--top N] [--no-rest] [--minutes N] [--tracks N] [--name-template <t>] [--public | --private] [--yes] [--apply]",
-      "  crosstune suggest-songs <playlist id or link> [--count N] [--from-songs 50|100|250|500|all] [--ignore-never] [--apply]",
+      "  crosstune suggest-songs <playlist id or link> [--count N] [--from-songs 50|100|250|500|all] [--ignore-never] [--from lastfm|listenbrainz] [--apply]",
       "  crosstune stats (--favourites | --playlist <id> | --everything) [--json] [--decade-playlist <decade> [--name <name>] [--public | --private] [--apply]]",
       "  crosstune health [--orphans-playlist [--name <name>] [--public | --private] | --favourite-albums | --follow-artists] [--apply]",
       "  crosstune history [--limit N]",
@@ -4098,7 +4190,7 @@ function printUsage(): void {
       "import resolves and reports only unless --apply is given; --account restores a backup; a Spotify playlist exported with Exportify (CSV) is recognised and matched by ISRC first.",
       'combine reports only unless --apply is given; the new playlist is named "A + B" unless --name is given.',
       'split reports only unless --apply is given; each new playlist is named "<source>: <part>" unless --name-template (with {name}, {part}, {n}) says otherwise; the source is only read.',
-      "suggest-songs needs Last.fm on (settings lastfm); it reports only unless --apply is given, which adds the exact matches (likely ones are for the web page); --count defaults to 25 (1-100), --from-songs to 100.",
+      "suggest-songs needs the chosen source on (--from lastfm|listenbrainz, default the saved one; settings lastfm or settings listenbrainz on); it reports only unless --apply is given, which adds the exact matches (likely ones are for the web page); --count defaults to 25 (1-100), --from-songs to 100.",
       'stats --decade-playlist takes a decade such as 1990s (or unknown); it creates "Favourites: 1990s" (or --name) only with --apply.',
       "Every change is recorded in history.jsonl beside the session (the last 200, up to 90 days); history lists them (--limit, default 20).",
       "undo shows how the latest change not yet undone (or the entry <id>) would be reversed, and reverses it only with --apply.",

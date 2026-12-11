@@ -7,7 +7,7 @@
  * counts only by its ISRC, or by its artist and title.
  */
 
-import { LastfmError, type LastfmErrorKind } from "../lastfm/parse.js";
+import { SourceError, STOPS_EVERY_QUESTION } from "../sources/errors.js";
 import { ServiceError } from "../services/errors.js";
 import { serviceOf, type ServiceName, type TrackId } from "../services/ids.js";
 import { normaliseIsrc } from "../services/isrc.js";
@@ -126,8 +126,6 @@ async function matchOne(
 
 /** Errors that every song would run into. */
 const STOPS_EVERY_SONG = new Set(["authentication", "quota", "rate-limited", "not-connected", "forbidden"]);
-/** Last.fm failing as a whole: every other question to it fails the same way. */
-const STOPS_EVERY_LASTFM_QUESTION = new Set<LastfmErrorKind>(["bad-key", "pro-required", "no-user", "rate-limited", "unavailable"]);
 
 /**
  * True for an error that every other song would run into as well -- signed
@@ -142,7 +140,7 @@ const STOPS_EVERY_LASTFM_QUESTION = new Set<LastfmErrorKind>(["bad-key", "pro-re
 export function stopsEverySong(error: unknown): boolean {
   return (
     (error instanceof ServiceError && STOPS_EVERY_SONG.has(error.kind)) ||
-    (error instanceof LastfmError && STOPS_EVERY_LASTFM_QUESTION.has(error.kind))
+    (error instanceof SourceError && STOPS_EVERY_QUESTION.has(error.kind))
   );
 }
 

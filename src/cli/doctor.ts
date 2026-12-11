@@ -4,7 +4,7 @@
  * limit) and never throws. The real probes are elsewhere; this changes nothing.
  */
 
-import type { LastfmErrorKind } from "../lastfm/parse.js";
+import type { SourceErrorKind } from "../sources/errors.js";
 import { count, shellWord } from "./text.js";
 
 export type CheckStatus = "ok" | "warn" | "fail" | "skip";
@@ -92,14 +92,30 @@ export interface DoctorProbes {
   signInPort(): Promise<{ port: number; state: "free" | "in-use" | "ours" | "unknown" }>;
   webFiles(): Promise<{ present: boolean }>;
   lastfm(): Promise<LastfmAnswer>;
+  listenbrainz(): Promise<ListenbrainzAnswer>;
+  musicbrainz(): Promise<MusicbrainzAnswer>;
 }
+
+/** Whether ListenBrainz is on and works; `offline` when it is on but not asked. */
+export type ListenbrainzAnswer =
+  | { on: false }
+  | { on: true; offline: true }
+  | { on: true; user?: string }
+  | { on: true; error: SourceErrorKind };
+
+/** Whether MusicBrainz is on and answers; `offline` when it is on but not asked. */
+export type MusicbrainzAnswer =
+  | { on: false }
+  | { on: true; offline: true }
+  | { on: true }
+  | { on: true; error: SourceErrorKind };
 
 /** Whether Last.fm is on and works; `offline` when it is on but not asked. */
 export type LastfmAnswer =
   | { on: false }
   | { on: true; offline: true }
   | { on: true; username: string; playcount: number }
-  | { on: true; error: LastfmErrorKind };
+  | { on: true; error: SourceErrorKind };
 
 export const PROBE_LIMIT_MS = 10_000;
 export const ENDS_SOON_DAYS = 14;
@@ -543,9 +559,9 @@ export function checkLastfmConnection(answer: LastfmAnswer): CheckResult {
     return { id, label, status: "ok", detail: `Signed in as ${answer.username}, ${answer.playcount} plays.` };
   }
   switch (answer.error) {
-    case "bad-key":
+    case "bad-credentials":
     case "no-user":
-      return { id, label, status: "fail", detail: answer.error === "bad-key" ? "Last.fm refused the API key." : "Last.fm does not know this user.", fix: "Check the username and API key in Settings." };
+      return { id, label, status: "fail", detail: answer.error === "bad-credentials" ? "Last.fm refused the API key." : "Last.fm does not know this user.", fix: "Check the username and API key in Settings." };
     case "pro-required":
       return { id, label, status: "fail", detail: "Last.fm answers this API key only if the account that owns it has Last.fm Pro.", fix: "Subscribe to Last.fm Pro on the account that made the API key, or turn Last.fm off in Settings." };
     case "rate-limited":
@@ -553,6 +569,51 @@ export function checkLastfmConnection(answer: LastfmAnswer): CheckResult {
     default:
       return { id, label, status: "warn", detail: "Last.fm is not answering just now.", fix: "Run crosstune doctor again later." };
   }
+}
+
+export function checkListenbrainzConnection(answer: ListenbrainzAnswer): CheckResult {
+  const id = "listenbrainz";
+  const label = "ListenBrainz";
+  if (!answer.on) {
+    return { id, label, status: "skip", detail: "Not turned on." };
+  }
+  if ("offline" in answer) {
+    return { id, label, status: "skip", detail: "Turned on; not checked offline." };
+  }
+  if ("error" in answer) {
+    switch (answer.error) {
+      case "bad-credentials":
+        return {
+          id,
+          label,
+          status: "fail",
+          detail: "ListenBrainz refused the token.",
+          fix: "Paste a new token from listenbrainz.org/settings: crosstune settings listenbrainz <token>",
+        };
+      case "rate-limited":
+        return { id, label, status: "warn", detail: "ListenBrainz asked us to slow down.", fix: "Run crosstune doctor again in a minute." };
+      default:
+        return { id, label, status: "warn", detail: "ListenBrainz is not answering just now.", fix: "Run crosstune doctor again later." };
+    }
+  }
+  return { id, label, status: "ok", detail: answer.user !== undefined ? `Signed in as ${answer.user}.` : "Answering, without a token." };
+}
+
+export function checkMusicbrainzConnection(answer: MusicbrainzAnswer): CheckResult {
+  const id = "musicbrainz";
+  const label = "MusicBrainz";
+  if (!answer.on) {
+    return { id, label, status: "skip", detail: "Not turned on." };
+  }
+  if ("offline" in answer) {
+    return { id, label, status: "skip", detail: "Turned on; not checked offline." };
+  }
+  if ("error" in answer) {
+    return answer.error === "rate-limited"
+      ? { id, label, status: "warn", detail: "MusicBrainz asked us to slow down.", fix: "Run crosstune doctor again in a minute." }
+      : { id, label, status: "warn", detail: "MusicBrainz is not answering just now.", fix: "Run crosstune doctor again later." };
+  }
+  return { id, label, status: "ok", detail: "Answering." };
 }
 
 export function checkWebFiles(answer: { present: boolean }): CheckResult {
@@ -597,7 +658,7 @@ function judge<T>(id: string, label: string, answer: Settled<T>, check: (value: 
 
 export async function runDoctor(probes: DoctorProbes, options: { limitMs?: number } = {}): Promise<DoctorReport> {
   const limit = options.limitMs ?? PROBE_LIMIT_MS;
-  const [configDir, files, locks, bundle, accounts, schedule, attention, backupDir, port, webFiles, lastfm] = await Promise.all([
+  const [configDir, files, locks, bundle, accounts, schedule, attention, backupDir, port, webFiles, lastfm, listenbrainz, musicbrainz] = await Promise.all([
     ask(() => probes.configDir(), limit),
     ask(() => probes.files(), limit),
     ask(() => probes.locks(), limit),
@@ -609,6 +670,8 @@ export async function runDoctor(probes: DoctorProbes, options: { limitMs?: numbe
     ask(() => probes.signInPort(), limit),
     ask(() => probes.webFiles(), limit),
     ask(() => probes.lastfm(), limit),
+    ask(() => probes.listenbrainz(), limit),
+    ask(() => probes.musicbrainz(), limit),
   ]);
   const now = probes.now();
   // Qobuz is in use unless it is plainly not set up (or the accounts could not be asked).
@@ -628,6 +691,8 @@ export async function runDoctor(probes: DoctorProbes, options: { limitMs?: numbe
     ...judge("port", "Sign-in port", port, (v) => [checkPort(v)]),
     ...judge("web-files", "Web page files", webFiles, (v) => [checkWebFiles(v)]),
     ...judge("lastfm", "Last.fm", lastfm, (v) => [checkLastfmConnection(v)]),
+    ...judge("listenbrainz", "ListenBrainz", listenbrainz, (v) => [checkListenbrainzConnection(v)]),
+    ...judge("musicbrainz", "MusicBrainz", musicbrainz, (v) => [checkMusicbrainzConnection(v)]),
   ];
   return {
     at: now.toISOString(),

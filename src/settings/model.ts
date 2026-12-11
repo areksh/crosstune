@@ -24,17 +24,32 @@ export interface Defaults {
   service: ServiceName | null;
   /** Where a tool that needs similar artists gets them: "service" is the one the tool runs on. */
   similarFrom: SimilarFrom;
+  /** Where suggest-songs gets similar songs. */
+  suggestFrom: SuggestFrom;
 }
 
-export const SIMILAR_SOURCES = ["service", "qobuz", "tidal", "lastfm"] as const;
+export const SIMILAR_SOURCES = ["service", "qobuz", "tidal", "lastfm", "listenbrainz"] as const;
 export type SimilarFrom = (typeof SIMILAR_SOURCES)[number];
 /** How each named source reads in a sentence. */
-export const SIMILAR_LABELS: Record<Exclude<SimilarFrom, "service">, string> = { qobuz: "Qobuz", tidal: "TIDAL", lastfm: "Last.fm" };
+export const SIMILAR_LABELS: Record<Exclude<SimilarFrom, "service">, string> = { qobuz: "Qobuz", tidal: "TIDAL", lastfm: "Last.fm", listenbrainz: "ListenBrainz" };
 export function isSimilarFrom(value: unknown): value is SimilarFrom {
   return typeof value === "string" && (SIMILAR_SOURCES as readonly string[]).includes(value);
 }
 
-export const NO_DEFAULTS: Defaults = { keep: [], publicPlaylists: false, fitMinutes: null, service: null, similarFrom: "service" };
+export const SUGGEST_SOURCES = ["lastfm", "listenbrainz"] as const;
+export type SuggestFrom = (typeof SUGGEST_SOURCES)[number];
+export function isSuggestFrom(value: unknown): value is SuggestFrom {
+  return typeof value === "string" && (SUGGEST_SOURCES as readonly string[]).includes(value);
+}
+
+export const NO_DEFAULTS: Defaults = {
+  keep: [],
+  publicPlaylists: false,
+  fitMinutes: null,
+  service: null,
+  similarFrom: "service",
+  suggestFrom: "lastfm",
+};
 export const MAX_FIT_MINUTES = 1440;
 
 export interface Settings {
@@ -98,6 +113,7 @@ const KEEP_MESSAGE = `defaults.keep must be one or two of: ${KEEP_STRATEGIES.joi
 const FIT_MESSAGE = `defaults.fitMinutes must be a whole number from 1 to ${MAX_FIT_MINUTES}, or null`;
 const SERVICE_MESSAGE = `defaults.service must be one of: ${SERVICES.join(", ")}, or null`;
 const SIMILAR_MESSAGE = `defaults.similarFrom must be one of: ${SIMILAR_SOURCES.join(", ")}`;
+const SUGGEST_MESSAGE = `defaults.suggestFrom must be one of: ${SUGGEST_SOURCES.join(", ")}`;
 const PUBLIC_MESSAGE = "defaults.publicPlaylists must be true or false";
 
 const isKeep = (value: unknown): value is KeepStrategy[] =>
@@ -210,6 +226,12 @@ export function readSettings(raw: unknown): SettingsRead {
       target.similarFrom = similarFrom;
     } else if (similarFrom !== undefined) {
       problems.push(`defaults.similarFrom: ${JSON.stringify(similarFrom)} is not one of: ${SIMILAR_SOURCES.join(", ")}`);
+    }
+    const suggestFrom = storedDefaults["suggestFrom"];
+    if (isSuggestFrom(suggestFrom)) {
+      target.suggestFrom = suggestFrom;
+    } else if (suggestFrom !== undefined) {
+      problems.push(`defaults.suggestFrom: ${JSON.stringify(suggestFrom)} is not one of: ${SUGGEST_SOURCES.join(", ")}`);
     }
   }
   return { settings, problems };
@@ -346,6 +368,12 @@ function changeDefaults(current: Defaults, change: unknown): Defaults {
           throw new SettingsError(SIMILAR_MESSAGE);
         }
         next.similarFrom = value;
+        break;
+      case "suggestFrom":
+        if (!isSuggestFrom(value)) {
+          throw new SettingsError(SUGGEST_MESSAGE);
+        }
+        next.suggestFrom = value;
         break;
       default:
         throw new SettingsError(`unknown default: ${key}`);

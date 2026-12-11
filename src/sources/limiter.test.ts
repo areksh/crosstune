@@ -52,4 +52,43 @@ describe("createLimiter", () => {
   it("works with the real clock", async () => {
     await createLimiter(LASTFM_PER_SECOND).take();
   });
+
+  describe("observe", () => {
+    const reset = (remaining: string) => new Headers({ "x-ratelimit-remaining": remaining, "x-ratelimit-reset-in": "6" });
+
+    it("holds the next turn until the reset when none remain", async () => {
+      const clock = fakeClock();
+      const limiter = createLimiter(1, clock);
+      limiter.observe!(reset("0"));
+      await limiter.take();
+      expect(clock.now()).toBe(6000);
+    });
+
+    it("changes nothing while some remain, or without the headers", async () => {
+      const clock = fakeClock();
+      const limiter = createLimiter(1, clock);
+      limiter.observe!(reset("5"));
+      limiter.observe!(new Headers());
+      await limiter.take();
+      expect(clock.now()).toBe(0);
+    });
+
+    it("ignores an unreadable or empty remaining", async () => {
+      for (const bad of ["abc", ""]) {
+        const clock = fakeClock();
+        const limiter = createLimiter(1, clock);
+        limiter.observe!(reset(bad));
+        await limiter.take();
+        expect(clock.now()).toBe(0);
+      }
+    });
+
+    it("holds at most a minute", async () => {
+      const clock = fakeClock();
+      const limiter = createLimiter(1, clock);
+      limiter.observe!(new Headers({ "x-ratelimit-remaining": "0", "x-ratelimit-reset-in": "3600" }));
+      await limiter.take();
+      expect(clock.now()).toBe(60000);
+    });
+  });
 });

@@ -13,6 +13,8 @@ import { fieldValues, fitOptions, forgetOnDefaultChange, KEEP_FIELDS, FIT_FIELDS
 import type { Defaults, Settings } from "../../settings/model.js";
 import { el, showError } from "../dom.js";
 import { onSettingsLoaded, saveSettings, settings } from "../never.js";
+import { isSuggestFrom, SUGGEST_SOURCES } from "../../settings/model.js";
+import { SOURCE_LABELS } from "../../sources/names.js";
 import { chosenSimilarFrom, fillSimilarFrom } from "./similar-from.js";
 import { VIEW_SHOWN } from "../route-state.js";
 import { connectedServices, forgetService, rememberedService } from "../service.js";
@@ -77,6 +79,9 @@ function fillFrom(loaded: Settings): void {
   select("defaults-fit").value = defaults.fitMinutes === null ? "" : String(defaults.fitMinutes);
   select("defaults-service").value = defaults.service ?? "";
   fillSimilarFrom(select("defaults-similar-from"), defaults.similarFrom);
+  const suggest = select("defaults-suggest-from");
+  suggest.replaceChildren(...SUGGEST_SOURCES.map((value) => new Option(SOURCE_LABELS[value], value)));
+  suggest.value = defaults.suggestFrom;
 }
 
 function show(): void {
@@ -99,6 +104,7 @@ async function onSave(): Promise<void> {
   showError(el("defaults-error"), undefined);
   showError(el("defaults-result"), undefined);
   const similar = chosenSimilarFrom(select("defaults-similar-from"));
+  const suggest = isSuggestFrom(select("defaults-suggest-from").value) ? select("defaults-suggest-from").value : undefined;
   const serviceBefore = settings()?.defaults.service ?? null;
   try {
     const saved = await saveSettings({
@@ -109,6 +115,7 @@ async function onSave(): Promise<void> {
         service: service === "" ? null : service,
         // Left out when the select holds none: a save never overwrites the saved source with a made-up one.
         ...(similar !== undefined && { similarFrom: similar }),
+        ...(suggest !== undefined && { suggestFrom: suggest }),
       },
     });
     // A new default service opens the next load there, not on the service this browser remembers.

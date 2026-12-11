@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { LastfmError } from "../lastfm/parse.js";
-import type { LastfmSimilar } from "../lastfm/client.js";
+import { SourceError, sourceError } from "../sources/errors.js";
+import type { SimilarArtists } from "../sources/capabilities.js";
 import type { SimilarFrom } from "../settings/model.js";
 import { tagId, type ArtistId, type ServiceName } from "./ids.js";
 import type { Artist } from "./model.js";
@@ -23,19 +23,19 @@ function stub(name: ServiceName, known: Artist[], similar: Artist[] = []): Music
 
 const seed = tagId<ArtistId>("qobuz", 1);
 
-function setup(from: SimilarFrom | (() => SimilarFrom), options: { lastfm?: LastfmSimilar | undefined; donors?: MusicService[]; own?: MusicService } = {}) {
+function setup(from: SimilarFrom | (() => SimilarFrom), options: { lastfm?: SimilarArtists | undefined; listenbrainz?: SimilarArtists | undefined; donors?: MusicService[]; own?: MusicService } = {}) {
   const own =
     options.own ??
     stub("qobuz", [artist("qobuz", 2, "Portishead"), artist("qobuz", 3, "Tricky"), artist("qobuz", 4, "Tricky")], [artist("qobuz", 9, "Own Answer")]);
   const lastfm = "lastfm" in options ? options.lastfm : undefined;
   const wrapped = withSimilarSource(own, typeof from === "function" ? from : () => from, {
     donors: () => options.donors ?? [own],
-    lastfm: () => lastfm,
+    factSource: (name) => (name === "lastfm" ? lastfm : options.listenbrainz),
   });
   return { own, wrapped };
 }
 
-function lastfmStub(): LastfmSimilar & { similarArtists: ReturnType<typeof vi.fn> } {
+function lastfmStub(): SimilarArtists & { similarArtists: ReturnType<typeof vi.fn> } {
   return { similarArtists: vi.fn(), similarTracks: vi.fn(), hasTracks: vi.fn() } as never;
 }
 
@@ -45,6 +45,12 @@ describe("withSimilarSource", () => {
     const { own, wrapped } = setup("service", { lastfm });
     expect(await wrapped.getSimilarArtists(seed, 5)).toBe(await own.getSimilarArtists(seed, 5));
     expect(lastfm.similarArtists).not.toHaveBeenCalled();
+  });
+
+  it("listenbrainz is off until it is wired, as an off source is", async () => {
+    const { wrapped } = setup("listenbrainz");
+    await expect(wrapped.getSimilarArtists(seed, 5)).rejects.toThrow("ListenBrainz is off. Turn it on in Settings to take similar artists from it.");
+    expect(wrapped.capabilities.similarArtists.ok).toBe(false);
   });
 
   it("lastfm finds each similar name here by exact name, and drops names shared by several", async () => {
@@ -59,6 +65,24 @@ describe("withSimilarSource", () => {
     expect(lastfm.similarArtists).toHaveBeenCalledWith("Massive Attack", 20);
   });
 
+  it("listenbrainz off is not connected, naming ListenBrainz", async () => {
+    const { wrapped } = setup("listenbrainz");
+    await expect(wrapped.getSimilarArtists(seed, 20)).rejects.toMatchObject({
+      kind: "not-connected",
+      message: "ListenBrainz is off. Turn it on in Settings to take similar artists from it.",
+    });
+    expect(wrapped.capabilities.similarArtists).toEqual({ ok: false, reason: "ListenBrainz is off. Turn it on in Settings to take similar artists from it." });
+  });
+
+  it("listenbrainz on finds names back by exact name, and its capability is ok", async () => {
+    const listenbrainz = lastfmStub();
+    listenbrainz.similarArtists.mockResolvedValue([{ name: "Portishead", match: 1 }]);
+    const { wrapped } = setup("listenbrainz", { listenbrainz });
+    expect((await wrapped.getSimilarArtists(seed, 20)).map((a) => a.name)).toEqual(["Portishead"]);
+    expect(listenbrainz.similarArtists).toHaveBeenCalledWith("Massive Attack", 20);
+    expect(wrapped.capabilities.similarArtists).toEqual({ ok: true });
+  });
+
   it("lastfm not knowing the artist is an empty answer", async () => {
     const lastfm = lastfmStub();
     lastfm.similarArtists.mockResolvedValue(undefined);
@@ -71,10 +95,10 @@ describe("withSimilarSource", () => {
 
   it("a Last.fm failure is not answered from elsewhere", async () => {
     const lastfm = lastfmStub();
-    lastfm.similarArtists.mockRejectedValue(new LastfmError("unavailable", "Last.fm is not answering just now."));
+    lastfm.similarArtists.mockRejectedValue(sourceError("lastfm", "unavailable"));
     const tidal = stub("tidal", [], []);
     const { own, wrapped } = setup("lastfm", { lastfm, donors: [tidal] });
-    await expect(wrapped.getSimilarArtists(seed, 20)).rejects.toBeInstanceOf(LastfmError);
+    await expect(wrapped.getSimilarArtists(seed, 20)).rejects.toBeInstanceOf(SourceError);
     expect(tidal.getSimilarArtists).not.toHaveBeenCalled();
     expect(own.getSimilarArtists).not.toHaveBeenCalled();
   });
@@ -162,7 +186,7 @@ describe("similarVia over a saved-default wrapper", () => {
     lastfm.similarArtists.mockResolvedValue([{ name: "Portishead", match: 1 }]);
     const inner = stub("qobuz", [artist("qobuz", 2, "Portishead"), artist("qobuz", 5, "Massive Attack")], [artist("qobuz", 9, "Own Answer")]);
     const tidal = stub("tidal", [artist("tidal", 5, "Massive Attack")], [artist("tidal", 6, "Portishead")]);
-    const sources = { donors: () => [inner, tidal], lastfm: () => lastfm };
+    const sources = { donors: () => [inner, tidal], factSource: (name: "lastfm" | "listenbrainz") => (name === "lastfm" ? lastfm : undefined) };
     // What the page's service is: the saved default ("lastfm") applied over the inner service.
     const page = withSimilarSource(inner, () => "lastfm", sources);
     const via = similarVia(() => inner, sources);
@@ -188,7 +212,7 @@ describe("similarLayers, as the connections wrap each service", () => {
     const layers = similarLayers({
       connected: () => ["qobuz", "spotify"],
       savedFrom: () => saved,
-      lastfm: () => (lastfmOn ? lastfm : undefined),
+      factSource: (name) => (name === "lastfm" && lastfmOn ? lastfm : undefined),
       matches: { get: () => undefined, set: () => {} } as never,
     });
     // What the hub holds (the recording wrapper on top only records writes).

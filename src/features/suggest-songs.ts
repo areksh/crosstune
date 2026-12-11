@@ -7,8 +7,7 @@
  * separate step.
  */
 
-import type { LastfmSimilar } from "../lastfm/client.js";
-import type { SimilarTrack } from "../lastfm/parse.js";
+import type { SimilarSongs, SimilarTrack } from "../sources/capabilities.js";
 import { tagId } from "../services/ids.js";
 import type { ServiceName } from "../services/names.js";
 import type { Track, TrackId } from "../services/model.js";
@@ -30,6 +29,8 @@ const ASK_CONCURRENCY = 4;
 export interface SeedSong {
   artist: string;
   title: string;
+  /** Carried from the track when it has one; a source may find the song by it. */
+  isrc?: string;
 }
 
 /**
@@ -52,7 +53,7 @@ export function chooseSeeds(tracks: readonly Track[], cap: SeedCap | number): Se
     });
     if (seen.has(signature)) continue;
     seen.add(signature);
-    songs.push({ artist: track.artist, title: track.title });
+    songs.push({ artist: track.artist, title: track.title, ...(track.isrc !== undefined && { isrc: track.isrc }) });
   }
   if (cap === "all" || songs.length <= cap) return songs;
   return Array.from({ length: cap }, (_, i) => songs[Math.floor((i * songs.length) / cap)]!);
@@ -91,14 +92,14 @@ export interface SeedAnswer {
   similar: SimilarTrack[] | undefined;
 }
 
-/** Ask Last.fm about each seed. A `LastfmError` stops the run and propagates. */
+/** Ask Last.fm about each seed. A `SourceError` stops the run and propagates. */
 export async function askSeeds(
-  client: Pick<LastfmSimilar, "similarTracks">,
+  client: Pick<SimilarSongs, "similarTracks">,
   seeds: readonly SeedSong[],
   onEach?: () => void,
 ): Promise<SeedAnswer[]> {
   return mapWithConcurrency(seeds, ASK_CONCURRENCY, async (seed) => {
-    const similar = await client.similarTracks(seed.artist, seed.title, SIMILAR_PER_SEED);
+    const similar = await client.similarTracks(seed.artist, seed.title, SIMILAR_PER_SEED, { isrc: seed.isrc });
     onEach?.();
     return { seed, similar };
   });
@@ -360,7 +361,7 @@ export interface SuggestProgress {
 
 /** Choose seeds, ask Last.fm, rank, and find up to `count` of the ranking on the service. */
 export async function suggestSongs(
-  lastfm: Pick<LastfmSimilar, "similarTracks">,
+  lastfm: Pick<SimilarSongs, "similarTracks">,
   client: SuggestSearchClient,
   playlist: readonly Track[],
   options: { cap: SeedCap; count: number; filter: TrackFilter },

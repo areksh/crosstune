@@ -1569,6 +1569,9 @@ describe("global flags stop at --", () => {
 });
 
 describe("parseSettingsArgs", () => {
+  it("refuses an unknown listenbrainz word", () => expect(() => parseSettingsArgs(["listenbrainz", "maybe"])).toThrow("Use settings listenbrainz [on | <token> | check | off | clear-cache]"));
+  it("refuses extra listenbrainz words", () => expect(() => parseSettingsArgs(["listenbrainz", "on", "x"])).toThrow(/settings listenbrainz/));
+  it("refuses an unknown musicbrainz word", () => expect(() => parseSettingsArgs(["musicbrainz", "check"])).toThrow("Use settings musicbrainz [on | off | clear-cache]"));
   it("refuses a lastfm name without a key", () => expect(() => parseSettingsArgs(["lastfm", "rj"])).toThrow(/settings lastfm/));
 
   it.each([
@@ -1590,11 +1593,22 @@ describe("parseSettingsArgs", () => {
     [["default", "service", "tidal"], { action: "default", change: { service: "tidal" } }],
     [["default", "service", "none"], { action: "default", change: { service: null } }],
     [["default", "similar-from", "lastfm"], { action: "default", change: { similarFrom: "lastfm" } }],
+    [["default", "suggest-from", "listenbrainz"], { action: "default", change: { suggestFrom: "listenbrainz" } }],
     [["lastfm"], { action: "lastfm-show" }],
     [["lastfm", "rj", "a".repeat(32)], { action: "lastfm-set", username: "rj", apiKey: "a".repeat(32) }],
     [["lastfm", "off"], { action: "lastfm-off" }],
     [["lastfm", "check"], { action: "lastfm-check" }],
     [["lastfm", "clear-cache"], { action: "lastfm-clear-cache" }],
+    [["listenbrainz"], { action: "listenbrainz-show" }],
+    [["listenbrainz", "on"], { action: "listenbrainz-on" }],
+    [["listenbrainz", "12345678-1234-1234-1234-123456789abc"], { action: "listenbrainz-on", token: "12345678-1234-1234-1234-123456789abc" }],
+    [["listenbrainz", "check"], { action: "listenbrainz-check" }],
+    [["listenbrainz", "off"], { action: "listenbrainz-off" }],
+    [["listenbrainz", "clear-cache"], { action: "listenbrainz-clear-cache" }],
+    [["musicbrainz"], { action: "musicbrainz-show" }],
+    [["musicbrainz", "on"], { action: "musicbrainz-on" }],
+    [["musicbrainz", "off"], { action: "musicbrainz-off" }],
+    [["musicbrainz", "clear-cache"], { action: "musicbrainz-clear-cache" }],
   ])("parseSettingsArgs(%j)", (argv, expected) => expect(parseSettingsArgs(argv)).toEqual(expected));
 
   it.each([
@@ -1620,7 +1634,8 @@ describe("parseSettingsArgs", () => {
     [["default", "fit", "abc"], /from 1 to 1440, or none/],
     [["default", "service", "napster"], /settings default service needs one of: qobuz, tidal, spotify, or none/],
     [["default", "service"], /settings default service needs one of: qobuz, tidal, spotify, or none/],
-    [["default", "similar-from", "deezer"], /settings default similar-from needs one of: service, qobuz, tidal, lastfm/],
+    [["default", "similar-from", "deezer"], /settings default similar-from needs one of: service, qobuz, tidal, lastfm, listenbrainz/],
+    [["default", "suggest-from", "x"], /settings default suggest-from needs one of: lastfm, listenbrainz/],
     [["default", "fit", "60", "extra"], /from 1 to 1440, or none/],
   ])("parseSettingsArgs(%j) throws", (argv, message) => expect(() => parseSettingsArgs(argv)).toThrow(message));
 });
@@ -1933,6 +1948,11 @@ describe("parseSuggestSongsArgs", () => {
       apply: true,
       ignoreNever: true,
     }));
+  it("reads --from, and leaves it absent without", () => {
+    expect(parseSuggestSongsArgs(["123", "--from", "listenbrainz"]).from).toBe("listenbrainz");
+    expect(parseSuggestSongsArgs(["123"]).from).toBeUndefined();
+    expect(() => parseSuggestSongsArgs(["123", "--from", "spotify"])).toThrow("--from needs one of: lastfm, listenbrainz");
+  });
   it("reads a numeric cap as a number", () => expect(parseSuggestSongsArgs(["123", "--from-songs", "250"]).cap).toBe(250));
   it.each([["--count", "0"], ["--count", "101"], ["--from-songs", "75"]])("refuses %s %s", (flag, value) =>
     expect(() => parseSuggestSongsArgs(["123", flag, value])).toThrow());

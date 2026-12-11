@@ -4,7 +4,7 @@
 
 import type { BackupChange } from "../backup/change.js";
 import { isServiceName, SERVICES, type ServiceName } from "../services/names.js";
-import { isSimilarFrom, MAX_FIT_MINUTES, SIMILAR_SOURCES, type Defaults, type SimilarFrom } from "../settings/model.js";
+import { isSimilarFrom, isSuggestFrom, MAX_FIT_MINUTES, SIMILAR_SOURCES, SUGGEST_SOURCES, type Defaults, type SimilarFrom, type SuggestFrom } from "../settings/model.js";
 import { serviceOf, type PlaylistId } from "../services/ids.js";
 import {
   COMBINE_KEEPS,
@@ -2131,8 +2131,13 @@ function parseDefaultChange(argv: readonly string[]): Partial<Defaults> {
         throw new Error(`settings default similar-from needs one of: ${SIMILAR_SOURCES.join(", ")}`);
       }
       return { similarFrom: value };
+    case "suggest-from":
+      if (!isSuggestFrom(value) || extra.length > 0) {
+        throw new Error(`settings default suggest-from needs one of: ${SUGGEST_SOURCES.join(", ")}`);
+      }
+      return { suggestFrom: value };
     default:
-      throw new Error("settings default needs one of: keep, public, fit, service, similar-from");
+      throw new Error("settings default needs one of: keep, public, fit, service, similar-from, suggest-from");
   }
 }
 
@@ -2145,13 +2150,20 @@ export type SettingsArgs =
   | { action: "default"; change: Partial<Defaults> }
   | { action: "lastfm-show" }
   | { action: "lastfm-set"; username: string; apiKey: string }
-  | { action: "lastfm-check" | "lastfm-off" | "lastfm-clear-cache" };
+  | { action: "lastfm-check" | "lastfm-off" | "lastfm-clear-cache" }
+  | { action: "listenbrainz-show" }
+  | { action: "listenbrainz-on"; token?: string }
+  | { action: "listenbrainz-check" | "listenbrainz-off" | "listenbrainz-clear-cache" }
+  | { action: "musicbrainz-show" | "musicbrainz-on" | "musicbrainz-off" | "musicbrainz-clear-cache" };
 
 /**
  * Parse the arguments for the `settings` command: nothing (show), `never add
  * | remove [--artist | --track | --album] <term>...` (artists by default),
- * `never clear`, `offer-never on|off`, `never-in-managed on|off` or `lastfm`
- * (show), `lastfm <username> <api-key>`, `lastfm check|off|clear-cache`. Terms are
+ * `never clear`, `offer-never on|off`, `never-in-managed on|off`,
+ * `default <keep|public|fit|service|similar-from|suggest-from> <value>`,
+ * `lastfm` (show), `lastfm <username> <api-key>`, `lastfm check|off|clear-cache`,
+ * `listenbrainz` (show), `listenbrainz on|<token>`, `listenbrainz check|off|clear-cache`,
+ * `musicbrainz` (show), `musicbrainz on|off|clear-cache`. Terms are
  * checked here so a typo fails before anything is read.
  *
  * @throws {Error} on an unknown action, a missing or invalid term or value.
@@ -2219,6 +2231,36 @@ export function parseSettingsArgs(argv: readonly string[]): SettingsArgs {
         throw new Error("Use settings lastfm [<username> <api-key> | check | off | clear-cache]");
       }
       return { action: "lastfm-set", username: first, apiKey: second };
+    }
+    case "listenbrainz": {
+      const [first, ...extra] = rest;
+      const usage = "Use settings listenbrainz [on | <token> | check | off | clear-cache]";
+      if (first === undefined) {
+        return { action: "listenbrainz-show" };
+      }
+      if (extra.length > 0) {
+        throw new Error(usage);
+      }
+      if (first === "on") {
+        return { action: "listenbrainz-on" };
+      }
+      if (first === "check" || first === "off" || first === "clear-cache") {
+        return { action: `listenbrainz-${first}` };
+      }
+      if (first.length === 36) {
+        return { action: "listenbrainz-on", token: first };
+      }
+      throw new Error(usage);
+    }
+    case "musicbrainz": {
+      const [first, ...extra] = rest;
+      if (first === undefined && extra.length === 0) {
+        return { action: "musicbrainz-show" };
+      }
+      if ((first === "on" || first === "off" || first === "clear-cache") && extra.length === 0) {
+        return { action: `musicbrainz-${first}` };
+      }
+      throw new Error("Use settings musicbrainz [on | off | clear-cache]");
     }
     default:
       throw new Error(`Unknown settings action: ${action}`);
@@ -3502,12 +3544,14 @@ export interface SuggestSongsArgs {
   cap: SeedCap;
   apply: boolean;
   ignoreNever: boolean;
+  /** Where similar songs come from; absent: the saved default. */
+  from?: SuggestFrom;
 }
 
 /**
  * Parse the arguments for `suggest-songs`: the playlist (an id or a link),
  * `--count N` (1-100), `--from-songs 50|100|250|500|all`, `--ignore-never`
- * (or `--no-never-list`) and `--apply`.
+ * (or `--no-never-list`), `--from lastfm|listenbrainz` and `--apply`.
  *
  * @throws {Error} on a missing playlist, a value out of range or an unknown argument.
  */
@@ -3517,10 +3561,16 @@ export function parseSuggestSongsArgs(argv: readonly string[]): SuggestSongsArgs
   let cap: SeedCap = DEFAULT_SEED_CAP;
   let apply = false;
   let ignoreNever = false;
+  let from: SuggestFrom | undefined;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!;
     const value = argv[i + 1];
     switch (arg) {
+      case "--from":
+        if (!isSuggestFrom(value)) throw new Error(`--from needs one of: ${SUGGEST_SOURCES.join(", ")}`);
+        from = value;
+        i += 1;
+        break;
       case "--count":
         count = wholeNumber(arg, value, SUGGEST_COUNT.min, SUGGEST_COUNT.max);
         i += 1;
@@ -3552,5 +3602,5 @@ export function parseSuggestSongsArgs(argv: readonly string[]): SuggestSongsArgs
   if (playlistId === undefined) {
     throw new Error("A playlist is required: suggest-songs <playlist id or link>");
   }
-  return { playlistId, count, cap, apply, ignoreNever };
+  return { playlistId, count, cap, apply, ignoreNever, ...(from !== undefined && { from }) };
 }

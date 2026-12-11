@@ -9,8 +9,6 @@ export const ASK_BATCH = 25;
 /** Suggestions looked for per request (the server takes at most this). */
 export const FIND_BATCH = 10;
 
-/** Last.fm is asked about this many songs a second, at most. */
-const ASKS_PER_SECOND = 4;
 const SECONDS_PER_SUGGESTION = 0.5;
 
 export function batches<T>(items: readonly T[], size: number): T[][] {
@@ -21,17 +19,18 @@ export function batches<T>(items: readonly T[], size: number): T[][] {
   return out;
 }
 
-/** "about 4 minutes" for a first run: songs Last.fm is not yet asked about, then finding `count`. */
-export function firstRunEstimate(uncached: number, count: number): string {
-  const seconds = uncached / ASKS_PER_SECOND + count * SECONDS_PER_SUGGESTION;
+/** "about 4 minutes" for a first run: songs the source is not yet asked about (at `perSecond`), then finding `count`. */
+export function firstRunEstimate(uncached: number, count: number, perSecond: number): string {
+  const seconds = uncached / perSecond + count * SECONDS_PER_SUGGESTION;
   if (seconds < 45) return "a few seconds";
   if (seconds < 90) return "about a minute";
   return `about ${Math.round(seconds / 60)} minutes`;
 }
 
-export function progressLine(phase: "ask" | "find", done: number, total: number, service: string): string {
+/** `source` is the chosen source's name ("Last.fm", "ListenBrainz"). */
+export function progressLine(phase: "ask" | "find", done: number, total: number, service: string, source: string): string {
   return phase === "ask"
-    ? `Asking Last.fm about your songs: ${done} / ${total}`
+    ? `Asking ${source} about your songs: ${done} / ${total}`
     : `Looking for the songs on ${service}: ${done} / ${total}`;
 }
 
@@ -41,8 +40,8 @@ export function initialTicks(suggestions: readonly { grade: "exact" | "likely" }
 }
 
 /** "Asked about 25 songs; Last.fm knew 20; 3 not found on TIDAL." */
-export function countsLine(asked: number, known: number, missing: number, service: string): string {
-  return `Asked about ${asked} song${asked === 1 ? "" : "s"}; Last.fm knew ${known}; ${missing} not found on ${service}.`;
+export function countsLine(asked: number, known: number, missing: number, service: string, source: string): string {
+  return `Asked about ${asked} song${asked === 1 ? "" : "s"}; ${source} knew ${known}; ${missing} not found on ${service}.`;
 }
 
 /** What `find` has so far in a run. */
@@ -127,18 +126,18 @@ export interface GoOnInput {
   find: FindState;
   /** The last find ended in an error or a Stop, not by itself. */
   interrupted: boolean;
-  /** Last.fm was found switched off mid-run. */
-  lastfmOff: boolean;
+  /** The chosen source was found switched off mid-run. */
+  sourceOff: boolean;
 }
 
 /** "Go on" resumes finding: offered only when it can return something. */
 export function canGoOn(input: GoOnInput): boolean {
-  return !input.lastfmOff && input.interrupted && input.answered > 0 && input.known > 0 && nextFind(input.find) !== undefined;
+  return !input.sourceOff && input.interrupted && input.answered > 0 && input.known > 0 && nextFind(input.find) !== undefined;
 }
 
-/** Whether an error from the server says Last.fm is off. */
-export function isLastfmOff(error: unknown): boolean {
-  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "lastfm-off";
+/** Whether an error from the server says the chosen source is off. */
+export function isSourceOff(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "source-off";
 }
 
 /** Both errors of a run, when a failed ask batch is followed by a failed find batch. */

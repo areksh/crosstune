@@ -7,13 +7,14 @@
  * by exact name, and not at all when several share it (ADR-0012).
  */
 
-import type { LastfmSimilar } from "../lastfm/client.js";
+import type { SimilarArtists } from "../sources/capabilities.js";
 import type { SimilarFrom } from "../settings/model.js";
 import { labelOf, ServiceError } from "./errors.js";
 import { mapWithConcurrency } from "../features/concurrency.js";
 import type { MatchMemory } from "../features/match.js";
 import { fillGaps, onlyNamed } from "./gap-filler.js";
 import type { ArtistId } from "./ids.js";
+import { SOURCE_LABELS } from "../sources/names.js";
 import type { ServiceName } from "./names.js";
 import type { Artist } from "./model.js";
 import type { Capabilities, MusicService } from "./service.js";
@@ -21,8 +22,8 @@ import type { Capabilities, MusicService } from "./service.js";
 export interface SimilarSources {
   /** The connected, gap-filled services. */
   donors(): readonly MusicService[];
-  /** undefined: Last.fm is off. */
-  lastfm(): LastfmSimilar | undefined;
+  /** undefined: that source is off. */
+  factSource(name: "lastfm" | "listenbrainz"): SimilarArtists | undefined;
 }
 
 /** The most names asked of another source: a walk asks for hundreds, and each is a search here. */
@@ -30,7 +31,7 @@ export const SIMILAR_NAMES_MAX = 50;
 /** Searches here at a time when finding those names. */
 const SEARCHES_AT_ONCE = 4;
 
-const LASTFM_OFF = "Last.fm is off. Turn it on in Settings to take similar artists from it.";
+const offReason = (name: "lastfm" | "listenbrainz"): string => `${SOURCE_LABELS[name]} is off. Turn it on in Settings to take similar artists from it.`;
 
 /** `service` with getSimilarArtists answered from `from()`; "service" leaves it as it is. */
 export function withSimilarSource(service: MusicService, from: () => SimilarFrom, sources: SimilarSources): MusicService {
@@ -55,14 +56,14 @@ export function withSimilarSource(service: MusicService, from: () => SimilarFrom
     if (source === "service" || source === service.name) {
       return service.getSimilarArtists(artistId, limit);
     }
-    if (source === "lastfm") {
-      const lastfm = sources.lastfm();
-      if (lastfm === undefined) {
+    if (source === "lastfm" || source === "listenbrainz") {
+      const factSource = sources.factSource(source);
+      if (factSource === undefined) {
         // Not connected, as a donor that is not: it ends a walk at once, not artist by artist.
-        throw new ServiceError(service.name, "not-connected", LASTFM_OFF);
+        throw new ServiceError(service.name, "not-connected", offReason(source));
       }
       const { name } = await service.getArtist(artistId);
-      const similar = await lastfm.similarArtists(name, Math.min(limit, SIMILAR_NAMES_MAX));
+      const similar = await factSource.similarArtists(name, Math.min(limit, SIMILAR_NAMES_MAX));
       return similar === undefined ? [] : foundHere(similar.map((one) => one.name), artistId);
     }
     const donor = donorNamed(source);
@@ -83,8 +84,8 @@ export function withSimilarSource(service: MusicService, from: () => SimilarFrom
     if (source === "service" || source === service.name) {
       return service.capabilities;
     }
-    if (source === "lastfm") {
-      return { ...service.capabilities, similarArtists: sources.lastfm() === undefined ? { ok: false, reason: LASTFM_OFF } : { ok: true } };
+    if (source === "lastfm" || source === "listenbrainz") {
+      return { ...service.capabilities, similarArtists: sources.factSource(source) === undefined ? { ok: false, reason: offReason(source) } : { ok: true } };
     }
     const donor = donorNamed(source);
     return {
@@ -149,14 +150,14 @@ export interface SimilarLayers {
 export function similarLayers(options: {
   connected: () => readonly ServiceName[];
   savedFrom: () => SimilarFrom;
-  lastfm: () => LastfmSimilar | undefined;
+  factSource: (name: "lastfm" | "listenbrainz") => SimilarArtists | undefined;
   matches: MatchMemory;
 }): SimilarLayers {
   /** Each service with its gaps filled, below the saved similar-artist source. */
   const inner = new Map<ServiceName, MusicService>();
   const sources: SimilarSources = {
     donors: () => options.connected().flatMap((name) => inner.get(name) ?? []),
-    lastfm: options.lastfm,
+    factSource: options.factSource,
   };
   return {
     wrap(service) {
