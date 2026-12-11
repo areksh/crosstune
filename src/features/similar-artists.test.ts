@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { LastfmError } from "../lastfm/parse.js";
+import { sourceError } from "../sources/errors.js";
 import { ServiceError } from "../services/errors.js";
 import type { Artist, Track } from "../services/model.js";
 import type { MusicService } from "../services/service.js";
@@ -515,11 +515,11 @@ describe("walkSimilarArtists", () => {
 
   describe("stops at once when the chosen source fails as a whole", () => {
     const failures: [string, Error][] = [
-      ["Last.fm refuses the key", new LastfmError("bad-key", "Last.fm refused the API key.")],
-      ["Last.fm wants Pro for the key", new LastfmError("pro-required", "Last.fm answers this API key only if the account that owns it has Last.fm Pro.")],
-      ["Last.fm does not know the user", new LastfmError("no-user", "Last.fm does not know this user.")],
-      ["Last.fm is rate-limiting", new LastfmError("rate-limited", "Last.fm is asking us to slow down.")],
-      ["Last.fm is down", new LastfmError("unavailable", "Last.fm is not answering just now.")],
+      ["Last.fm refuses the key", sourceError("lastfm", "bad-credentials")],
+      ["Last.fm wants Pro for the key", sourceError("lastfm", "pro-required")],
+      ["Last.fm does not know the user", sourceError("lastfm", "no-user")],
+      ["Last.fm is rate-limiting", sourceError("lastfm", "rate-limited")],
+      ["Last.fm is down", sourceError("lastfm", "unavailable")],
       ["the source is not connected", new ServiceError("qobuz", "not-connected", "Connect TIDAL to take similar artists from it.")],
     ];
     for (const [what, error] of failures) {
@@ -545,7 +545,7 @@ describe("walkSimilarArtists", () => {
 
   it("a Last.fm run that fails ends the command with Last.fm's reason, not an empty list", async () => {
     const client = stubClient({ searches: { Nirvana: [artist(1, "Nirvana")] }, similar: {} });
-    client.getSimilarArtists.mockRejectedValue(new LastfmError("bad-key", "Last.fm refused the API key."));
+    client.getSimilarArtists.mockRejectedValue(sourceError("lastfm", "bad-credentials"));
     await expect(
       planFromArtists(client, { artists: ["Nirvana"], tracksPerSeed: 0, similarPerArtist: 2, depth: 1, tracksPerSimilar: 1 }),
     ).rejects.toThrow("Last.fm refused the API key.");

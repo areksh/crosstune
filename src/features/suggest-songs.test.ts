@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { ServiceError } from "../services/errors.js";
-import { LastfmError, type SimilarTrack } from "../lastfm/parse.js";
+import type { SimilarTrack } from "../sources/capabilities.js";
+import { SourceError, sourceError } from "../sources/errors.js";
 import type { Track, TrackId } from "../services/model.js";
 import {
   askSeeds,
@@ -71,9 +72,9 @@ describe("askSeeds", () => {
   });
   it("stops the run on a Last.fm error", async () => {
     const similarTracks = vi.fn(async () => {
-      throw new LastfmError("down");
+      throw sourceError("lastfm", "unavailable");
     });
-    await expect(askSeeds({ similarTracks }, [seed("A", "a")])).rejects.toBeInstanceOf(LastfmError);
+    await expect(askSeeds({ similarTracks }, [seed("A", "a")])).rejects.toBeInstanceOf(SourceError);
   });
 });
 

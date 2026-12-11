@@ -2,40 +2,20 @@
 // back as an object, an empty one as "" or a missing key, numbers as strings,
 // and an error as { error, message } with HTTP 200.
 
-export interface SimilarTrack { artist: string; title: string; match: number; mbid?: string }
-export interface SimilarArtistName { name: string; match: number; mbid?: string }
+import type { SimilarArtistName, SimilarTrack } from "../sources/capabilities.js";
+import { sourceError, type SourceErrorKind } from "../sources/errors.js";
+
 export interface LastfmUser { username: string; playcount: number }
 
-export type LastfmErrorKind = "bad-key" | "pro-required" | "no-user" | "not-found" | "rate-limited" | "unavailable";
-
-/** Messages are our own fixed sentences: never Last.fm's text, never a URL. */
-export class LastfmError extends Error {
-  readonly kind: LastfmErrorKind;
-  constructor(kind: LastfmErrorKind, message: string) {
-    super(message);
-    this.name = "LastfmError";
-    this.kind = kind;
-  }
-}
-
-const MESSAGES: Record<LastfmErrorKind, string> = {
-  "bad-key": "Last.fm refused the API key.",
-  "pro-required": "Last.fm answers this API key only if the account that owns it has Last.fm Pro.",
-  "no-user": "Last.fm does not know this user.",
-  "not-found": "Last.fm does not know this.",
-  "rate-limited": "Last.fm asked us to slow down.",
-  unavailable: "Last.fm is not answering just now.",
-};
-
-function fail(kind: LastfmErrorKind): never {
-  throw new LastfmError(kind, MESSAGES[kind]);
+function fail(kind: SourceErrorKind): never {
+  throw sourceError("lastfm", kind);
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Throws LastfmError for a Last.fm error body; otherwise returns the body. */
+/** Throws SourceError for a Last.fm error body; otherwise returns the body. */
 export function checkReply(status: number, body: unknown): Record<string, unknown> {
   if (status === 429) fail("rate-limited");
   if (status >= 500) fail("unavailable");
@@ -44,7 +24,7 @@ export function checkReply(status: number, body: unknown): Record<string, unknow
     switch (Number(body.error)) {
       case 10:
       case 26:
-        return fail("bad-key");
+        return fail("bad-credentials");
       case 33:
         return fail("pro-required");
       case 6:

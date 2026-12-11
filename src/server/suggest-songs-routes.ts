@@ -15,10 +15,10 @@ import {
   type SeedCap,
   type SeedSong,
 } from "../features/suggest-songs.js";
-import { LastfmError } from "../lastfm/parse.js";
+import { SourceError } from "../sources/errors.js";
 import type { MusicService } from "../services/service.js";
 import { checkAllOn, readId, type PlaylistId, type TrackId } from "../services/ids.js";
-import { failed } from "./lastfm-routes.js";
+import { failed } from "./source-routes.js";
 import { neverOf, parseFilterInput } from "./filter-input.js";
 import type { ApiDeps, ApiRequest, ApiResponse } from "./router.js";
 
@@ -150,7 +150,7 @@ export async function suggestSongsRoutes(req: ApiRequest, deps: ApiDeps): Promis
       },
     };
   } catch (error) {
-    if (error instanceof LastfmError) return failed(error);
+    if (error instanceof SourceError) return failed(error);
     throw error;
   }
 }

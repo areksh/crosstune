@@ -1,35 +1,24 @@
-import type { LastfmCache } from "./cache.js";
-import { cacheKey } from "./cache.js";
-import type { Limiter } from "./limiter.js";
+import type { SourceCache } from "../sources/cache.js";
+import { cacheKey } from "../sources/cache.js";
+import type { SimilarArtists, SimilarSongs } from "../sources/capabilities.js";
+import { SourceError, sourceError } from "../sources/errors.js";
+import type { Limiter } from "../sources/limiter.js";
 import {
   checkReply,
-  LastfmError,
   parseSimilarArtists,
   parseSimilarTracks,
   parseUser,
   type LastfmUser,
-  type SimilarArtistName,
-  type SimilarTrack,
 } from "./parse.js";
 
-export interface LastfmSimilar {
-  /** undefined: Last.fm does not know the song. */
-  similarTracks(artist: string, title: string, limit: number): Promise<SimilarTrack[] | undefined>;
-  similarArtists(name: string, limit: number): Promise<SimilarArtistName[] | undefined>;
-  /** Whether an answer is cached (no request made). */
-  hasTracks(artist: string, title: string): boolean;
-}
-
-export interface LastfmClient extends LastfmSimilar {
-  check(): Promise<LastfmUser>;
-}
+export type LastfmClient = SimilarSongs & SimilarArtists & { check(): Promise<LastfmUser> };
 
 export interface LastfmClientOptions {
   apiKey: string;
   username: string;
   fetch: typeof fetch;
   limiter: Limiter;
-  cache?: LastfmCache;
+  cache?: SourceCache;
   sleep?: (ms: number) => Promise<void>;
   /** How long one request may take; {@link REQUEST_TIMEOUT_MS} unless a test says otherwise. */
   timeoutMs?: number;
@@ -64,7 +53,7 @@ export function createLastfmClient(options: LastfmClientOptions): LastfmClient {
       body = await res.json().catch(() => undefined);
     } catch {
       // Node's own message can carry the URL, and the URL carries the key.
-      throw new LastfmError("unavailable", "Last.fm is not answering just now.");
+      throw sourceError("lastfm", "unavailable");
     }
     return checkReply(status, body);
   }
@@ -74,7 +63,7 @@ export function createLastfmClient(options: LastfmClientOptions): LastfmClient {
       try {
         return await requestOnce(params);
       } catch (e) {
-        const retryable = e instanceof LastfmError && (e.kind === "rate-limited" || e.kind === "unavailable");
+        const retryable = e instanceof SourceError && (e.kind === "rate-limited" || e.kind === "unavailable");
         const wait = RETRY_WAITS_MS[attempt];
         if (!retryable || wait === undefined) throw e;
         await sleep(wait);
@@ -111,7 +100,7 @@ export function createLastfmClient(options: LastfmClientOptions): LastfmClient {
     try {
       all = parse(await request({ ...params, limit: String(Math.max(limit, FULL)), autocorrect: "1" }));
     } catch (e) {
-      if (e instanceof LastfmError && e.kind === "not-found") {
+      if (e instanceof SourceError && e.kind === "not-found") {
         remember(key, null);
         return undefined;
       }
@@ -133,8 +122,8 @@ export function createLastfmClient(options: LastfmClientOptions): LastfmClient {
       try {
         return parseUser(await request({ method: "user.getinfo", user: username }));
       } catch (e) {
-        if (e instanceof LastfmError && e.kind === "not-found") {
-          throw new LastfmError("no-user", "Last.fm does not know this user.");
+        if (e instanceof SourceError && e.kind === "not-found") {
+          throw sourceError("lastfm", "no-user");
         }
         throw e;
       }

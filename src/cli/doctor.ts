@@ -4,7 +4,7 @@
  * limit) and never throws. The real probes are elsewhere; this changes nothing.
  */
 
-import type { LastfmErrorKind } from "../lastfm/parse.js";
+import type { SourceErrorKind } from "../sources/errors.js";
 import { count, shellWord } from "./text.js";
 
 export type CheckStatus = "ok" | "warn" | "fail" | "skip";
@@ -99,7 +99,7 @@ export type LastfmAnswer =
   | { on: false }
   | { on: true; offline: true }
   | { on: true; username: string; playcount: number }
-  | { on: true; error: LastfmErrorKind };
+  | { on: true; error: SourceErrorKind };
 
 export const PROBE_LIMIT_MS = 10_000;
 export const ENDS_SOON_DAYS = 14;
@@ -543,9 +543,9 @@ export function checkLastfmConnection(answer: LastfmAnswer): CheckResult {
     return { id, label, status: "ok", detail: `Signed in as ${answer.username}, ${answer.playcount} plays.` };
   }
   switch (answer.error) {
-    case "bad-key":
+    case "bad-credentials":
     case "no-user":
-      return { id, label, status: "fail", detail: answer.error === "bad-key" ? "Last.fm refused the API key." : "Last.fm does not know this user.", fix: "Check the username and API key in Settings." };
+      return { id, label, status: "fail", detail: answer.error === "bad-credentials" ? "Last.fm refused the API key." : "Last.fm does not know this user.", fix: "Check the username and API key in Settings." };
     case "pro-required":
       return { id, label, status: "fail", detail: "Last.fm answers this API key only if the account that owns it has Last.fm Pro.", fix: "Subscribe to Last.fm Pro on the account that made the API key, or turn Last.fm off in Settings." };
     case "rate-limited":

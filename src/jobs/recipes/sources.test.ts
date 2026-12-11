@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { LastfmError } from "../../lastfm/parse.js";
+import { SourceError, sourceError } from "../../sources/errors.js";
 
 import { shortId, tagId, type PlaylistId, type TrackId } from "../../services/ids.js";
 import { qid } from "../../services/ids.test-support.js";
@@ -308,7 +308,7 @@ describe("discovery source", () => {
 
   it("keeps the old list when Last.fm fails, and its note says why without the key", async () => {
     const failing = client();
-    failing.getSimilarArtists.mockRejectedValue(new LastfmError("bad-key", "Last.fm refused the API key."));
+    failing.getSimilarArtists.mockRejectedValue(sourceError("lastfm", "bad-credentials"));
     const old = { takenAt: "2026-01-01T00:00:00.000Z", artists: [{ id: qid(2), name: "S2" }] };
     const kept = await resolveDiscovery(failing, def, { ...ctx, state: { similar: old } });
     expect(kept.similarStale).toBe(true);

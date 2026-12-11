@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { checkReply, LastfmError, parseSimilarArtists, parseSimilarTracks, parseUser } from "./parse.js";
+import { SourceError } from "../sources/errors.js";
+import { checkReply, parseSimilarArtists, parseSimilarTracks, parseUser } from "./parse.js";
 
 describe("parseSimilarTracks", () => {
   it("reads a list", () => {
@@ -120,8 +121,8 @@ describe("checkReply", () => {
     expect(checkReply(200, body)).toBe(body);
   });
   it.each([
-    [10, "bad-key"],
-    [26, "bad-key"],
+    [10, "bad-credentials"],
+    [26, "bad-credentials"],
     [33, "pro-required"],
     [6, "not-found"],
     [29, "rate-limited"],
@@ -144,13 +145,13 @@ describe("checkReply", () => {
   });
   it("maps a 4xx status with a clean body to unavailable, but a 4xx Last.fm error body still wins", () => {
     expect(() => checkReply(403, { message: "Forbidden" })).toThrow(expect.objectContaining({ kind: "unavailable" }));
-    expect(() => checkReply(403, { error: 10 })).toThrow(expect.objectContaining({ kind: "bad-key" }));
+    expect(() => checkReply(403, { error: 10 })).toThrow(expect.objectContaining({ kind: "bad-credentials" }));
     // Since 2026-12-01 Last.fm answers a key whose owner lacks Pro with HTTP 403 and error 33.
     expect(() => checkReply(403, { error: 33, message: "Pro Required - The owner of this API key must have an active Pro subscription to call this method" }))
       .toThrow(expect.objectContaining({ kind: "pro-required" }));
   });
-  it("throws a LastfmError", () => {
-    expect(() => checkReply(200, { error: 10 })).toThrow(LastfmError);
+  it("throws a SourceError", () => {
+    expect(() => checkReply(200, { error: 10 })).toThrow(SourceError);
   });
   it("never carries Last.fm's own message", () => {
     for (const code of [10, 6, 29, 11]) {

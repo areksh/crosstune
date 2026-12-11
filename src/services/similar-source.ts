@@ -7,7 +7,7 @@
  * by exact name, and not at all when several share it (ADR-0012).
  */
 
-import type { LastfmSimilar } from "../lastfm/client.js";
+import type { SimilarArtists } from "../sources/capabilities.js";
 import type { SimilarFrom } from "../settings/model.js";
 import { labelOf, ServiceError } from "./errors.js";
 import { mapWithConcurrency } from "../features/concurrency.js";
@@ -22,7 +22,7 @@ export interface SimilarSources {
   /** The connected, gap-filled services. */
   donors(): readonly MusicService[];
   /** undefined: Last.fm is off. */
-  lastfm(): LastfmSimilar | undefined;
+  lastfm(): SimilarArtists | undefined;
 }
 
 /** The most names asked of another source: a walk asks for hundreds, and each is a search here. */
@@ -149,7 +149,7 @@ export interface SimilarLayers {
 export function similarLayers(options: {
   connected: () => readonly ServiceName[];
   savedFrom: () => SimilarFrom;
-  lastfm: () => LastfmSimilar | undefined;
+  lastfm: () => SimilarArtists | undefined;
   matches: MatchMemory;
 }): SimilarLayers {
   /** Each service with its gaps filled, below the saved similar-artist source. */

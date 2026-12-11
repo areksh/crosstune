@@ -7,12 +7,12 @@
  * or a fixed sentence of ours.
  */
 
-import { LastfmError, type LastfmErrorKind } from "../lastfm/parse.js";
 import { checkLastfm, publicLastfm, type LastfmConfig } from "../lastfm/settings.js";
 import type { LastfmClient } from "../lastfm/client.js";
 import { SettingsError } from "../settings/model.js";
 import type { LastfmStore } from "../cli/lastfm-store.js";
 import type { ApiRequest, ApiResponse } from "./router.js";
+import { failed } from "./source-routes.js";
 
 export const LASTFM_PREFIX = "/api/lastfm";
 
@@ -25,23 +25,7 @@ export interface LastfmDeps {
   clearCache(): void;
 }
 
-const STATUS_BY_KIND: Record<LastfmErrorKind, number> = {
-  "bad-key": 400,
-  "pro-required": 403,
-  "no-user": 400,
-  "not-found": 404,
-  "rate-limited": 429,
-  unavailable: 502,
-};
-
 const fail = (status: number, error: string, kind?: string): ApiResponse => ({ status, body: { error, ...(kind !== undefined && { kind }) } });
-
-export function failed(error: unknown): ApiResponse {
-  if (error instanceof LastfmError) {
-    return fail(STATUS_BY_KIND[error.kind], error.message, error.kind);
-  }
-  throw error;
-}
 
 /** @throws {SettingsFileError} when the settings file cannot be used. */
 export async function lastfmRoutes(req: ApiRequest, deps: LastfmDeps): Promise<ApiResponse | undefined> {

@@ -30,7 +30,7 @@ import { fileJobStore } from "./job-store.js";
 import { fileLastPass } from "./last-pass-store.js";
 import { fileLinkStore, isLinkStateShape } from "./link-store.js";
 import { linksOnDisk, standingAttention } from "./pass-facts.js";
-import { LastfmError } from "../lastfm/parse.js";
+import { SourceError } from "../sources/errors.js";
 import { fileLastfm, lastfmClientFrom } from "./lastfm-store.js";
 import { fileSettings } from "./settings-store.js";
 import { isHistoryShape } from "./snapshot-store.js";
@@ -428,7 +428,7 @@ export function realProbes(deps: ProbeDeps): DoctorProbes {
         const { username, playcount } = await client.check();
         return { on: true as const, username: oneLine(username, 40), playcount };
       } catch (error) {
-        return { on: true as const, error: error instanceof LastfmError ? error.kind : ("unavailable" as const) };
+        return { on: true as const, error: error instanceof SourceError ? error.kind : ("unavailable" as const) };
       }
     },
 

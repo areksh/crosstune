@@ -854,7 +854,7 @@ describe("checkLastfmConnection", () => {
   it("skips when on but offline", () => expect(checkLastfmConnection({ on: true, offline: true }).status).toBe("skip"));
   it("is ok with the user and plays", () =>
     expect(checkLastfmConnection({ on: true, username: "rj", playcount: 12 })).toMatchObject({ status: "ok", detail: "Signed in as rj, 12 plays." }));
-  it.each(["bad-key", "no-user"] as const)("fails on %s with the fix", (error) =>
+  it.each(["bad-credentials", "no-user"] as const)("fails on %s with the fix", (error) =>
     expect(checkLastfmConnection({ on: true, error })).toMatchObject({ status: "fail", fix: "Check the username and API key in Settings." }));
   it("fails when the key's owner needs Last.fm Pro, and says what to do", () =>
     expect(checkLastfmConnection({ on: true, error: "pro-required" })).toMatchObject({ status: "fail", fix: expect.stringContaining("Last.fm Pro") }));

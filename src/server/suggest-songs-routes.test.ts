@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { HISTORY_TOOLS, toolName } from "../features/history.js";
 import type { LastfmClient } from "../lastfm/client.js";
-import { LastfmError } from "../lastfm/parse.js";
+import { SourceError, sourceError } from "../sources/errors.js";
 import { tagId, type PlaylistId, type TrackId } from "../services/ids.js";
 import type { Track } from "../services/model.js";
 import type { ApiDeps, ApiRequest } from "./router.js";
@@ -89,7 +89,7 @@ describe("suggest songs routes", () => {
   });
 
   it("maps a Last.fm failure", async () => {
-    const { call } = setup({ similar: async () => { throw new LastfmError("rate-limited", "slow down"); } });
+    const { call } = setup({ similar: async () => { throw sourceError("lastfm", "rate-limited"); } });
     expect((await call("ask", { seeds: [seed(1)] }))?.status).toBe(429);
   });
 

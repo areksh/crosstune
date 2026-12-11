@@ -7,9 +7,9 @@
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { createLastfmCache, type CacheFiles } from "../lastfm/cache.js";
+import { createSourceCache, type CacheFiles } from "../sources/cache.js";
 import { createLastfmClient, type LastfmClient } from "../lastfm/client.js";
-import { createLimiter, LASTFM_PER_SECOND } from "../lastfm/limiter.js";
+import { createLimiter, LASTFM_PER_SECOND } from "../sources/limiter.js";
 import { readLastfm, type LastfmConfig } from "../lastfm/settings.js";
 import { cacheDir } from "./config-dir.js";
 import { fileSettings } from "./settings-store.js";
@@ -69,15 +69,15 @@ export function fileCacheFiles(dir: string = join(cacheDir(), "lastfm")): CacheF
 }
 
 /** The limiter and the cache every client of this process shares. */
-let shared: { limiter: ReturnType<typeof createLimiter>; cache: ReturnType<typeof createLastfmCache> } | undefined;
+let shared: { limiter: ReturnType<typeof createLimiter>; cache: ReturnType<typeof createSourceCache> } | undefined;
 
 function sharedParts(): NonNullable<typeof shared> {
-  shared ??= { limiter: createLimiter(LASTFM_PER_SECOND), cache: createLastfmCache(fileCacheFiles()) };
+  shared ??= { limiter: createLimiter(LASTFM_PER_SECOND), cache: createSourceCache(fileCacheFiles()) };
   return shared;
 }
 
 /** The process's one cache (for clearing it). */
-export function lastfmCache(): ReturnType<typeof createLastfmCache> {
+export function lastfmCache(): ReturnType<typeof createSourceCache> {
   return sharedParts().cache;
 }
 

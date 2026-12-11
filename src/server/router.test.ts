@@ -9,7 +9,7 @@ import {
   type Release,
   type Track,
 } from "../services/model.js";
-import { LastfmError } from "../lastfm/parse.js";
+import { SourceError, sourceError } from "../sources/errors.js";
 import { ServiceError } from "../services/model.js";
 import { QobuzError } from "../services/qobuz/index.js";
 import { FakeAccount, MemoryStore } from "../features/fake-account.test-support.js";
@@ -613,10 +613,10 @@ describe("POST /api/similar/walk", () => {
   });
 
   it("answers a failing Last.fm with its reason and status, not an empty walk or a 500", async () => {
-    const cases: [LastfmError, number][] = [
-      [new LastfmError("bad-key", "Last.fm refused the API key."), 400],
-      [new LastfmError("rate-limited", "Last.fm is asking us to slow down."), 429],
-      [new LastfmError("unavailable", "Last.fm is not answering just now."), 502],
+    const cases: [SourceError, number][] = [
+      [sourceError("lastfm", "bad-credentials"), 400],
+      [sourceError("lastfm", "rate-limited"), 429],
+      [sourceError("lastfm", "unavailable"), 502],
     ];
     for (const [error, status] of cases) {
       const via = similarService();

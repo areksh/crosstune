@@ -15,7 +15,7 @@ export interface CacheFiles {
 /** null: Last.fm said it does not know this. */
 export type Cached<T> = { value: T | null };
 
-export interface LastfmCache {
+export interface SourceCache {
   get<T>(key: string): Cached<T> | undefined;
   set<T>(key: string, value: T | null): void;
   clear(): void;
@@ -75,7 +75,7 @@ function parseShard(files: CacheFiles, name: string): Record<string, Entry> {
  * of keys parses each shard once; a write by anyone, here or in another
  * process, changes the stamp and the shard is read again.
  */
-export function createLastfmCache(files: CacheFiles, now: () => number = Date.now): LastfmCache {
+export function createSourceCache(files: CacheFiles, now: () => number = Date.now): SourceCache {
   const parsed = new Map<string, { stamp: string; entries: Record<string, Entry> }>();
 
   function readShard(name: string): Record<string, Entry> {

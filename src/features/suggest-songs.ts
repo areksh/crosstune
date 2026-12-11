@@ -7,8 +7,7 @@
  * separate step.
  */
 
-import type { LastfmSimilar } from "../lastfm/client.js";
-import type { SimilarTrack } from "../lastfm/parse.js";
+import type { SimilarSongs, SimilarTrack } from "../sources/capabilities.js";
 import { tagId } from "../services/ids.js";
 import type { ServiceName } from "../services/names.js";
 import type { Track, TrackId } from "../services/model.js";
@@ -91,9 +90,9 @@ export interface SeedAnswer {
   similar: SimilarTrack[] | undefined;
 }
 
-/** Ask Last.fm about each seed. A `LastfmError` stops the run and propagates. */
+/** Ask Last.fm about each seed. A `SourceError` stops the run and propagates. */
 export async function askSeeds(
-  client: Pick<LastfmSimilar, "similarTracks">,
+  client: Pick<SimilarSongs, "similarTracks">,
   seeds: readonly SeedSong[],
   onEach?: () => void,
 ): Promise<SeedAnswer[]> {
@@ -360,7 +359,7 @@ export interface SuggestProgress {
 
 /** Choose seeds, ask Last.fm, rank, and find up to `count` of the ranking on the service. */
 export async function suggestSongs(
-  lastfm: Pick<LastfmSimilar, "similarTracks">,
+  lastfm: Pick<SimilarSongs, "similarTracks">,
   client: SuggestSearchClient,
   playlist: readonly Track[],
   options: { cap: SeedCap; count: number; filter: TrackFilter },

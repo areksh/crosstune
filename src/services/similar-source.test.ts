@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { LastfmError } from "../lastfm/parse.js";
-import type { LastfmSimilar } from "../lastfm/client.js";
+import { SourceError, sourceError } from "../sources/errors.js";
+import type { SimilarArtists } from "../sources/capabilities.js";
 import type { SimilarFrom } from "../settings/model.js";
 import { tagId, type ArtistId, type ServiceName } from "./ids.js";
 import type { Artist } from "./model.js";
@@ -23,7 +23,7 @@ function stub(name: ServiceName, known: Artist[], similar: Artist[] = []): Music
 
 const seed = tagId<ArtistId>("qobuz", 1);
 
-function setup(from: SimilarFrom | (() => SimilarFrom), options: { lastfm?: LastfmSimilar | undefined; donors?: MusicService[]; own?: MusicService } = {}) {
+function setup(from: SimilarFrom | (() => SimilarFrom), options: { lastfm?: SimilarArtists | undefined; donors?: MusicService[]; own?: MusicService } = {}) {
   const own =
     options.own ??
     stub("qobuz", [artist("qobuz", 2, "Portishead"), artist("qobuz", 3, "Tricky"), artist("qobuz", 4, "Tricky")], [artist("qobuz", 9, "Own Answer")]);
@@ -35,7 +35,7 @@ function setup(from: SimilarFrom | (() => SimilarFrom), options: { lastfm?: Last
   return { own, wrapped };
 }
 
-function lastfmStub(): LastfmSimilar & { similarArtists: ReturnType<typeof vi.fn> } {
+function lastfmStub(): SimilarArtists & { similarArtists: ReturnType<typeof vi.fn> } {
   return { similarArtists: vi.fn(), similarTracks: vi.fn(), hasTracks: vi.fn() } as never;
 }
 
@@ -71,10 +71,10 @@ describe("withSimilarSource", () => {
 
   it("a Last.fm failure is not answered from elsewhere", async () => {
     const lastfm = lastfmStub();
-    lastfm.similarArtists.mockRejectedValue(new LastfmError("unavailable", "Last.fm is not answering just now."));
+    lastfm.similarArtists.mockRejectedValue(sourceError("lastfm", "unavailable"));
     const tidal = stub("tidal", [], []);
     const { own, wrapped } = setup("lastfm", { lastfm, donors: [tidal] });
-    await expect(wrapped.getSimilarArtists(seed, 20)).rejects.toBeInstanceOf(LastfmError);
+    await expect(wrapped.getSimilarArtists(seed, 20)).rejects.toBeInstanceOf(SourceError);
     expect(tidal.getSimilarArtists).not.toHaveBeenCalled();
     expect(own.getSimilarArtists).not.toHaveBeenCalled();
   });
