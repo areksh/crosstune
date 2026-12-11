@@ -12,7 +12,7 @@ import { el, showError } from "../dom.js";
 import { VIEW_SHOWN } from "../route-state.js";
 import { announceSourcesChanged, forgetSource, readSource, runSection } from "./source-settings.js";
 
-const BUTTONS = ["listenbrainz-save", "listenbrainz-check", "listenbrainz-clear", "listenbrainz-turn-off"];
+const BUTTONS = ["listenbrainz-save", "listenbrainz-save-token", "listenbrainz-check", "listenbrainz-clear", "listenbrainz-turn-off"];
 
 function render(state: PublicListenbrainz): void {
   el("listenbrainz-off").hidden = state.on;
@@ -46,6 +46,27 @@ function onSave(): Promise<void> {
   });
 }
 
+function onSaveToken(): Promise<void> {
+  return run(async () => {
+    const field = el<HTMLInputElement>("listenbrainz-new-token");
+    const token = field.value.trim();
+    if (token === "") {
+      showError(el("listenbrainz-error"), "Paste the token from listenbrainz.org/settings.");
+      return;
+    }
+    try {
+      // Only ever {token}: an empty body would overwrite the stored token.
+      const saved = await api<PublicListenbrainz>("PUT", "/api/listenbrainz", { token }, "all");
+      forgetSource("listenbrainz");
+      render(saved);
+      announceSourcesChanged();
+      showError(el("listenbrainz-result"), "Token saved.");
+    } finally {
+      field.value = "";
+    }
+  });
+}
+
 function onCheck(): Promise<void> {
   return run(async () => {
     const checked = await api<{ user?: string }>("POST", "/api/listenbrainz/check", undefined, "all");
@@ -76,6 +97,7 @@ function onOff(): Promise<void> {
 /** Wire up the ListenBrainz section. Call once on load. */
 export function initListenbrainzSettings(): void {
   el("listenbrainz-save").addEventListener("click", () => void onSave());
+  el("listenbrainz-save-token").addEventListener("click", () => void onSaveToken());
   el("listenbrainz-check").addEventListener("click", () => void onCheck());
   el("listenbrainz-clear").addEventListener("click", () => void onClear());
   el("listenbrainz-turn-off").addEventListener("click", () => void onOff());

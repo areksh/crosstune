@@ -169,6 +169,8 @@ function reset(): void {
 function setRunning(running: boolean): void {
   busy = running;
   el<HTMLButtonElement>("suggest-run").disabled = running;
+  // The select cannot disagree with the source the run on show was started with.
+  el<HTMLSelectElement>("suggest-from").disabled = running;
   el<HTMLButtonElement>("suggest-run").textContent = running ? "Working..." : "Suggest";
   const stop = el<HTMLButtonElement>("suggest-stop");
   stop.hidden = !running;
@@ -230,6 +232,7 @@ async function onRun(): Promise<void> {
   listed = where.playlistId;
   const from = chosenSuggestFrom(el<HTMLSelectElement>("suggest-from"));
   if (from === undefined) {
+    showError(errorNode, "Choose where similar songs come from.");
     return;
   }
   runFrom = from;

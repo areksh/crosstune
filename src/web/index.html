@@ -2699,7 +2699,14 @@
           </div>
           <div id="listenbrainz-on" hidden>
             <p id="listenbrainz-state" class="hint"></p>
+            <div class="filter-grid">
+              <label class="field">
+                <span>User token</span>
+                <input id="listenbrainz-new-token" type="password" autocomplete="off" spellcheck="false" />
+              </label>
+            </div>
             <div class="actions">
+              <button id="listenbrainz-save-token" type="button" class="secondary">Save token</button>
               <button id="listenbrainz-check" type="button" class="secondary">Check</button>
               <button id="listenbrainz-clear" type="button" class="secondary">Clear ListenBrainz cache</button>
               <button id="listenbrainz-turn-off" type="button" class="secondary">Turn off</button>
