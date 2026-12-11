@@ -1,10 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { wantsFreshSongs } from "../services/read-context.js";
 import { ServiceError } from "../services/errors.js";
 import { tagId, type TrackId } from "../services/ids.js";
 import type { Track } from "../services/model.js";
-import { matchTracks, MemoryMatches, writable, type MatchClient } from "./match.js";
+import { lengthSlack, matchTracks, setLengthSlack, MemoryMatches, writable, type MatchClient } from "./match.js";
 
 const q = (n: number) => tagId<TrackId>("qobuz", n);
 const t = (n: number | string) => tagId<TrackId>("tidal", n);
@@ -84,6 +84,27 @@ describe("matchTracks", () => {
     const match = await one(source(), tidal([found(5, over)]));
     expect(match).toMatchObject({ grade: "likely", via: "isrc", track: { id: t(5) } });
     expect(match.reason).toMatch(reason);
+  });
+
+  describe("the process length tolerance", () => {
+    afterEach(() => setLengthSlack(5));
+    it("defaults to 5, is whole and within 0 to 30, and falls back to 5 when not a number", () => {
+      expect(lengthSlack()).toBe(5);
+      setLengthSlack(10.7);
+      expect(lengthSlack()).toBe(10);
+      setLengthSlack(99);
+      expect(lengthSlack()).toBe(30);
+      setLengthSlack(-3);
+      expect(lengthSlack()).toBe(0);
+      setLengthSlack(Number.NaN);
+      expect(lengthSlack()).toBe(5);
+    });
+    it("is used when no option is given, and an option wins", async () => {
+      const eight = tidal([found(5, { duration: 311 })]);
+      setLengthSlack(10);
+      expect((await matchTracks(eight, [source()], new MemoryMatches()))[0]?.grade).toBe("exact");
+      expect((await matchTracks(eight, [source()], new MemoryMatches(), { lengthSlackSeconds: 5 }))[0]?.grade).toBe("likely");
+    });
   });
 
   it("takes its length tolerance from the options", async () => {

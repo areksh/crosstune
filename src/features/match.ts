@@ -59,6 +59,21 @@ export interface SongMatch {
 const SEARCH_LIMIT = 10;
 /** Recordings whose lengths differ by more than this (seconds) may differ. */
 export const LENGTH_SLACK = 5;
+
+let processSlack = LENGTH_SLACK;
+
+/**
+ * The length tolerance every match uses unless it is given one: process
+ * configuration, set by the glue at start and when the preferences change.
+ * Whole seconds within 0 to 30; anything else that is not a number is the default.
+ */
+export function setLengthSlack(seconds: number): void {
+  processSlack = Number.isFinite(seconds) ? Math.min(30, Math.max(0, Math.floor(seconds))) : LENGTH_SLACK;
+}
+
+export function lengthSlack(): number {
+  return processSlack;
+}
 const MAX_OPTIONS = 8;
 
 export interface MatchOptions {
@@ -73,7 +88,7 @@ export async function matchTracks(
   memory: MatchMemory,
   options: MatchOptions = {},
 ): Promise<SongMatch[]> {
-  const slack = options.lengthSlackSeconds ?? LENGTH_SLACK;
+  const slack = options.lengthSlackSeconds ?? lengthSlack();
   const toFind = tracks.filter((track) => track.other === undefined && serviceOf(track.id) !== client.name);
   const isrcs = toFind
     .filter((track) => memory.recall(track.id, client.name) !== null)

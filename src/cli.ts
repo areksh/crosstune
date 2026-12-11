@@ -624,6 +624,7 @@ import { signInListener, type SignInListener } from "./cli/sign-in-listener.js";
 import { SIGN_IN_MINUTES } from "./accounts/sign-in.js";
 import { forgetInHistoryText } from "./features/forget.js";
 import { setReadsAtOnce } from "./features/concurrency.js";
+import { setLengthSlack } from "./features/match.js";
 import { commitTransfer, resolveTransfer } from "./features/transfer.js";
 import { homeService, jobServices } from "./jobs/model.js";
 import { unflag } from "./jobs/stores.js";
@@ -696,6 +697,7 @@ async function main(): Promise<void> {
   const args = withSavedDefaults(command, given, json);
   output = createOutput(json, command);
   setReadsAtOnce(oneShotPreferences().advanced.readsAtOnce);
+  setLengthSlack(oneShotPreferences().advanced.lengthSlackSeconds);
   if (command === "--help" || command === "-h") {
     printUsage();
     return;
@@ -1793,6 +1795,7 @@ async function runServe(args: ServeArgs): Promise<void> {
     running = true;
     try {
       setReadsAtOnce(livePreferences().advanced.readsAtOnce);
+      setLengthSlack(livePreferences().advanced.lengthSlackSeconds);
       await runScheduledPass(deps, links, connections.accounts, {
         exitCode: false,
         afterJobs: (summary) => {

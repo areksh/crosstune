@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { MemoryMatches } from "../features/match.js";
+import { MemoryMatches, setLengthSlack } from "../features/match.js";
 import { ServiceError } from "./errors.js";
 import { fillGaps } from "./gap-filler.js";
 import { tagId, type ArtistId, type ServiceName, type TrackId } from "./ids.js";
@@ -94,6 +94,29 @@ describe("fillGaps", () => {
     } as Partial<MusicService>);
     const filled = fillGaps(base, () => [qobuz()], new MemoryMatches());
     expect((await filled.getArtistTopTracks(artist, 10)).map((track) => track.id)).toEqual(["spotify:4"]);
+  });
+
+  describe("the length tolerance", () => {
+    afterEach(() => setLengthSlack(5));
+    const eightSecondsLonger = () => {
+      const own = [song("spotify", 1, { duration: 208 })];
+      return spotify({
+        findByIsrc: vi.fn(async (isrcs: readonly string[]) =>
+          new Map(isrcs.flatMap((isrc) => (own[0]!.isrc === isrc ? [[isrc, own]] : []) as [string, Track[]][])),
+        ),
+      } as Partial<MusicService>);
+    };
+    const ids = async () =>
+      (await fillGaps(eightSecondsLonger(), () => [qobuz()], new MemoryMatches()).getArtistTopTracks(artist, 10)).map((t) => t.id);
+
+    it("counts an 8 second difference as the same recording when set to 10", async () => {
+      setLengthSlack(10);
+      expect(await ids()).toEqual(["spotify:1"]);
+    });
+
+    it("does not with the default", async () => {
+      expect(await ids()).toEqual([]);
+    });
   });
 
   it("honours the limit", async () => {
