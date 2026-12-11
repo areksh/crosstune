@@ -3,6 +3,11 @@
  *
  * The client (./client.ts) and its models keep Qobuz's numbers; this adapter is
  * the only thing between them and the rest of the app.
+ *
+ * Probed live on 2026-12-11 (a scratch playlist): `updated_at` moved with
+ * every add, move, removal and rename, so a saved copy of a playlist's songs
+ * is reused while it is unchanged (../playlist-stamp.ts). It is in whole
+ * seconds: an edit elsewhere in the same second as our read would be missed.
  */
 
 import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "../../features/concurrency.js";

@@ -2,6 +2,10 @@
  * TIDAL as a {@link MusicService}, over its official API (OpenAPI document
  * 1.10.258, read 2026-11-23). Written from the document alone.
  *
+ * Probed live on 2026-12-11 (a scratch playlist): `lastModifiedAt` moved
+ * with every add, move, removal and rename, so a saved copy of a playlist's
+ * songs is reused while it is unchanged (../playlist-stamp.ts).
+ *
  * Probed live on 2026-11-23 with a user's token (scratch playlists only):
  *
  *  - Confirmed: ISRC lookup, search and collections work for a third-party app

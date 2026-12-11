@@ -227,6 +227,7 @@ export function parsePlaylist(item: unknown): Playlist | undefined {
     url: linkOf(item),
     // `images` is null for an empty playlist.
     image: coverOf(item["images"]),
+    version: text(item["snapshot_id"]),
   });
 }
 

@@ -127,6 +127,8 @@ export interface Playlist {
   duration?: number;
   /** When it last changed (ISO). */
   updatedAt?: string;
+  /** A token every edit changes (Spotify's snapshot id); never a date. */
+  version?: string;
   /** Id of the user it belongs to. */
   ownerId?: UserId;
   /** A link to it on its service. */

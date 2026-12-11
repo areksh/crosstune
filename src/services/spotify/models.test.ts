@@ -260,3 +260,9 @@ describe("parseArtist and parsePlaylist", () => {
     expect(parsePlaylist({ id: "p1", name: "Mix", images: null })).not.toHaveProperty("image");
   });
 });
+
+describe("parsePlaylist: version", () => {
+  it("keeps the snapshot id, which changes with every edit", () => {
+    expect(parsePlaylist({ id: "p1", name: "P", snapshot_id: "abc" })?.version).toBe("abc");
+  });
+});

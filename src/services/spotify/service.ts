@@ -2,6 +2,10 @@
  * Spotify as a {@link MusicService}, over its official Web API as development
  * mode apps see it (February to November 2026).
  *
+ * Probed live on 2026-12-11 (a scratch playlist): a read's `snapshot_id`
+ * moved on a rename only, never on an add, move or removal (as found below),
+ * so its playlists are always read whole (../playlist-stamp.ts).
+ *
  * Probed live on 2026-11-23 (development mode, scratch playlists only):
  *
  *  - A read names a stale snapshot: the one of the playlist's last change of
@@ -96,7 +100,7 @@ const CAPABILITIES: Capabilities = {
 };
 
 /** What a playlist is, without its songs. */
-const PLAYLIST_FIELDS = "id,name,description,public,collaborative,owner,external_urls,images,items(total)";
+const PLAYLIST_FIELDS = "id,name,description,public,collaborative,owner,external_urls,images,items(total),snapshot_id";
 
 /** @throws {SpotifyError} kind `unsupported`, always: for what is declared "no". */
 function unsupported(capability: Capability): never {
