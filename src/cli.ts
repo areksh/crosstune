@@ -411,7 +411,7 @@ import {
   resetPreferences,
   type Preferences,
 } from "./settings/preferences.js";
-import { shortened, shorteningMessage } from "./settings/shortening.js";
+import { confirmShortening } from "./settings/shortening.js";
 import { keptCounts } from "./cli/kept-counts.js";
 import type { PreferencesDeps } from "./server/preferences-routes.js";
 import { shared } from "./server/shared.js";
@@ -2925,16 +2925,11 @@ function runPreferencesSettings(args: Extract<SettingsArgs, { action: `preferenc
     const current = preferences;
     const next =
       args.action === "preferences-set" ? applyPreferencesChange(current, args.change) : resetPreferences(current, args.group);
-    if (!args.yes && shortened(current.kept, next.kept)) {
-      let counts: { versions: number; logEntries: number };
-      try {
-        counts = keptCounts(configDir(), current.kept, next.kept, new Date());
-      } catch (error) {
-        logger.error(`Could not count what would be removed: ${(error as Error).message}`);
-        process.exitCode = 1;
-        return;
-      }
-      logger.error(`${shorteningMessage(counts)} Run it again with --yes to go ahead.`);
+    const check = confirmShortening(current.kept, next.kept, args.yes === true, () =>
+      keptCounts(configDir(), current.kept, next.kept, new Date()),
+    );
+    if (check.kind !== "ok") {
+      logger.error(check.kind === "ask" ? `${check.message} Run it again with --yes to go ahead.` : check.message);
       process.exitCode = 1;
       return;
     }

@@ -59,6 +59,13 @@ describe("preferences routes", () => {
     expect(writes).toEqual([]);
   });
 
+  it("writes without asking when a shortening would remove nothing", async () => {
+    const { call, saved } = setup({ versions: 0, logEntries: 0, logDays: 1 });
+    const res = await call("PUT", "/api/preferences", { change: { kept: { runLogDays: 30 } } });
+    expect(res?.status).toBe(200);
+    expect(saved().kept.runLogDays).toBe(30);
+  });
+
   it("asks before shortening, writes nothing, then goes ahead with confirm", async () => {
     const { call, writes, deps } = setup();
     const res = await call("PUT", "/api/preferences", { change: { kept: { snapshotDailyDays: 30 } } });

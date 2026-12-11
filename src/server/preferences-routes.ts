@@ -18,7 +18,7 @@ import {
   type PreferenceGroup,
   type Preferences,
 } from "../settings/preferences.js";
-import { shortened, shorteningMessage } from "../settings/shortening.js";
+import { confirmShortening } from "../settings/shortening.js";
 import type { ApiRequest, ApiResponse } from "./router.js";
 
 export const PREFERENCES_PREFIX = "/api/preferences";
@@ -57,17 +57,12 @@ function write(
 ): ApiResponse {
   const current = deps.store.read();
   const after = next(current);
-  if (!confirm && shortened(current.kept, after.kept)) {
-    let counts: Pick<KeptCounts, "versions" | "logEntries">;
-    try {
-      counts = deps.counts(current.kept, after.kept);
-    } catch (error) {
-      return { status: 500, body: { error: `Could not count what would be removed: ${(error as Error).message}` } };
-    }
-    return {
-      status: 409,
-      body: { error: shorteningMessage(counts), shortening: { versions: counts.versions, logEntries: counts.logEntries } },
-    };
+  const check = confirmShortening(current.kept, after.kept, confirm, () => deps.counts(current.kept, after.kept));
+  if (check.kind === "failed") {
+    return { status: 500, body: { error: check.message } };
+  }
+  if (check.kind === "ask") {
+    return { status: 409, body: { error: check.message, shortening: { versions: check.versions, logEntries: check.logEntries } } };
   }
   const saved = save();
   deps.onChanged(saved);
