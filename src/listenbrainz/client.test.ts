@@ -96,6 +96,28 @@ describe("similarTracks", () => {
     expect(calls).toHaveLength(6);
   });
 
+  it("a canonical lookup that stays unavailable is used once but not cached", async () => {
+    const { client, calls } = setup([{ status: 503 }, { status: 503 }, { status: 503 }, { status: 503 }, { body: [rec("r1", "One", "X", 1)] }, { status: 503 }], { mb: { recordingIds: async () => ["odd"] } });
+    await client.similarTracks("A", "T", 5, { isrc: "I" });
+    expect(params(calls[4]!)["recording_mbids"]).toBe("odd");
+    const before = calls.length;
+    await client.similarTracks("A", "T", 5, { isrc: "I" }); // similar songs are cached, but the id must not be
+    expect(calls).toHaveLength(before);
+    expect(client.hasTracks("A", "T")).toBe(true);
+  });
+
+  it("a transient canonical failure leaves the id uncached", async () => {
+    const { client, store } = setup([{ status: 503 }, { status: 503 }, { status: 503 }, { status: 503 }, { body: [] }], { mb: { recordingIds: async () => ["odd"] } });
+    await client.similarTracks("A", "T", 5, { isrc: "I" });
+    expect([...store.keys()].some((k) => k.includes("lb.recording-id"))).toBe(false);
+  });
+
+  it("a canonical lookup answering 404 keeps the id and caches it", async () => {
+    const { client, store } = setup([{ status: 404 }, { body: [] }], { mb: { recordingIds: async () => ["odd"] } });
+    await client.similarTracks("A", "T", 5, { isrc: "I" });
+    expect([...store.keys()].some((k) => k.includes("lb.recording-id"))).toBe(true);
+  });
+
   it("keeps the id itself when the canonical lookup fails", async () => {
     const { client, calls } = setup([{ status: 404 }, { body: [rec("r1", "One", "X", 1)] }], { mb: { recordingIds: async () => ["odd"] } });
     await client.similarTracks("A", "T", 5, { isrc: "I" });

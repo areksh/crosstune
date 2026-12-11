@@ -67,13 +67,13 @@ function parseSeeds(raw: unknown, max: number): Parsed<SeedSong[]> {
 }
 
 /**
- * How many seeds a second the source answers: Last.fm 4; ListenBrainz 2 with a
- * token, and without one a MusicBrainz lookup plus a labs call per seed, paced
- * by MusicBrainz at one request a second.
+ * How many seeds a second the source answers: Last.fm 4; ListenBrainz 1 with a
+ * token (two requests a seed at 2 a second) and 1/2 without one (two requests
+ * a seed, a name lookup and a similar-songs call, at 1 a second).
  */
 function asksPerSecond(from: SuggestFrom, deps: ApiDeps): number {
   if (from === "lastfm") return 4;
-  return deps.sources?.stores?.listenbrainz.read()?.token !== undefined ? 2 : 1 / 2;
+  return deps.sources?.stores?.listenbrainz.read()?.token !== undefined ? 1 : 1 / 2;
 }
 
 function parsePlaylist(raw: unknown): PlaylistId | undefined {

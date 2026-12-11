@@ -66,7 +66,7 @@ describe("suggest songs routes", () => {
     const perSecond = async (o: Parameters<typeof setup>[0], from: string) =>
       ((await setup(o).call("seeds", { playlistId: PL, cap: 100, from }))?.body as { perSecond: number }).perSecond;
     expect(await perSecond({}, "lastfm")).toBe(4);
-    expect(await perSecond({ listenbrainz: true, token: true }, "listenbrainz")).toBe(2);
+    expect(await perSecond({ listenbrainz: true, token: true }, "listenbrainz")).toBe(1);
     expect(await perSecond({ listenbrainz: true }, "listenbrainz")).toBe(1 / 2);
   });
 

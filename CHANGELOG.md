@@ -20,8 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--similar-from listenbrainz` and `settings default similar-from`) and similar
   songs. It looks songs and artists up on MusicBrainz, by ISRC first, and
   turning it on permits that. MusicBrainz is asked at most once a second by the
-  whole process; a token makes ListenBrainz faster (it is not needed to find songs). Each has a
-  `doctor` check and its own disposable cache (see ADR-0022).
+  whole process; a token makes ListenBrainz faster (it is not needed to find
+  songs). Each has a `doctor` check and its own disposable cache (see
+  ADR-0022).
 
 ### Changed
 

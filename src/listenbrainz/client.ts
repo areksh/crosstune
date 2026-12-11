@@ -110,31 +110,33 @@ export function createListenbrainzClient(options: ListenbrainzClientOptions): Li
   }
 
   /** Similar songs are keyed by the canonical recording; MusicBrainz may give any recording of the song. */
-  async function canonical(id: string): Promise<string> {
+  async function canonical(id: string): Promise<{ id: string; settled: boolean }> {
     try {
-      return parseCanonical(labsList(await get(LABS, "recording-mbid-lookup/json", { recording_mbid: id }))) ?? id;
+      return { id: parseCanonical(labsList(await get(LABS, "recording-mbid-lookup/json", { recording_mbid: id }))) ?? id, settled: true };
     } catch (e) {
-      if (e instanceof SourceError && e.kind !== "bad-credentials") return id;
-      throw e;
+      if (!(e instanceof SourceError) || e.kind === "bad-credentials") throw e;
+      // Not known is an answer; a blip is not: use the id now but do not keep it.
+      return { id, settled: e.kind === "not-found" };
     }
   }
 
   async function recordingId(artist: string, title: string, hint: SongHint | undefined): Promise<string | undefined> {
-    const key = cacheKey("lb.recording-id", artist, title);
+    const key = cacheKey("lb.recording-id.v2", artist, title);
     const hit = cached<string>(key);
     if (hit) return hit.value?.[0];
     let id: string | undefined;
+    let settled = true;
     if (hint?.isrc) {
       const first = (await musicbrainz.recordingIds({ artist, title, isrc: hint.isrc }))?.[0];
-      if (first !== undefined) id = await canonical(first);
+      if (first !== undefined) ({ id, settled } = await canonical(first));
     }
     id ??= await lookupByName(artist, title);
     id ??= await acrLookup(artist, title);
     if (id === undefined) {
       const first = (await musicbrainz.recordingIds({ artist, title }))?.[0];
-      if (first !== undefined) id = await canonical(first);
+      if (first !== undefined) ({ id, settled } = await canonical(first));
     }
-    remember(key, id === undefined ? null : [id]);
+    if (settled) remember(key, id === undefined ? null : [id]);
     return id;
   }
 
