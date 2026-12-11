@@ -10,6 +10,20 @@ export interface CacheFiles {
   stamp(shard: string): string | undefined;
   write(shard: string, text: string): void;
   removeAll(): void;
+  /**
+   * Runs `fn` holding the shard's lock, so that a read-merge-write by another
+   * process cannot slip in between and lose its entries; none: no lock.
+   */
+  lock?<T>(shard: string, fn: () => T): T;
+}
+
+export interface SourceCacheOptions {
+  now?: () => number;
+  /**
+   * How long an entry is good for, in ms, decided when it is read (0: never);
+   * by default 30 days, and 7 for a not-known answer.
+   */
+  keptFor?: (key: string, value: unknown) => number;
 }
 
 /** null: Last.fm said it does not know this. */
@@ -34,6 +48,11 @@ interface Shard {
   entries: Record<string, Entry>;
 }
 
+/** The key for one lookup where case matters (a service's ids): trimmed, joined by NUL. */
+export function exactKey(method: string, ...parts: string[]): string {
+  return [method, ...parts].map((p) => p.trim()).join("\u0000");
+}
+
 /** The key for one lookup: lower-cased, trimmed, joined by NUL. */
 export function cacheKey(method: string, ...parts: string[]): string {
   return [method, ...parts].map((p) => p.trim().toLowerCase()).join("\u0000");
@@ -44,12 +63,8 @@ function shardOf(key: string): string {
   return (first % SHARDS).toString(16).padStart(2, "0");
 }
 
-function keptFor(entry: Entry): number {
-  return entry.value === null ? UNKNOWN_KEPT_MS : KEPT_MS;
-}
-
-function isLive(entry: Entry, now: number): boolean {
-  return now - entry.at < keptFor(entry);
+function defaultKeptFor(_key: string, value: unknown): number {
+  return value === null ? UNKNOWN_KEPT_MS : KEPT_MS;
 }
 
 function parseShard(files: CacheFiles, name: string): Record<string, Entry> {
@@ -75,7 +90,10 @@ function parseShard(files: CacheFiles, name: string): Record<string, Entry> {
  * of keys parses each shard once; a write by anyone, here or in another
  * process, changes the stamp and the shard is read again.
  */
-export function createSourceCache(files: CacheFiles, now: () => number = Date.now): SourceCache {
+export function createSourceCache(files: CacheFiles, options: SourceCacheOptions | (() => number) = {}): SourceCache {
+  const { now = Date.now, keptFor = defaultKeptFor } = typeof options === "function" ? { now: options } : options;
+  const isLive = (key: string, entry: Entry | undefined, t: number): entry is Entry =>
+    entry !== undefined && entry !== null && typeof entry.at === "number" && t - entry.at < keptFor(key, entry.value);
   const parsed = new Map<string, { stamp: string; entries: Record<string, Entry> }>();
 
   function readShard(name: string): Record<string, Entry> {
@@ -101,19 +119,31 @@ export function createSourceCache(files: CacheFiles, now: () => number = Date.no
     get<T>(key: string): Cached<T> | undefined {
       const shard = readShard(shardOf(key));
       const entry = Object.hasOwn(shard, key) ? shard[key] : undefined;
-      if (!entry || typeof entry.at !== "number" || !isLive(entry, now())) return undefined;
+      if (!isLive(key, entry, now())) return undefined;
       return { value: entry.value as T | null };
     },
     set<T>(key: string, value: T | null): void {
       const name = shardOf(key);
-      const t = now();
-      const entries: Record<string, Entry> = {};
-      for (const [k, e] of Object.entries(readShard(name))) {
-        if (e && typeof e.at === "number" && isLive(e, t)) entries[k] = e;
+      const write = (): void => {
+        const t = now();
+        const entries: Record<string, Entry> = {};
+        for (const [k, e] of Object.entries(readShard(name))) {
+          if (isLive(k, e, t)) entries[k] = e;
+        }
+        entries[key] = { at: t, value };
+        parsed.delete(name);
+        files.write(name, JSON.stringify({ version: 1, entries } satisfies Shard));
+      };
+      // A cache that cannot be written is only slower: the lookup still answers.
+      try {
+        if (files.lock === undefined) {
+          write();
+        } else {
+          files.lock(name, write);
+        }
+      } catch {
+        parsed.delete(name);
       }
-      entries[key] = { at: t, value };
-      parsed.delete(name);
-      files.write(name, JSON.stringify({ version: 1, entries } satisfies Shard));
     },
     clear(): void {
       parsed.clear();

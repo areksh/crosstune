@@ -1,10 +1,10 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { LimiterClock } from "../sources/limiter.js";
-import { fileCacheFiles, fileLastfm, fileListenbrainz, fileMusicbrainz, sourceRegistry } from "./source-store.js";
+import { cacheFolderSize, fileCacheFiles, fileLastfm, fileListenbrainz, fileMusicbrainz, folderCacheFiles, pruneCacheFolder, sourceRegistry } from "./source-store.js";
 import { fileSettings } from "./settings-store.js";
 
 const dirs: string[] = [];
@@ -161,5 +161,35 @@ describe("sourceRegistry", () => {
     registry.clearCache("listenbrainz");
     expect(readdirSync(join(cacheRoot, "listenbrainz"))).toEqual([]);
     expect(readdirSync(join(cacheRoot, "lastfm"))).toEqual(["00.json"]);
+  });
+});
+
+describe("folderCacheFiles", () => {
+  it("writes a shard holding its lock, and leaves no lock behind", () => {
+    const dir = join(temp(), "services", "qobuz", "abc");
+    const files = folderCacheFiles(dir);
+    let held = false;
+    files.lock!("00", () => {
+      held = readdirSync(dir).includes("00.json.lock");
+      files.write("00", "{}");
+    });
+    expect(held).toBe(true);
+    expect(readdirSync(dir)).toEqual(["00.json"]);
+  });
+});
+
+describe("the cache folder's size", () => {
+  it("counts every file under it, and pruning takes the least recently used first", () => {
+    const root = temp();
+    const one = folderCacheFiles(join(root, "a"));
+    const two = folderCacheFiles(join(root, "b", "c"));
+    one.write("00", "x".repeat(100));
+    two.write("01", "y".repeat(100));
+    utimesSync(join(root, "a", "00.json"), new Date(1_000), new Date(1_000));
+    expect(cacheFolderSize(root)).toBe(200);
+    pruneCacheFolder(root, 150);
+    expect(cacheFolderSize(root)).toBe(100);
+    expect(two.read("01")).toBe("y".repeat(100));
+    expect(cacheFolderSize(join(root, "missing"))).toBe(0);
   });
 });

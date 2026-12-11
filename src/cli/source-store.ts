@@ -5,7 +5,7 @@
  * that hands out their clients, one limiter and one cache per source.
  */
 
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, type Dirent } from "node:fs";
 import { join } from "node:path";
 
 import { createLastfmClient, type LastfmClient } from "../lastfm/client.js";
@@ -16,10 +16,12 @@ import { createMusicbrainzClient, type MusicbrainzClient } from "../musicbrainz/
 import { readMusicbrainz, type MusicbrainzConfig } from "../musicbrainz/settings.js";
 import type { SuggestFrom } from "../settings/model.js";
 import { createSourceCache, type CacheFiles, type SourceCache } from "../sources/cache.js";
+import { pruneCache } from "../sources/cache-prune.js";
 import type { SimilarArtists, SimilarSongs } from "../sources/capabilities.js";
 import { createLimiter, LASTFM_PER_SECOND, type Limiter, type LimiterClock } from "../sources/limiter.js";
 import type { FactSourceName } from "../sources/names.js";
 import { cacheDir } from "./config-dir.js";
+import { withLockSync } from "./file-lock.js";
 import { fileSettings } from "./settings-store.js";
 
 export interface SectionStore<C> {
@@ -61,7 +63,15 @@ export function fileMusicbrainz(dir?: string): SectionStore<MusicbrainzConfig> {
  * in nanoseconds and size, which every such write changes.
  */
 export function fileCacheFiles(source: FactSourceName, root: string = cacheDir()): CacheFiles {
-  const dir = join(root, source);
+  return folderCacheFiles(join(root, source));
+}
+
+/**
+ * A cache's shards as files in `dir`, each written by temporary file and
+ * rename under a lock beside it (a read-merge-write by the server and a
+ * command at once must not lose either's entries).
+ */
+export function folderCacheFiles(dir: string): CacheFiles {
   const pathOf = (shard: string): string => join(dir, `${shard}.json`);
   return {
     read: (shard) => {
@@ -82,6 +92,10 @@ export function fileCacheFiles(source: FactSourceName, root: string = cacheDir()
       writeFileSync(temporary, text, { mode: 0o600 });
       renameSync(temporary, pathOf(shard));
     },
+    lock: (shard, fn) => {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      return withLockSync(`${pathOf(shard)}.lock`, fn, { waitMs: 1_000 });
+    },
     removeAll: () => {
       let names: string[];
       try {
@@ -94,6 +108,40 @@ export function fileCacheFiles(source: FactSourceName, root: string = cacheDir()
       }
     },
   };
+}
+
+/** Every file under `root`, with its size and when it was last written. */
+function cacheFilesUnder(root: string): Array<{ path: string; size: number; usedAt: number }> {
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries.flatMap((entry) => {
+    const path = join(root, entry.name);
+    if (entry.isDirectory()) {
+      return cacheFilesUnder(path);
+    }
+    const stat = statSync(path, { throwIfNoEntry: false });
+    return stat === undefined || !stat.isFile() ? [] : [{ path, size: stat.size, usedAt: stat.mtimeMs }];
+  });
+}
+
+/** How many bytes the cache folder holds. */
+export function cacheFolderSize(root: string = cacheDir()): number {
+  return cacheFilesUnder(root).reduce((sum, file) => sum + file.size, 0);
+}
+
+/** Brings the cache folder under `maxBytes`, the least recently used files first; never throws. */
+export function pruneCacheFolder(root: string, maxBytes: number): void {
+  for (const path of pruneCache(cacheFilesUnder(root), maxBytes)) {
+    try {
+      rmSync(path, { force: true });
+    } catch {
+      // Left for the next prune.
+    }
+  }
 }
 
 export interface SourceRegistry {

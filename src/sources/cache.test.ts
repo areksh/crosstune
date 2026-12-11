@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cacheKey, createSourceCache, KEPT_MS, SHARDS, UNKNOWN_KEPT_MS, type CacheFiles } from "./cache.js";
+import { cacheKey, createSourceCache, exactKey, KEPT_MS, SHARDS, UNKNOWN_KEPT_MS, type CacheFiles } from "./cache.js";
 
 const DAY = 86_400_000;
 
@@ -146,5 +146,106 @@ describe("the Last.fm cache", () => {
   it("does not treat inherited names as keys", () => {
     const { files } = memoryFiles();
     expect(createSourceCache(files, () => 0).get("constructor")).toBeUndefined();
+  });
+});
+
+describe("cache times", () => {
+  it("are applied when read, so a changed time applies to what is kept", () => {
+    const { files } = memoryFiles();
+    let t = 1_000;
+    let kept = 2 * DAY;
+    const cache = createSourceCache(files, { now: () => t, keptFor: () => kept });
+    cache.set("k", 1);
+    t += DAY;
+    expect(cache.get("k")).toEqual({ value: 1 });
+    kept = DAY / 2;
+    expect(cache.get("k")).toBeUndefined();
+  });
+
+  it("of 0 keep nothing", () => {
+    const { files } = memoryFiles();
+    const cache = createSourceCache(files, { now: () => 1_000, keptFor: () => 0 });
+    cache.set("k", 1);
+    expect(cache.get("k")).toBeUndefined();
+  });
+
+  it("can depend on the key and the value", () => {
+    const { files } = memoryFiles();
+    let t = 1_000;
+    const cache = createSourceCache(files, { now: () => t, keptFor: (key, value) => (key.startsWith("a") && value !== null ? 2 * DAY : DAY / 2) });
+    cache.set("a1", 1);
+    cache.set("a2", null);
+    t += DAY;
+    expect(cache.get("a1")).toEqual({ value: 1 });
+    expect(cache.get("a2")).toBeUndefined();
+  });
+});
+
+describe("two caches on one folder", () => {
+  it("never lose each other's entries in a shard", () => {
+    const { files } = memoryFiles();
+    // Many keys, so that some share a shard.
+    const one = createSourceCache(files);
+    const two = createSourceCache(files);
+    const keys = Array.from({ length: 200 }, (_, i) => `k${i}`);
+    for (const key of keys) {
+      (key.length % 2 === 0 ? one : two).get(key);
+    }
+    keys.forEach((key, i) => (i % 2 === 0 ? one : two).set(key, i));
+    const fresh = createSourceCache(files);
+    expect(keys.filter((key) => fresh.get(key) === undefined)).toEqual([]);
+  });
+
+  it("write inside the files' lock when there is one", () => {
+    const { files } = memoryFiles();
+    const locked: string[] = [];
+    let inside = false;
+    const write = files.write;
+    const cache = createSourceCache({
+      ...files,
+      write: (shard, text) => {
+        expect(inside).toBe(true);
+        write(shard, text);
+      },
+      lock: (shard, fn) => {
+        locked.push(shard);
+        inside = true;
+        try {
+          return fn();
+        } finally {
+          inside = false;
+        }
+      },
+    });
+    cache.set("k", 1);
+    expect(locked).toHaveLength(1);
+  });
+});
+
+describe("a broken shard", () => {
+  it("is a miss, and the next write replaces it", () => {
+    const { files, shards } = memoryFiles();
+    const cache = createSourceCache(files);
+    cache.set("k", 1);
+    const [name] = [...shards.keys()];
+    shards.set(name!, "{not json");
+    expect(cache.get("k")).toBeUndefined();
+    cache.set("k", 2);
+    expect(createSourceCache(files).get("k")).toEqual({ value: 2 });
+  });
+});
+
+describe("exactKey", () => {
+  it("keeps case, which Spotify's ids need", () => {
+    expect(exactKey("track", "AbC")).not.toBe(exactKey("track", "abc"));
+    expect(exactKey("track", " AbC ")).toBe(exactKey("track", "AbC"));
+  });
+});
+
+describe("a failing write", () => {
+  it("never fails the lookup that made it", () => {
+    const { files } = memoryFiles();
+    const cache = createSourceCache({ ...files, write: () => { throw new Error("disk full"); } });
+    expect(() => cache.set("k", 1)).not.toThrow();
   });
 });
