@@ -1,7 +1,21 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import type { Track } from "../services/model.js";
-import { compareTracks, type CompareInput, type ComparePlan } from "./compare.js";
+import type { Playlist, Track } from "../services/model.js";
+import {
+  CompareReadError,
+  compareTracks,
+  copiesFor,
+  formatCompare,
+  makeLike,
+  removalOf,
+  resolveCompare,
+  sidesProblem,
+  songsOfArtists,
+  type CompareClient,
+  type CompareInput,
+  type ComparePlan,
+  type CompareSide,
+} from "./compare.js";
 
 let next = 1;
 function track(title: string, artist: string | undefined, extra: Partial<Track> = {}): Track {
@@ -134,5 +148,134 @@ describe("compareTracks: albums", () => {
     const b2 = track("Four", "P", { album: "second" });
     const plan = compareTracks(side("A", a1, a2), side("B", b1, b2));
     expect(plan.summary).toMatchObject({ albumsA: 2, albumsB: 2, albumsBoth: 2 });
+  });
+});
+
+describe("compareTracks: versions", () => {
+  it("pairs copies in both that differ in quality", () => {
+    const cd = track("Song", "X", { isrc: "GBAAA0000009", bitDepth: 16, samplingRate: 44.1 });
+    const hires = track("Song", "X", { isrc: "GBAAA0000009", bitDepth: 24, samplingRate: 96 });
+    const plan = compareTracks(side("A", cd), side("B", hires));
+    expect(plan.versions).toEqual([{ kind: "quality", song: 0, better: "b" }]);
+  });
+
+  it("does not pair copies of equal or unknown quality", () => {
+    const one = track("Song", "X", { isrc: "GBAAA0000010", bitDepth: 16, samplingRate: 44.1 });
+    const same = track("Song", "X", { isrc: "GBAAA0000010", bitDepth: 16, samplingRate: 44.1 });
+    const unknown = track("Song", "X", { isrc: "GBAAA0000010" });
+    expect(compareTracks(side("A", one), side("B", same)).versions).toEqual([]);
+    expect(compareTracks(side("A", one), side("B", unknown)).versions).toEqual([]);
+  });
+
+  it("pairs other versions across the sides", () => {
+    const studio = track("Song", "X", { isrc: "GBAAA0000011" });
+    const live = track("Song", "X", { isrc: "GBAAA0000012", version: "Live" });
+    const plan = compareTracks(side("A", studio), side("B", live));
+    expect(plan.summary).toMatchObject({ onlyA: 1, onlyB: 1, both: 0 });
+    expect(plan.versions).toEqual([{ kind: "version", a: 0, b: 1 }]);
+  });
+});
+
+describe("sidesProblem", () => {
+  it("refuses the same playlist twice", () => {
+    const p = { type: "playlist", playlistId: "qobuz:1" } as CompareSide;
+    expect(sidesProblem(p, { ...p })).toMatch(/same playlist/);
+  });
+
+  it("refuses two favourites", () => {
+    expect(sidesProblem({ type: "favourites" }, { type: "favourites" })).toMatch(/favourites/i);
+  });
+
+  it("accepts a playlist and the favourites", () => {
+    expect(sidesProblem({ type: "playlist", playlistId: "qobuz:1" } as CompareSide, { type: "favourites" })).toBeUndefined();
+  });
+});
+
+describe("resolveCompare", () => {
+  const mix = { type: "playlist", playlistId: "qobuz:1" } as CompareSide;
+  const other = { type: "playlist", playlistId: "tidal:2" } as CompareSide;
+
+  function client(fail?: string): CompareClient {
+    return {
+      getFavoriteTracks: vi.fn(async () => [track("Fav", "F")]),
+      getPlaylistTracks: vi.fn(async (id) => {
+        if (id === fail) {
+          throw new Error("Not found");
+        }
+        return [track(`Song of ${String(id)}`, "P")];
+      }),
+      getUserPlaylists: vi.fn(async () => [
+        { id: "qobuz:1", name: "Mix" },
+        { id: "tidal:2", name: "Mix" },
+      ] as Playlist[]),
+    };
+  }
+
+  it("labels each side, with the service when they differ", async () => {
+    const plan = await resolveCompare(client(), mix, other);
+    expect(plan.labels).toEqual(["Mix on Qobuz", "Mix on TIDAL"]);
+    expect(plan.summary).toMatchObject({ songsA: 1, songsB: 1 });
+  });
+
+  it("labels the favourites", async () => {
+    const plan = await resolveCompare(client(), mix, { type: "favourites" });
+    expect(plan.labels).toEqual(["Mix", "Favourites"]);
+  });
+
+  it("names the side it could not read", async () => {
+    const failing = resolveCompare(client("tidal:2"), mix, other);
+    await expect(failing).rejects.toBeInstanceOf(CompareReadError);
+    await expect(failing).rejects.toMatchObject({ side: "b", label: "Mix on TIDAL" });
+    const error = await failing.catch((e: unknown) => e as CompareReadError);
+    expect((error.cause as Error).message).toBe("Not found");
+  });
+
+  it("refuses sides it cannot compare", async () => {
+    await expect(resolveCompare(client(), mix, mix)).rejects.toThrow(/same playlist/);
+  });
+});
+
+describe("actions", () => {
+  const x = track("X", "P");
+  const x2 = { ...x, playlistTrackId: "e-x2" } as Track;
+  const y = track("Y", "P");
+  const z = track("Z", "Q");
+  const plan = compareTracks(side("A", x, x2, y), side("B", y, z));
+  const index = (t: Track) => plan.songs.findIndex((s) => [...s.a, ...s.b].some((c) => c.id === t.id));
+
+  it("removes every copy", () => {
+    expect(removalOf(plan, "a", [index(x)])).toEqual({
+      playlistId: "A",
+      entries: [x.playlistTrackId, "e-x2"],
+    });
+  });
+
+  it("refuses to remove from favourites", () => {
+    const fav = compareTracks(side("A", x), { label: "Favourites", side: { type: "favourites" }, tracks: [z] });
+    expect(() => removalOf(fav, "b", [1])).toThrow(/favourites/i);
+  });
+
+  it("finds an artist's songs on one side", () => {
+    expect(songsOfArtists(plan, "a", ["n:p"])).toEqual([index(x), index(y)]);
+    expect(songsOfArtists(plan, "b", ["n:p", "n:q"])).toEqual([index(y), index(z)]);
+  });
+
+  it("copies only what the other side lacks", () => {
+    expect(copiesFor(plan, "b", [index(x), index(y)]).map((t) => t.id)).toEqual([x.id]);
+  });
+
+  it("make like: adds what is missing and removes what the other lacks", () => {
+    const like = makeLike(plan, "b");
+    expect(like.add.map((t) => t.id)).toEqual([x.id]);
+    expect(like.remove).toEqual({ playlistId: "B", entries: [z.playlistTrackId] });
+  });
+
+  it("formats a report", () => {
+    const text = formatCompare(plan);
+    expect(text.split("\n")[0]).toBe("A: 2 songs · B: 2 songs · 1 in both (33%)");
+    for (const heading of ["Artists only in B", "Songs only in A", "Songs only in B"]) {
+      expect(text).toContain(heading);
+    }
+    expect(text).toContain("Q");
   });
 });

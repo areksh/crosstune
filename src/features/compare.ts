@@ -18,12 +18,16 @@
  * {@link compareTracks} is the pure core.
  */
 
-import { parseId, type PlaylistId } from "../services/ids.js";
-import type { Track } from "../services/model.js";
+import { labelOf } from "../services/errors.js";
+import { parseId, shortId, type EntryId, type PlaylistId } from "../services/ids.js";
+import type { Playlist, Track } from "../services/model.js";
 import { guestNamesOf } from "./artist-match.js";
-import { groupCopies } from "./combine.js";
-import { normalise } from "./deduplicate.js";
+import { FAVOURITES_LABEL, groupCopies } from "./combine.js";
+import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
+import { findOtherVersions, normalise, toDedupTrack, type DedupTrack } from "./deduplicate.js";
+import type { PlaylistRemoval } from "./playlist-manager.js";
 import { normaliseArtistName } from "./track-filter.js";
+import { compareQuality } from "./upgrade.js";
 
 /** One side of a comparison: the favourites or one playlist. */
 export type CompareSide = { type: "favourites" } | { type: "playlist"; playlistId: PlaylistId };
@@ -145,7 +149,7 @@ export function compareTracks(a: CompareInput, b: CompareInput, options: Compare
     sides: [a.side, b.side],
     songs,
     artists,
-    versions: [],
+    versions: versionPairs(songs),
     summary: {
       songsA: onlyA + both,
       songsB: onlyB + both,
@@ -297,4 +301,199 @@ function albumCounts(songs: readonly ComparedSong[]): Pick<CompareSummary, "albu
   const inA = keysOf(songs.flatMap((s) => s.a));
   const inB = keysOf(songs.flatMap((s) => s.b));
   return { albumsA: inA.size, albumsB: inB.size, albumsBoth: [...inA].filter((k) => inB.has(k)).length };
+}
+
+/** Which side, by letter. */
+export type Which = "a" | "b";
+
+/** The reads a comparison needs. */
+export interface CompareClient {
+  getFavoriteTracks(): Promise<Track[]>;
+  getPlaylistTracks(playlistId: PlaylistId): Promise<Track[]>;
+  getUserPlaylists(): Promise<Playlist[]>;
+}
+
+/** A side could not be read; `cause` is the service's error. */
+export class CompareReadError extends Error {
+  readonly side: Which;
+  readonly label: string;
+
+  constructor(side: Which, label: string, cause: unknown) {
+    super(`Could not read ${label}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    this.name = "CompareReadError";
+    this.side = side;
+    this.label = label;
+  }
+}
+
+/** Why two sides cannot be compared, or undefined if they can. */
+export function sidesProblem(a: CompareSide, b: CompareSide): string | undefined {
+  if (a.type === "favourites" && b.type === "favourites") {
+    return "compare the favourites with a playlist, not with themselves";
+  }
+  if (a.type === "playlist" && b.type === "playlist" && a.playlistId === b.playlistId) {
+    return "choose two different playlists: that is the same playlist twice";
+  }
+  return undefined;
+}
+
+/**
+ * Read both sides (at once) and compare them (nothing is written).
+ *
+ * @throws {Error} if {@link sidesProblem} rejects the sides.
+ * @throws {CompareReadError} naming the side that could not be read.
+ */
+export async function resolveCompare(
+  client: CompareClient,
+  a: CompareSide,
+  b: CompareSide,
+  options: CompareOptions = {},
+): Promise<ComparePlan> {
+  const problem = sidesProblem(a, b);
+  if (problem !== undefined) {
+    throw new Error(problem);
+  }
+  const sides = [a, b] as const;
+  const playlists = sides.some((s) => s.type === "playlist") ? await client.getUserPlaylists() : [];
+  const names = new Map(playlists.map((p) => [p.id, p.name]));
+  const serviceOf = (id: PlaylistId) => (typeof id === "string" ? parseId(id)?.service : undefined);
+  const services = new Set(sides.flatMap((s) => (s.type === "playlist" ? [serviceOf(s.playlistId)] : [])));
+  const labelFor = (side: CompareSide): string => {
+    if (side.type === "favourites") {
+      return FAVOURITES_LABEL;
+    }
+    const service = serviceOf(side.playlistId);
+    const where = services.size > 1 && service !== undefined ? ` on ${labelOf(service)}` : "";
+    return `${names.get(side.playlistId) ?? `Playlist ${shortId(side.playlistId)}`}${where}`;
+  };
+  const [inA, inB] = await mapWithConcurrency(
+    [
+      { side: a, which: "a" as Which },
+      { side: b, which: "b" as Which },
+    ],
+    DEFAULT_CONCURRENCY,
+    async ({ side, which }): Promise<CompareInput> => {
+      const label = labelFor(side);
+      try {
+        const tracks =
+          side.type === "favourites" ? await client.getFavoriteTracks() : await client.getPlaylistTracks(side.playlistId);
+        return { label, side, tracks };
+      } catch (error) {
+        throw new CompareReadError(which, label, error);
+      }
+    },
+  );
+  return compareTracks(inA!, inB!, options);
+}
+
+/** Every copy of the given songs on one side, to remove; never from the favourites. */
+export function removalOf(plan: ComparePlan, from: Which, songs: readonly number[]): PlaylistRemoval {
+  const side = plan.sides[from === "a" ? 0 : 1];
+  if (side.type !== "playlist") {
+    throw new Error("nothing is removed from your favourites here");
+  }
+  const entries: EntryId[] = [];
+  for (const index of songs) {
+    const song = plan.songs[index];
+    for (const copy of song === undefined ? [] : song[from]) {
+      if (copy.playlistTrackId !== undefined && !entries.includes(copy.playlistTrackId)) {
+        entries.push(copy.playlistTrackId);
+      }
+    }
+  }
+  return { playlistId: side.playlistId, entries };
+}
+
+/** The songs (indexes, in order) the given artist rows have on one side. */
+export function songsOfArtists(plan: ComparePlan, on: Which, keys: readonly string[]): number[] {
+  const wanted = new Set(keys);
+  const songs = new Set(
+    plan.artists.filter((row) => wanted.has(row.key)).flatMap((row) => (on === "a" ? row.songsA : row.songsB)),
+  );
+  return [...songs].sort((x, y) => x - y);
+}
+
+/** One copy (the first) of each given song `to` lacks, from the other side, in order. */
+export function copiesFor(plan: ComparePlan, to: Which, songs: readonly number[]): Track[] {
+  const from: Which = to === "a" ? "b" : "a";
+  return songs.flatMap((index) => {
+    const song = plan.songs[index];
+    const copy = song === undefined || song[to].length > 0 ? undefined : song[from][0];
+    return copy === undefined ? [] : [copy];
+  });
+}
+
+/** What makes `to` like the other side: the songs it lacks, and the songs only it has. */
+export function makeLike(plan: ComparePlan, to: Which): { add: Track[]; remove: PlaylistRemoval } {
+  const from: Which = to === "a" ? "b" : "a";
+  const all = plan.songs.map((_, i) => i);
+  const onlyHere = all.filter((i) => plan.songs[i]![from].length === 0);
+  return { add: copiesFor(plan, to, all), remove: removalOf(plan, to, onlyHere) };
+}
+
+/** The comparison as text, for the CLI. */
+export function formatCompare(plan: ComparePlan): string {
+  const [a, b] = plan.labels;
+  const { summary } = plan;
+  const lines = [
+    `${a}: ${plural(summary.songsA, "song")} · ${b}: ${plural(summary.songsB, "song")} · ${summary.both} in both (${Math.round(summary.overlap * 100)}%)`,
+    `Artists: ${summary.artistsA} in ${a}, ${summary.artistsB} in ${b}, ${summary.artistsBoth} in both`,
+    `Albums: ${summary.albumsA} in ${a}, ${summary.albumsB} in ${b}, ${summary.albumsBoth} in both`,
+  ];
+  const section = (title: string, rows: readonly string[]): void => {
+    if (rows.length > 0) {
+      lines.push("", `${title} (${rows.length}):`, ...rows.map((row) => `  ${row}`));
+    }
+  };
+  section(
+    `Artists only in ${a}`,
+    plan.artists.filter((r) => r.b === 0).map((r) => `${r.name} (${plural(r.a, "song")})`),
+  );
+  section(
+    `Artists only in ${b}`,
+    plan.artists.filter((r) => r.a === 0).map((r) => `${r.name} (${plural(r.b, "song")})`),
+  );
+  section(
+    "Out of step",
+    plan.artists.filter((r) => r.outOfStep).map((r) => `${r.name}: ${r.a} in ${a}, ${r.b} in ${b}`),
+  );
+  const songLine = (song: ComparedSong): string =>
+    `${song.artist === undefined ? "" : `${song.artist} - `}${song.title}`;
+  section(`Songs only in ${a}`, plan.songs.filter((s) => s.b.length === 0).map(songLine));
+  section(`Songs only in ${b}`, plan.songs.filter((s) => s.a.length === 0).map(songLine));
+  return lines.join("\n");
+}
+
+function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+/** Songs both hold in another quality, and other versions of one song across the sides. */
+function versionPairs(songs: readonly ComparedSong[]): VersionPair[] {
+  const pairs: VersionPair[] = [];
+  songs.forEach((song, index) => {
+    const best = (copies: readonly Track[]): Track | undefined =>
+      copies
+        .filter((t) => t.bitDepth !== undefined && t.samplingRate !== undefined)
+        .sort((x, y) => compareQuality(y, x))[0];
+    const a = best(song.a);
+    const b = best(song.b);
+    const order = a === undefined || b === undefined ? 0 : compareQuality(a, b);
+    if (order !== 0) {
+      pairs.push({ kind: "quality", song: index, better: order > 0 ? "a" : "b" });
+    }
+  });
+  const onlyIn = songs.flatMap((song, index) =>
+    song.a.length === 0 || song.b.length === 0 ? [{ index, side: song.a.length > 0 ? "a" : "b", dedup: toDedupTrack(song.a[0] ?? song.b[0]!) }] : [],
+  );
+  const byDedup = new Map<DedupTrack, (typeof onlyIn)[number]>(onlyIn.map((one) => [one.dedup, one]));
+  for (const group of findOtherVersions(onlyIn.map((one) => one.dedup))) {
+    const members = group.map((d) => byDedup.get(d)!);
+    for (const inA of members.filter((m) => m.side === "a")) {
+      for (const inB of members.filter((m) => m.side === "b")) {
+        pairs.push({ kind: "version", a: inA.index, b: inB.index });
+      }
+    }
+  }
+  return pairs;
 }
