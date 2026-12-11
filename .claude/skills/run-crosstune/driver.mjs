@@ -2,7 +2,7 @@
 // Drive the crosstune web UI in headless Chromium over the DevTools protocol.
 // No dependencies: Node 22's fetch and WebSocket, and the system's chromium-browser.
 //
-//   node .claude/skills/run-crosstune/driver.mjs [--url http://127.0.0.1:4567] < steps.json
+//   node .claude/skills/run-crosstune/driver.mjs [--url http://127.0.0.1:4599] < steps.json
 //
 // steps.json is an array of steps, run in order:
 //   {"service": "all"|"qobuz"|"tidal"|"spotify"}  choose the music service (as the sidebar does)
@@ -25,7 +25,7 @@ import { join } from "node:path";
 // Outside the repo: a signed-in page shows account names and emails.
 const SHOTS = process.env.CROSSTUNE_SHOTS ?? join(tmpdir(), "crosstune-shots");
 const urlAt = process.argv.indexOf("--url");
-const BASE = urlAt === -1 ? "http://127.0.0.1:4567" : process.argv[urlAt + 1];
+const BASE = urlAt === -1 ? "http://127.0.0.1:4599" : process.argv[urlAt + 1];
 const PORT = 9333 + Math.floor(Math.random() * 500);
 const steps = JSON.parse(readFileSync(0, "utf8"));
 

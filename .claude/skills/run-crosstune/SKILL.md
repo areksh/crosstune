@@ -36,8 +36,8 @@ npm run build                # tsc -> dist/, then esbuild -> dist/web/ ("Built w
 Start the server in the background and wait for it:
 
 ```bash
-(node dist/cli.js serve --no-open --port 4567 > /tmp/crosstune-serve.log 2>&1 &)
-timeout 60 bash -c 'until curl -sf http://127.0.0.1:4567/ >/dev/null; do sleep 1; done'
+(node dist/cli.js serve --no-open --port 4599 > /tmp/crosstune-serve.log 2>&1 &)
+timeout 60 bash -c 'until curl -sf http://127.0.0.1:4599/ >/dev/null; do sleep 1; done'
 cat /tmp/crosstune-serve.log      # lists who is signed in to each service
 ```
 
@@ -76,8 +76,8 @@ click found nothing, or the page threw.
 Call the API directly (every route needs the page's nonce and the Origin):
 
 ```bash
-NONCE=$(curl -s http://127.0.0.1:4567/ | grep -o 'nonce" content="[0-9a-f]*' | cut -d'"' -f3)
-curl -s http://127.0.0.1:4567/api/accounts -H "X-Crosstune-Nonce: $NONCE" -H "Origin: http://127.0.0.1:4567"
+NONCE=$(curl -s http://127.0.0.1:4599/ | grep -o 'nonce" content="[0-9a-f]*' | cut -d'"' -f3)
+curl -s http://127.0.0.1:4599/api/accounts -H "X-Crosstune-Nonce: $NONCE" -H "Origin: http://127.0.0.1:4599"
 ```
 
 Add `-H "X-Music-Service: all"` (or `tidal`, ...) for the service the page would send.
@@ -100,7 +100,7 @@ npx tsx /tmp/crosstune-live-check.mts
 Stop the server when done (by its port: the background shell does not pass a signal on):
 
 ```bash
-lsof -ti:4567 -sTCP:LISTEN | xargs -r kill
+lsof -ti:4599 -sTCP:LISTEN | xargs -r kill
 ```
 
 `open("tidal" | "spotify")` also returns `client` for raw calls (`client.get(path, query)`,
@@ -119,6 +119,7 @@ npm run typecheck    # two passes; vitest does not type-check, and src/web only 
 
 ## Gotchas
 
+- **Port 4599, not 4567.** 4567 is the user's own default `ui`/`serve` port; the stop command kills whatever listens on the port, so never point it at 4567.
 - **Screenshots stay out of the repo.** A signed-in page shows account names and the TIDAL
   email, so the driver writes to `/tmp/crosstune-shots/` (or `$CROSSTUNE_SHOTS`); the
   skill's `.gitignore` refuses `*.png` as a backstop.

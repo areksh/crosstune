@@ -52,4 +52,14 @@ describe("preferencesReader", () => {
     t += 5_001;
     expect(read().ui.port).toBe(4567);
   });
+
+  it("reads the new file at once after invalidate", () => {
+    const dir = mkdtempSync(join(tmpdir(), "prefs-store-"));
+    const read = preferencesReader(dir, () => 0);
+    expect(read().ui.port).toBe(4567);
+    filePreferences(dir).update({ ui: { port: 5000 } });
+    expect(read().ui.port).toBe(4567);
+    read.invalidate();
+    expect(read().ui.port).toBe(5000);
+  });
 });

@@ -2912,6 +2912,7 @@ function preferencesApi(): PreferencesDeps {
 
 /** What the running process holds from the preferences (the rest is read again where it is used). */
 function applyLivePreferences(preferences: Preferences): void {
+  livePreferences.invalidate();
   setReadsAtOnce(preferences.advanced.readsAtOnce);
   setLengthSlack(preferences.advanced.lengthSlackSeconds);
 }

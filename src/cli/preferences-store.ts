@@ -41,9 +41,12 @@ const READ_EVERY_MS = 5_000;
  * The preferences for every reader: read again at most every few seconds, and
  * the defaults when the file cannot be read.
  */
-export function preferencesReader(dir?: string, now: () => number = Date.now): () => Preferences {
+export function preferencesReader(
+  dir?: string,
+  now: () => number = Date.now,
+): (() => Preferences) & { /** Forget what was read, so the next read goes to the file. */ invalidate(): void } {
   let last: { at: number; preferences: Preferences } | undefined;
-  return () => {
+  const read = () => {
     const t = now();
     if (last === undefined || t - last.at > READ_EVERY_MS) {
       let preferences: Preferences;
@@ -56,4 +59,9 @@ export function preferencesReader(dir?: string, now: () => number = Date.now): (
     }
     return last.preferences;
   };
+  return Object.assign(read, {
+    invalidate: () => {
+      last = undefined;
+    },
+  });
 }
