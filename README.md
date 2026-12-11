@@ -63,14 +63,15 @@ each item labelled with its service.
   from a list of artists (a new playlist with their tracks and those of artists
   like them) or from one of your playlists (expand it with artists it does not
   have yet), walking one to three levels deep. Similar artists come from the
-  service itself, Qobuz, TIDAL or Last.fm (the saved default in Settings, or
-  `--similar-from` on the CLI, or the form's own select); the chosen source
-  answers alone. The command line runs on Qobuz alone, so there it can take
-  them from Qobuz or Last.fm; TIDAL is for the web page. Available on the CLI
+  service itself, Qobuz, TIDAL, Last.fm or ListenBrainz (the saved default in
+  Settings, or `--similar-from` on the CLI, or the form's own select); the
+  chosen source answers alone. The command line runs on Qobuz alone, so there it
+  can take them from Qobuz, Last.fm or ListenBrainz; TIDAL is for the web page. Available on the CLI
   and in the web UI.
-- **Suggest songs** -- songs that fit one of your playlists, from Last.fm's
-  similar songs: ranked, found on the playlist's own service, and added only
-  when you choose. Needs [Last.fm](#lastfm) turned on. Available on the CLI and
+- **Suggest songs** -- songs that fit one of your playlists, from Last.fm's or
+  ListenBrainz's similar songs: ranked, found on the playlist's own service, and
+  added only when you choose. Needs [Last.fm](#lastfm) or
+  [ListenBrainz](#listenbrainz) turned on. Available on the CLI and
   in the web UI.
 - **Word play** -- make a playlist out of song titles: songs whose title
   contains or is a word, titles that read as a sentence in order ("a quick
@@ -419,13 +420,13 @@ refuses a very large run (over about 1000 tracks or 1500 Qobuz requests) unless
 source playlist are never added, and the command says when the walk stopped at
 `--max-artists`.
 
-`--similar-from service|qobuz|tidal|lastfm` takes the similar artists from that
+`--similar-from service|qobuz|tidal|lastfm|listenbrainz` takes the similar artists from that
 source for this run; without it the saved
 [default](#defaults) applies. The chosen source answers alone: if it is off, not
 connected or fails, the run stops with an error rather than turning to another.
 What a source other than the service names is looked up again on the service by
 its exact name (a name that several artists share is left out). `lastfm` needs
-[Last.fm](#lastfm) on. `tidal` is refused on the command line, which runs on
+[Last.fm](#lastfm) on and `listenbrainz` [ListenBrainz](#listenbrainz). `tidal` is refused on the command line, which runs on
 Qobuz alone: use the web page.
 
 ```sh
@@ -1464,7 +1465,8 @@ npm run dev -- settings default keep highest-quality,oldest   # one or two strat
 npm run dev -- settings default public on                     # new playlists public; off is the default
 npm run dev -- settings default fit 60                        # minutes, 1 to 1440; `none` clears
 npm run dev -- settings default service tidal                 # `none` clears
-npm run dev -- settings default similar-from lastfm           # where similar artists come from: service (default), qobuz, tidal, lastfm
+npm run dev -- settings default similar-from lastfm           # where similar artists come from: service (default), qobuz, tidal, lastfm, listenbrainz
+npm run dev -- settings default suggest-from listenbrainz     # where Suggest songs asks: lastfm (default) or listenbrainz
 
 # Say "not this time" for one run
 npm run dev -- playlist-from-artists --name "Mix" --private --no-fit "Air"
@@ -1498,7 +1500,7 @@ npm run dev -- playlist-from-artists --name "Mix" --private --no-fit "Air"
   there.
 
 - **similar-from** is where similar artists come from: `service` (the service
-  the tool runs on, as before; the default), `qobuz`, `tidal` or `lastfm`. It
+  the tool runs on, as before; the default), `qobuz`, `tidal`, `lastfm` or `listenbrainz`. It
   fills the *Similar artists from* select on the Similar artists form, is what
   `similar-artists` uses without `--similar-from`, and is what a managed
   playlist that takes similar artists uses (see
@@ -1529,6 +1531,14 @@ defaults and says so on stderr.
 In the web UI, saving *Defaults* in *Settings* fills the forms at once, without a
 reload. A box you changed by hand is left alone, and a new managed playlist's
 form takes the defaults while an existing one shows its own.
+
+#### Sources
+
+*Settings* has a *Sources* area with one section for each of Last.fm,
+ListenBrainz and MusicBrainz. Each is off until you turn it on, nothing is sent
+to it before that, and none is a place to keep music: they only answer
+questions. A source you chose for a tool answers alone; if it is off or fails,
+the tool says so rather than turning to another.
 
 #### Last.fm
 
@@ -1577,16 +1587,83 @@ in the config folder, because it can be fetched again: it is not in backups,
 and deleting it loses nothing. `settings lastfm clear-cache`, the *Clear cache*
 button and turning Last.fm off all remove it.
 
+#### ListenBrainz
+
+ListenBrainz tells crosstune which artists and songs resemble others, from what
+many listeners play together. It needs no account: *Turn on* in *Settings*
+(under *Sources*) is enough. It is read-only (nothing is submitted or changed
+there), and off until you turn it on.
+
+**An optional token.** A ListenBrainz user token (from your profile's settings
+page at listenbrainz.org) is checked before it is saved, and gives higher rate
+limits and a faster way to find songs. It speeds up similar *songs* only;
+similar artists are found through MusicBrainz either way. The token is kept in
+`settings.json` (owner-only), is shown only as its last four characters, and
+appears in no error, log line, notice or `doctor` message. If ListenBrainz later
+refuses it, the tool stops and `doctor` says to paste a new one.
+
+```sh
+npm run dev -- settings listenbrainz on            # turn on (keeps a token already stored)
+npm run dev -- settings listenbrainz <token>       # turn on with a token (checked first)
+npm run dev -- settings listenbrainz               # show it: the token's last four characters only
+npm run dev -- settings listenbrainz check         # ask ListenBrainz once that it answers
+npm run dev -- settings listenbrainz off           # turn it off, and remove the cache
+npm run dev -- settings listenbrainz clear-cache   # remove the cache, stay on
+```
+
+To drop a stored token, turn it `off` and then `on` again. The web page's
+section has *Turn on*, a token box (*Save token* while on), *Check*, *Clear
+cache* and *Turn off*.
+
+**What it sends, and MusicBrainz.** ListenBrainz's answers are about
+MusicBrainz ids, so crosstune looks the songs and artists up on MusicBrainz
+first, by the song's ISRC when it has one, otherwise by exact name, and with a
+token by ListenBrainz's own name lookup for songs. **Turning ListenBrainz on
+therefore also permits these MusicBrainz lookups**, whether or not MusicBrainz is
+turned on below. What leaves your computer is artist names, song titles and
+ISRCs, and the token if you set one. A name MusicBrainz cannot match exactly is
+left out rather than guessed.
+
+**Pace and cache.** Each crosstune process makes at most 1 ListenBrainz request
+a second (2 with a token) and slows down when ListenBrainz's rate headers say
+none remain; MusicBrainz is never asked more than once a second by the whole
+process. A rate limit or server failure is retried after 1, 2 and 4 seconds
+and then reported. Answers are cached for 30 days ("not known", 7 days) in
+`$XDG_CACHE_HOME/crosstune/listenbrainz/` (usually
+`~/.cache/crosstune/listenbrainz/`), not in backups; `clear-cache`, *Clear cache*
+and turning it off remove it. A first run over a long playlist can take
+minutes, since each uncached song may need up to two MusicBrainz requests.
+`doctor` has a *ListenBrainz* line (skipped when off or with `--offline`).
+
+#### MusicBrainz
+
+MusicBrainz is a catalogue, not a source of similar music. Turn it on in
+*Settings* (nothing to enter) for the features that need catalogue facts; today
+only ListenBrainz's lookups use it, and those work without this switch. It is
+read-only and off until turned on.
+
+```sh
+npm run dev -- settings musicbrainz                # show it
+npm run dev -- settings musicbrainz on
+npm run dev -- settings musicbrainz off            # and remove its cache
+npm run dev -- settings musicbrainz clear-cache
+```
+
+It is paced at 1 request a second for the whole process, cached like the
+others (`$XDG_CACHE_HOME/crosstune/musicbrainz/`), and `doctor` has a
+*MusicBrainz* line that asks about one known ISRC.
+
 #### Suggest songs
 
-Songs that fit a playlist, from Last.fm: some of the playlist's songs are put
-to Last.fm, the answers are pooled (a song several of yours point to ranks
+Songs that fit a playlist, from Last.fm or ListenBrainz: some of the playlist's
+songs are put to that source, the answers are pooled (a song several of yours point to ranks
 above one strong single match), and the best are looked up on the playlist's
 own service. A song already in the playlist, or one on the never-list, is
 never suggested; nothing in the playlist is removed or reordered. Each
 suggestion is *exact* (the same song by the same artist, any studio version) or
 *likely* (only a different take, or a near title or artist, matches); songs
-the service does not have are only counted. Needs [Last.fm](#lastfm) on.
+the service does not have are only counted. Needs [Last.fm](#lastfm) or
+[ListenBrainz](#listenbrainz) on.
 
 ```sh
 # Report only: the ranked list, each with the songs of yours that point to it
@@ -1597,19 +1674,21 @@ npm run dev -- suggest-songs "https://play.qobuz.com/playlist/12345678" --count 
 npm run dev -- suggest-songs 12345678 --apply
 ```
 
-`--count N` is how many suggestions to look for (1-100, default 25).
+`--from lastfm|listenbrainz` is where similar songs come from for this run
+(the saved `suggest-from` [default](#defaults) otherwise, Last.fm at first);
+the chosen source answers alone. `--count N` is how many suggestions to look for (1-100, default 25).
 `--from-songs 50|100|250|500|all` is how many of the playlist's songs to ask
 about (default 100); over that, songs are spread evenly over the playlist, and
 a song's other copies are asked once. `--ignore-never` (or `--no-never-list`)
 leaves the never-list out of this run. Without `--apply` the command only
 reports; with it, the exact suggestions are added and the likely ones are left
-for the web page, where you can look at each. Progress ("Asking Last.fm",
+for the web page, where you can look at each. Progress ("Asking the source",
 "Finding on Qobuz") is printed as it goes, before the list (and left out with
 `--json`), and the first run on a long playlist can take minutes (the cache
 makes the next one quick).
 
 In the web UI, open a playlist and choose *Suggest songs*. Set *How many* and
-*Use up to*, then *Suggest*: a bar shows Last.fm being asked, then the songs
+*Use up to*, then *Suggest*: a *Similar songs from* select picks the source (an off one is marked), and a bar shows it being asked, then the songs
 being found on the service. *Stop* ends the phase it is pressed in, and
 the suggestions are made from what has come back; after a Stop or a failed
 step, *Go on* carries on finding when there is more to find.
@@ -1803,6 +1882,9 @@ something is broken. It prints one line a check, in this order:
   be read (the Kept files line names it), it says so instead;
 - **Last.fm**: when it is turned on, whether Last.fm answers and accepts the
   saved username and key (skipped when it is off, or with `--offline`);
+- **ListenBrainz** and **MusicBrainz**: when turned on, whether each answers
+  (ListenBrainz also whether its token is still accepted; skipped when off, or
+  with `--offline`);
 - **Backup folder**: when a scheduled backup is set, that its folder exists and
   can be written (a missing one may be on a disk that is not connected);
 - **Sign-in port**: that port 53683, where a sign-in comes back to, is free (in
@@ -1885,16 +1967,16 @@ concerns one service.
 | `links.json`, `links-state/` | linked playlists and the state of each |
 | `jobs.json`, `jobs-state/`, `jobs-runs.jsonl`, `jobs-global.json` | managed playlists and tidy-ups, each one's state, the run log, and flags that stop every job |
 | `matches.json` | the matches you chose when copying between services |
-| `settings.json` | the never-list and the switches around it (see [Settings and the never-list](#settings-and-the-never-list)), your [defaults](#defaults), the notification channels and event switches, whose addresses and tokens are never shown (see [Notifications](#notifications)), the scheduled backup's settings, and the [Last.fm](#lastfm) username and key (shown only as its last four characters) |
+| `settings.json` | the never-list and the switches around it (see [Settings and the never-list](#settings-and-the-never-list)), your [defaults](#defaults), the notification channels and event switches, whose addresses and tokens are never shown (see [Notifications](#notifications)), the scheduled backup's settings, the [Last.fm](#lastfm) username and key and the [ListenBrainz](#listenbrainz) token (each shown only as its last four characters), and which of MusicBrainz and ListenBrainz are on |
 | `notify-state.json` | which notices have been told and when, so a problem that lasts is told once and then weekly |
 | `upkeep-state.json` | what the scheduled backup last did and when it is next due (the backup's own settings are in `settings.json`) |
 | `history.jsonl` | History, for undo |
 | `last-pass.json` | when a scheduled pass last ran, so `doctor` can tell passes are running (see [Checking your setup](#checking-your-setup)) |
 
-The Last.fm cache is not in this folder: it is in
-`$XDG_CACHE_HOME/crosstune/lastfm/` (usually `~/.cache/crosstune/lastfm/`),
-because it can be fetched again. It is not in backups, and deleting it loses
-nothing (see [Last.fm](#lastfm)).
+The caches of Last.fm, ListenBrainz and MusicBrainz are not in this folder: they
+are in `$XDG_CACHE_HOME/crosstune/lastfm/` (and `listenbrainz/`, `musicbrainz/`;
+usually under `~/.cache/crosstune/`), because they can be fetched again. They
+are not in backups, and deleting them loses nothing (see [Sources](#sources)).
 
 #### Logging
 
@@ -1983,7 +2065,7 @@ them, or delete them together.
 *+ New* holds the tools that make a playlist from scratch: from artists, from
 albums, similar artists, word play, combining playlists, or importing a file.
 *Jobs* holds managed playlists, tidy-ups and linked playlists; *History* every
-change, with undo; *Settings* the accounts, album covers, the never-list, Last.fm, and
+change, with undo; *Settings* the accounts, album covers, the never-list, the sources (Last.fm, ListenBrainz, MusicBrainz), and
 import, export and backup. Multi-step tools show the step you are on at the top,
 and while you review a selection the destination and save button stay docked at
 the bottom of the window. Track rows show a quality badge such as "24/96" (bit
@@ -2103,8 +2185,8 @@ that cannot run again clears it and says why.
 1. Start from artists (one per line, with how many of their own top tracks to
    include) or from one of your playlists (with how many of its most frequent
    artists to start from). Under *Similar artists from*, choose where they come
-   from: the service itself, Qobuz, TIDAL or Last.fm (the saved default fills
-   it). Choose how many similar artists to take per artist,
+   from: the service itself, Qobuz, TIDAL, Last.fm or ListenBrainz (the saved default
+   fills it). Choose how many similar artists to take per artist,
    how many levels deep to go, after how many similar artists to stop, and how
    many top tracks each similar artist contributes. None of these has an upper
    limit: an estimate under the settings shows the largest possible outcome,
@@ -2130,7 +2212,8 @@ that cannot run again clears it and says why.
    -- and commit.
 
 **Suggest songs:** open a playlist and choose *Suggest songs* (it asks you to
-turn on Last.fm in *Settings* if that is off). Choose *How many* and *Use up
+turn on a source in *Settings* if both are off). Choose *Similar songs from*
+(Last.fm or ListenBrainz; the saved default fills it), *How many* and *Use up
 to* (how many of the playlist's songs to ask about), then *Suggest*; a bar
 shows the asking and then the finding, with *Stop* and *Go on* (see
 [Suggest songs](#suggest-songs)). Tick the songs to add, choosing among the

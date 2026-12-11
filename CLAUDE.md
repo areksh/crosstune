@@ -14,7 +14,7 @@ is the user-facing manual; the architectural reasoning is in `docs/adr/` (read
 0001-0003 before structural work, 0010-0013 before touching services,
 accounts, matching or sync, and 0016-0017 before touching undo, History or
 managed playlists: Spotify's entry ids are positional, so neither may treat a
-stored entry id as identifying a copy over time; 0021 before touching Last.fm).
+stored entry id as identifying a copy over time; 0021-0022 before touching Last.fm, ListenBrainz or MusicBrainz).
 
 ## Commands
 
@@ -74,14 +74,29 @@ Layers, dependencies pointing downwards only:
   a client, model parsers and the service; probed live 2026-11-23, results at
   the top of their `service.ts`). Each has a fake (`fake-*.test-support.ts`)
   and runs the shared contract tests (`contract.test-support.ts`).
+- `src/sources/` -- the layer the fact sources share (ADR-0022): capability
+  interfaces (`capabilities.ts`: similar songs, similar artists, recording and
+  artist ids), `SourceError`, the request helper (`http.ts`: User-Agent, retries,
+  no URL in an error), the limiter (with `X-RateLimit-*` pacing), the sharded
+  cache and the table of what each source offers. A feature takes the minimal
+  capability it needs; a chosen source that is off or failing is the error,
+  never a fallback.
 - `src/lastfm/` -- Last.fm, read-only, with a username and API key (ADR-0021).
   A source of names, not a `MusicService`: no account, no adapter. Settings
   section `lastfm` (the masked `publicLastfm` is the only view; the key is in
   no error or log), a client paced to 4 requests a second, and a 30-day cache
   of answers under `$XDG_CACHE_HOME/crosstune/lastfm/` (disposable, not in
-  backups). Its features take the minimal `LastfmSimilar` (suggest-songs,
-  similar artists); the files are `src/cli/lastfm-store.ts`, `/api/lastfm`
-  routes and the Settings section.
+  backups).
+- `src/listenbrainz/` and `src/musicbrainz/` -- the same shape. ListenBrainz
+  (similar songs and artists; an optional token, masked as `tokenEnds`) finds
+  the MusicBrainz ids its labs answers need by ISRC, then name; MusicBrainz
+  (ids by ISRC or exact name; nothing to enter) is held to 1 request a second
+  by one limiter shared by the whole process. Both are off with no settings
+  section and each has its own cache folder.
+- `src/cli/source-store.ts` -- the settings sections, cache files and the
+  registry that hands out each source's client (`processSources()`), with the
+  `/api/lastfm`, `/api/listenbrainz` and `/api/musicbrainz` routes
+  (`src/server/*-routes.ts`) and the Settings Sources area.
 - `src/accounts/` -- signing in and out, one account per service (ADR-0011).
 - `src/features/` -- the tools themselves, as pure functions. Each declares the
   minimal client interface it needs; services satisfy these structurally, and
