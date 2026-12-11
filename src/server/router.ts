@@ -30,6 +30,7 @@ import {
 import type { DoctorReport } from "../cli/doctor.js";
 import type { MatchMemory } from "../features/match.js";
 import { MANAGER_PREFIX, MANAGER_WRITES, playlistRoutes, RouteError, withWriteLock } from "./playlist-routes.js";
+import { COMPARE_PREFIX, COMPARE_REMOVE, COMPARE_RESOLVE, compareRoutes } from "./compare-routes.js";
 import type { LinksService } from "../sync/service.js";
 import { LINKS_PREFIX, linkRoutes } from "./link-routes.js";
 import { BACKUP_PREFIX, backupRoutes, type BackupDeps } from "./backup-routes.js";
@@ -434,6 +435,7 @@ const FOR_ALL = [
   "/api/playlists",
   "/api/stats",
   "/api/combine/resolve",
+  COMPARE_RESOLVE,
   "/api/export",
   "/api/history",
   "/api/jobs",
@@ -496,6 +498,7 @@ export const WRITE_ROUTES: Record<string, string> = {
   [SNAPSHOTS_COMMIT]: "snapshots",
   [TRANSFER_COMMIT]: "transfer",
   "/api/health/apply": "health",
+  [COMPARE_REMOVE]: "compare",
   ...Object.fromEntries(MANAGER_WRITES.map((path) => [path, "playlist-manager"])),
 };
 
@@ -648,6 +651,12 @@ async function route(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
   }
   if (req.method === "POST" && req.path === "/api/restore") {
     return restore(req.body, deps);
+  }
+  if (req.path.startsWith(COMPARE_PREFIX)) {
+    const answer = await compareRoutes(req, deps);
+    if (answer !== undefined) {
+      return answer;
+    }
   }
   if (req.method === "POST" && req.path === "/api/combine/resolve") {
     return combineResolve(req.body, deps);

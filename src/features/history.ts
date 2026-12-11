@@ -881,6 +881,7 @@ const TOOL_NAMES: Record<string, string> = {
   "word-play": "Word play",
   deduplicate: "Deduplicator",
   combine: "Combine playlists",
+  compare: "Compare playlists",
   upgrade: "Upgrade & repair",
   stats: "Library stats",
   health: "Library health",

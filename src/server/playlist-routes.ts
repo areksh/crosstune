@@ -283,7 +283,7 @@ function describe(playlist: Playlist, deps: ApiDeps, jobs: JobInfo): ManagerPlay
   };
 }
 
-async function ownPlaylist(deps: ApiDeps, id: PlaylistId): Promise<Playlist> {
+export async function ownPlaylist(deps: ApiDeps, id: PlaylistId): Promise<Playlist> {
   const playlist = await deps.service.getPlaylist(id);
   if (!isOwned(playlist, deps)) {
     throw new RouteError(403, `"${playlist.name}" belongs to someone else, so it cannot be changed.`);
@@ -321,14 +321,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function record(value: unknown): Record<string, unknown> {
+export function record(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) {
     throw bad("expected a JSON object");
   }
   return value;
 }
 
-function playlistId(body: Record<string, unknown>): PlaylistId {
+export function playlistId(body: Record<string, unknown>): PlaylistId {
   const id = readId<PlaylistId>(body["playlistId"]);
   if (id === undefined) {
     throw bad("a playlistId is required");
@@ -344,7 +344,7 @@ function idList<T extends AnyId>(value: unknown, what: string): T[] {
   return ids;
 }
 
-function someIds<T extends AnyId>(value: unknown, what: string): T[] {
+export function someIds<T extends AnyId>(value: unknown, what: string): T[] {
   const ids = idList<T>(value, what);
   if (ids.length === 0) {
     throw bad(`${what} must not be empty`);
