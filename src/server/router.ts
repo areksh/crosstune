@@ -12,6 +12,7 @@
  * browser); upstream Qobuz failures map to 502 so the UI can surface them.
  */
 
+import { withFreshSongs } from "../services/read-context.js";
 import {
   isServiceName,
   readAlbumId,
@@ -635,10 +636,11 @@ async function route(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
     return apply(req.body, deps);
   }
   if (req.method === "POST" && req.path === "/api/upgrade/resolve") {
-    return upgradeResolve(req.body, deps);
+    // Whether songs still play is judged on fresh reads.
+    return withFreshSongs(() => upgradeResolve(req.body, deps));
   }
   if (req.method === "POST" && req.path === "/api/upgrade/commit") {
-    return upgradeCommit(req.body, deps);
+    return withFreshSongs(() => upgradeCommit(req.body, deps));
   }
   if (req.method === "POST" && req.path === "/api/export") {
     return exportData(req.body, deps, req.headers.service === ALL_SERVICES);
@@ -668,10 +670,13 @@ async function route(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
     return withWriteLock(deps, () => splitCommit(req.body, deps));
   }
   if (req.method === "POST" && req.path === "/api/health") {
-    return { status: 200, body: await resolveHealth(deps.service, deps.ownerId === undefined ? {} : { owner: deps.ownerId }) };
+    return withFreshSongs(async () => ({
+      status: 200,
+      body: await resolveHealth(deps.service, deps.ownerId === undefined ? {} : { owner: deps.ownerId }),
+    }));
   }
   if (req.method === "POST" && req.path === "/api/health/apply") {
-    return withWriteLock(deps, () => healthApply(req.body, deps));
+    return withWriteLock(deps, () => withFreshSongs(() => healthApply(req.body, deps)));
   }
   if (req.method === "POST" && req.path === "/api/stats") {
     return libraryStats(req.body, deps);

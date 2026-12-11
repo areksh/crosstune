@@ -299,6 +299,9 @@
  * stderr instead (see src/cli/output.ts).
  */
 
+import { cacheSettingsReader } from "./cli/cache-store.js";
+import { removeServiceCache, serviceCacheStore } from "./cli/service-cache-store.js";
+import { cachedService } from "./services/cached-service.js";
 import { serviceOf, shortId, tagId, type ArtistId, type EntryId, type PlaylistId, type TrackId, type UserId } from "./services/ids.js";
 import { addConfirmed } from "./features/playlist-add.js";
 import { execFile } from "node:child_process";
@@ -356,7 +359,7 @@ import {
 } from "./cli/args.js";
 import { clearCredentials } from "./cli/bundle-store.js";
 import { fileHistoryStore, readHistoryEntriesStrict } from "./cli/history-store.js";
-import { configDir } from "./cli/config-dir.js";
+import { cacheDir, configDir } from "./cli/config-dir.js";
 import { fileCredentialStore, initClientWithCache } from "./cli/init.js";
 import { count, publicNote, shellWord } from "./cli/text.js";
 import { commitHealthAll, fixIds, formatFixPlan, formatFixResult, formatHealth, resolveHealth } from "./features/health.js";
@@ -561,7 +564,7 @@ import { fileMatches } from "./cli/match-store.js";
 import { needsDefaults, takesDefaultFlags, usedLine, withDefaultFlags } from "./cli/default-flags.js";
 import { fileSettings } from "./cli/settings-store.js";
 import { similarClient } from "./cli/similar-choice.js";
-import { fileLastfm, fileListenbrainz, fileMusicbrainz, processSources } from "./cli/source-store.js";
+import { fileLastfm, fileListenbrainz, fileMusicbrainz, processSources, pruneCacheFolder } from "./cli/source-store.js";
 import { checkLastfm, publicLastfm } from "./lastfm/settings.js";
 import { checkListenbrainz, publicListenbrainz } from "./listenbrainz/settings.js";
 import { publicMusicbrainz } from "./musicbrainz/settings.js";
@@ -1127,6 +1130,24 @@ interface Connections {
   listener: SignInListener;
 }
 
+/** The cache settings, read again every few seconds by every process's lookups. */
+const cacheSettings = cacheSettingsReader();
+
+/** `service` with its reads kept in its account's own cache folder (ADR-0023). */
+function withCache(service: MusicService): MusicService {
+  const account = service.account();
+  return account === undefined ? service : cachedService(service, serviceCacheStore(cacheDir(), service.name, account.id), cacheSettings);
+}
+
+/** Keeps the cache folder under its size limit; a cache never breaks a run. */
+function pruneCache(): void {
+  try {
+    pruneCacheFolder(cacheDir(), cacheSettings().maxMegabytes * 1_000_000);
+  } catch (error) {
+    logger.warn(`The cache could not be pruned: ${(error as Error).message}`);
+  }
+}
+
 function openConnections(journal: Journal): Connections {
   const hub = new ServiceHub();
   const store = fileAccountStore();
@@ -1143,8 +1164,10 @@ function openConnections(journal: Journal): Connections {
     hub,
     store,
     connectors: connectors(store),
-    // What a service cannot say is asked of the others; every write is recorded.
-    wrap: (service) => recordingClient<MusicService>(layers.wrap(service), journal),
+    // Reads are kept in the cache (beneath the gap filler, so its answers are rebuilt from kept parts);
+    // what a service cannot say is asked of the others; every write is recorded.
+    wrap: (service) => recordingClient<MusicService>(layers.wrap(withCache(service)), journal),
+    onSignOut: (service) => removeServiceCache(cacheDir(), service),
     onChange: (service) => {
       // A service that works again lets the jobs it stopped run.
       if (hub.connected().includes(service)) {
@@ -1334,6 +1357,7 @@ async function runUi(): Promise<void> {
   const connections = openConnections(journal);
   const jobs = jobRunnerDeps(journal, connectThrough(connections));
   await connections.accounts.resume();
+  pruneCache();
   const server = await startUi(connections, journal, jobs, {}, openLinks(journal, connections));
   logger.info(`\nWeb UI running at ${server.url}`);
   logConnected(connections.accounts);
@@ -1827,6 +1851,7 @@ async function runScheduledPass(
   const captured = await runSnapshots(snapshotsDeps(deps.connect, readScheduledSnapshotSettings), summary.status, snapshotsMemo);
   const snapshotFacts = captured.at === undefined ? undefined : { at: captured.at, outside: captured.outside };
   await notifyAfterPass(() => passFacts(configDir(), summary, linksRun, links, accounts, snapshotFacts), notifyDeps(links, accounts), summary.status);
+  pruneCache();
   leaveHeartbeat(
     fileLastPass(configDir()),
     new Date(),

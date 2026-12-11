@@ -23,3 +23,27 @@ export function fileCacheSettings(dir?: string): CacheSettingsStore {
     },
   };
 }
+
+const READ_EVERY_MS = 5_000;
+
+/**
+ * The cache settings for every lookup: read again at most every few seconds
+ * (a change on the Settings page applies within them), and the defaults when
+ * the file cannot be read -- a cache never breaks a run.
+ */
+export function cacheSettingsReader(dir?: string, now: () => number = Date.now): () => CacheSettings {
+  let last: { at: number; settings: CacheSettings } | undefined;
+  return () => {
+    const t = now();
+    if (last === undefined || t - last.at > READ_EVERY_MS) {
+      let settings: CacheSettings;
+      try {
+        settings = fileCacheSettings(dir).read();
+      } catch {
+        settings = readCacheSettings(undefined);
+      }
+      last = { at: t, settings };
+    }
+    return last.settings;
+  };
+}

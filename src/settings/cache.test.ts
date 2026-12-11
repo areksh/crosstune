@@ -8,6 +8,7 @@ import {
   CacheSettingsError,
   keptMs,
   readCacheSettings,
+  sourceKeptFor,
   toStored,
 } from "./cache.js";
 
@@ -51,5 +52,13 @@ describe("cache settings", () => {
   it("give each kind's time in ms, 0 when off", () => {
     expect(keptMs(DEFAULTS, "topTracks")).toBe(86_400_000);
     expect(keptMs(applyCacheChange(DEFAULTS, { days: { search: 0 } }), "search")).toBe(0);
+  });
+});
+
+describe("sourceKeptFor", () => {
+  it("keeps the fact sources' answers for their time, and not-known ones for theirs", () => {
+    const settings = applyCacheChange(DEFAULTS, { days: { sources: 2, sourcesUnknown: 0 } });
+    expect(sourceKeptFor(settings)("k", { a: 1 })).toBe(2 * 86_400_000);
+    expect(sourceKeptFor(settings)("k", null)).toBe(0);
   });
 });

@@ -139,3 +139,8 @@ export function toStored(settings: CacheSettings): Record<string, unknown> | und
 export function keptMs(settings: CacheSettings, kind: CacheKind): number {
   return settings.days[kind] * DAY_MS;
 }
+
+/** How long a fact source's answer is kept: Last.fm, ListenBrainz and MusicBrainz (null: "not known"). */
+export function sourceKeptFor(settings: CacheSettings): (key: string, value: unknown) => number {
+  return (_key, value) => keptMs(settings, value === null ? "sourcesUnknown" : "sources");
+}

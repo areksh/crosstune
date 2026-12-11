@@ -83,6 +83,8 @@ export interface AccountsOptions {
   wrap(service: MusicService): MusicService;
   /** Called when what is connected changes. */
   onChange(service: ServiceName): void;
+  /** Called when a service is signed out or forgotten: what was kept for its account goes. */
+  onSignOut?(service: ServiceName): void;
   now?: () => number;
 }
 
@@ -176,6 +178,7 @@ export class Accounts {
     this.#connector(service).signOut();
     this.#problems.delete(service);
     this.#options.hub.disconnect(service);
+    this.#options.onSignOut?.(service);
     this.#options.onChange(service);
   }
 

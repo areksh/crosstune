@@ -17,6 +17,8 @@ import { readMusicbrainz, type MusicbrainzConfig } from "../musicbrainz/settings
 import type { SuggestFrom } from "../settings/model.js";
 import { createSourceCache, type CacheFiles, type SourceCache } from "../sources/cache.js";
 import { pruneCache } from "../sources/cache-prune.js";
+import { sourceKeptFor, type CacheSettings } from "../settings/cache.js";
+import { cacheSettingsReader } from "./cache-store.js";
 import type { SimilarArtists, SimilarSongs } from "../sources/capabilities.js";
 import { createLimiter, LASTFM_PER_SECOND, type Limiter, type LimiterClock } from "../sources/limiter.js";
 import type { FactSourceName } from "../sources/names.js";
@@ -163,6 +165,8 @@ export interface SourceRegistryOptions {
   /** For tests: the limiters' clock and the clients' retry sleep. */
   clock?: LimiterClock;
   sleep?: (ms: number) => Promise<void>;
+  /** How long answers are kept; by default read from settings.json every few seconds. */
+  cacheSettings?: () => CacheSettings;
 }
 
 /**
@@ -176,10 +180,11 @@ export function sourceRegistry(o: SourceRegistryOptions = {}): SourceRegistry {
   const fetchImpl = o.fetch ?? fetch;
   const timing = o.sleep ? { sleep: o.sleep } : {};
   const caches = new Map<FactSourceName, SourceCache>();
+  const times = o.cacheSettings ?? cacheSettingsReader(o.dir);
   const cacheOf = (name: FactSourceName): SourceCache => {
     let cache = caches.get(name);
     if (cache === undefined) {
-      cache = createSourceCache(fileCacheFiles(name, o.cacheRoot));
+      cache = createSourceCache(fileCacheFiles(name, o.cacheRoot), { keptFor: (key, value) => sourceKeptFor(times())(key, value) });
       caches.set(name, cache);
     }
     return cache;

@@ -5,6 +5,7 @@
  * Adding goes through `/api/commit` (`tool: "compare"`) or the transfer routes.
  */
 
+import { withSavedPlaylists } from "../services/read-context.js";
 import { CompareReadError, resolveCompare, type CompareSide } from "../features/compare.js";
 import { commitRemovals } from "../features/playlist-manager.js";
 import { ServiceError } from "../services/errors.js";
@@ -22,8 +23,9 @@ export async function compareRoutes(req: ApiRequest, deps: ApiDeps): Promise<Api
     return undefined;
   }
   try {
+    // A comparison is only shown; its removals read the playlist again (commitRemovals).
     return req.path === COMPARE_RESOLVE
-      ? await resolve(req, deps)
+      ? await withSavedPlaylists(() => resolve(req, deps))
       : await withWriteLock(deps, () => remove(req, deps));
   } catch (error) {
     if (error instanceof RouteError) {

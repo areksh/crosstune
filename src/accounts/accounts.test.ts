@@ -47,7 +47,8 @@ function setup(connectors: Connector[] = [connector("qobuz"), connector("tidal")
   const hub = new ServiceHub();
   const saved = store();
   const onChange = vi.fn();
-  const accounts = new Accounts({ hub, store: saved, connectors, wrap: (s) => s, onChange, now: () => 1000 });
+  const onSignOut = vi.fn();
+  const accounts = new Accounts({ hub, store: saved, connectors, wrap: (s) => s, onChange, onSignOut, now: () => 1000 });
   const signIn = async (service: ServiceName) => {
     const { url } = await accounts.start(service);
     const state = new URL(url).searchParams.get("state");
@@ -55,7 +56,7 @@ function setup(connectors: Connector[] = [connector("qobuz"), connector("tidal")
       service === "qobuz" ? `/q/${state}?code_autorisation=c` : `/callback/${service}?code=c&state=${state}`,
     );
   };
-  return { hub, accounts, saved, onChange, signIn };
+  return { hub, accounts, saved, onChange, onSignOut, signIn };
 }
 
 describe("Accounts", () => {
@@ -280,5 +281,17 @@ describe("Accounts", () => {
     await signIn("tidal");
     const text = JSON.stringify(accounts.view());
     expect(text).not.toMatch(/token|verifier|code=|state=/i);
+  });
+});
+
+describe("Accounts: the cache", () => {
+  it("is cleared when a service is signed out or forgotten", async () => {
+    const { accounts, onSignOut, signIn } = setup([connector("qobuz")]);
+    await signIn("qobuz");
+    accounts.signOut("qobuz");
+    expect(onSignOut).toHaveBeenCalledWith("qobuz");
+    await signIn("qobuz");
+    accounts.forget("qobuz");
+    expect(onSignOut).toHaveBeenCalledTimes(2);
   });
 });

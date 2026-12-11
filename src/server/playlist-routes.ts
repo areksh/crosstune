@@ -8,6 +8,7 @@
  * router runs each write as one history entry (WRITE_ROUTES).
  */
 
+import { withSavedPlaylists } from "../services/read-context.js";
 import {
   readId,
   shortId,
@@ -112,7 +113,8 @@ async function read(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
     case "GET favourites":
       return { status: 200, body: { tracks: await service.getFavoriteTracks() } };
     case "POST open": {
-      const { playlist, entries } = await openPlaylist(service, playlistId(record(req.body)));
+      // Only shown: its songs may come from a saved copy the service says is unchanged.
+      const { playlist, entries } = await withSavedPlaylists(() => openPlaylist(service, playlistId(record(req.body))));
       return { status: 200, body: { playlist: describe(playlist, deps, jobInfo(deps)), entries } };
     }
     case "POST artist-links": {
