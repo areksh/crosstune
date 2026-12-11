@@ -207,6 +207,15 @@
  *       default applies. The command runs on Qobuz alone: TIDAL is refused here
  *       (use the web page), and Last.fm needs `settings lastfm`.
  *
+ *   crosstune compare <a> <b> [--include-guests] [--remove-extra-artists a|b] \
+ *       [--copy-missing-to a|b] [--apply]
+ *       Put two playlists (ids or links, on any services), or a playlist and
+ *       `favourites`, side by side: songs, artists and albums only in each and
+ *       in both, artists out of step, other versions. --remove-extra-artists
+ *       takes out of that side the artists the other lacks; --copy-missing-to
+ *       adds to that side the songs it lacks (same service only). Reports
+ *       unless --apply is given.
+ *
  *   crosstune combine --playlist <id> --playlist <id> [...] [--favourites] \
  *       [--mode merge|only-first|common] [--order sequential|interleave|shuffle|spread] \
  *       [--keep highest-quality|first] [--exact-ids-only] [--name <name>] \
@@ -289,7 +298,8 @@
  * stderr instead (see src/cli/output.ts).
  */
 
-import { shortId, tagId, type ArtistId, type PlaylistId, type UserId } from "./services/ids.js";
+import { serviceOf, shortId, tagId, type ArtistId, type EntryId, type PlaylistId, type TrackId, type UserId } from "./services/ids.js";
+import { addConfirmed } from "./features/playlist-add.js";
 import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
@@ -309,6 +319,8 @@ import {
   parseDoctorArgs,
   type DoctorArgs,
   parseCopyArgs,
+  parseCompareArgs,
+  type CompareArgs,
   type CopyArgs,
   type LoginArgs,
   parseRunDueArgs,
@@ -489,6 +501,15 @@ import {
   formatCombineReport,
   resolveCombine,
 } from "./features/combine.js";
+import {
+  copiesFor,
+  formatCompare,
+  removalOf,
+  resolveCompare,
+  songsOfArtists,
+  type ComparePlan,
+  type Which,
+} from "./features/compare.js";
 import { CONFIRM_PARTS, commitSplit, formatSplit, resolveSplit } from "./features/split.js";
 import {
   collectLibrary,
@@ -758,6 +779,16 @@ async function main(): Promise<void> {
     const connections = openConnections(journal);
     await connections.accounts.resume();
     await journal.run({ tool: "transfer" }, () => runCopy(connections.hub, copy));
+    output.flush();
+    return;
+  }
+
+  // `compare <a> <b>`: two playlists side by side, on any services.
+  if (command === "compare") {
+    const parsed = parseCompareArgs(args.slice(1));
+    const connections = openConnections(journal);
+    await connections.accounts.resume();
+    await runCompare(connections.hub, journal, parsed);
     output.flush();
     return;
   }
@@ -2373,6 +2404,114 @@ async function runNotify(args: NotifyArgs): Promise<void> {
 const EXIT_CONFLICT = 3;
 
 /** Executor for `copy`: what would be copied, and with --apply copy it. */
+/** `compare`: report two playlists side by side and, with --apply, act on what differs. */
+async function runCompare(hub: ServiceHub, journal: Journal, args: CompareArgs): Promise<void> {
+  const playlistSides = [args.a, args.b].flatMap((side) => (side.type === "playlist" ? [side.playlistId] : []));
+  const services = [...new Set(playlistSides.map((id) => serviceOf(id)))];
+  const first = services[0];
+  if (first === undefined) {
+    throw new Error("compare: give at least one playlist");
+  }
+  const client = services.length > 1 ? hub.all(first) : hub.scoped(first);
+  logger.info("Reading both sides...");
+  const plan = await resolveCompare(client, args.a, args.b, { includeGuests: args.includeGuests });
+  logger.info(formatCompare(plan));
+  output.assign({ plan, applied: false });
+
+  const writes: Array<{ side: Which; add: TrackId[]; skipped: number; remove: EntryId[] }> = [];
+  const target = (which: Which) => {
+    let write = writes.find((one) => one.side === which);
+    if (write === undefined) {
+      write = { side: which, add: [], skipped: 0, remove: [] };
+      writes.push(write);
+    }
+    return write;
+  };
+  if (args.copyMissingTo !== undefined) {
+    const to = args.copyMissingTo;
+    const side = plan.sides[to === "a" ? 0 : 1];
+    const copies = copiesFor(plan, to, plan.songs.map((_, i) => i));
+    const here = side.type === "playlist" ? serviceOf(side.playlistId) : undefined;
+    const write = target(to);
+    write.add = copies.filter((track) => serviceOf(track.id) === here).map((track) => track.id);
+    write.skipped = copies.length - write.add.length;
+  }
+  if (args.removeExtraArtists !== undefined) {
+    const from = args.removeExtraArtists;
+    const extra = plan.artists.filter((row) => (from === "a" ? row.b === 0 : row.a === 0)).map((row) => row.key);
+    target(from).remove = [...removalOf(plan, from, songsOfArtists(plan, from, extra)).entries];
+  }
+  if (writes.length === 0) {
+    return;
+  }
+  // Refuse before anything is written: the favourites, or a playlist not yours.
+  for (const write of writes) {
+    await ownSide(hub, plan, write.side);
+  }
+  for (const write of writes) {
+    const label = plan.labels[write.side === "a" ? 0 : 1];
+    if (write.skipped > 0) {
+      logger.info(`\n${count(write.skipped, "song")} for ${label} ${write.skipped === 1 ? "is" : "are"} on another service: copy ${write.skipped === 1 ? "it" : "them"} from the web page or with crosstune copy.`);
+    }
+    logger.info(`\n${label}: ${write.add.length} to add, ${write.remove.length} to remove.`);
+  }
+  if (!args.apply) {
+    logger.info("\n(dry run -- pass --apply to make these changes)");
+    return;
+  }
+  const lock = await acquireLockWithin(jobsLockPath(), WRITE_LOCK_WAIT_MS);
+  if (lock === undefined) {
+    throw new Error("A managed playlist is being refreshed, or another change is being saved. Try again in a moment.");
+  }
+  try {
+    const results = [];
+    for (const write of writes) {
+      const side = plan.sides[write.side === "a" ? 0 : 1];
+      if (side.type !== "playlist") {
+        continue;
+      }
+      const name = plan.labels[write.side === "a" ? 0 : 1];
+      if (write.add.length > 0) {
+        const added = await journal.run({ tool: "compare" }, () =>
+          addConfirmed(client, { type: "existing", playlistId: side.playlistId, name }, write.add),
+        );
+        logger.info(`Added ${count(added.added.length, "song")} to ${name}.`);
+        results.push({ side: write.side, added: added.added.length });
+      }
+      if (write.remove.length > 0) {
+        const [report] = await journal.run({ tool: "compare", label: `Removed songs from ${name}` }, () =>
+          commitRemovals(client, [{ playlistId: side.playlistId, entries: write.remove }]),
+        );
+        if (report?.error !== undefined) {
+          logger.warn(`${name}: ${report.error}`);
+          process.exitCode = 1;
+        }
+        logger.info(`Removed ${count(report?.removed ?? 0, "song")} from ${name}.`);
+        results.push({ side: write.side, removed: report?.removed ?? 0 });
+      }
+    }
+    output.assign({ applied: true, results });
+    logger.info("(crosstune undo puts them back)");
+  } finally {
+    lock.release();
+  }
+}
+
+/** Refuse a side that is the favourites, or a playlist the signed-in account does not own. */
+async function ownSide(hub: ServiceHub, plan: ComparePlan, which: Which): Promise<void> {
+  const side = plan.sides[which === "a" ? 0 : 1];
+  const label = plan.labels[which === "a" ? 0 : 1];
+  if (side.type !== "playlist") {
+    throw new Error("compare: your favourites are compared, never changed here");
+  }
+  const service = hub.service(serviceOf(side.playlistId));
+  const playlist = await service.getPlaylist(side.playlistId);
+  const owner = service.account()?.id;
+  if (playlist.ownerId !== undefined && owner !== undefined && playlist.ownerId !== owner) {
+    throw new Error(`compare: "${label}" belongs to someone else, so it cannot be changed`);
+  }
+}
+
 async function runCopy(hub: ServiceHub, args: CopyArgs): Promise<void> {
   const { source, to } = args;
   const tracks =
@@ -4143,6 +4282,7 @@ function printUsage(): void {
       "  crosstune export (--favourites | --favourite-albums | --favourite-artists | --playlist <id> | --account) [--format <json|csv|text|m3u>] [--out <file>]",
       "  crosstune export --all-playlists --out-dir <dir> [--format <json|csv|text|m3u>]",
       "  crosstune import (--favourites | --favourite-albums | --favourite-artists | --playlist <id> | --new-playlist <name> | --account) [--format <json|csv|text|m3u|spotify|apple-xml|apple-text|shazam|tunemymusic|soundiiz>] [--list <name>] [--public | --private] [--apply] [--accept-likely] <file>",
+      "  crosstune compare <a> <b> [--include-guests] [--remove-extra-artists a|b] [--copy-missing-to a|b] [--apply]",
       "  crosstune combine --playlist <id> --playlist <id> [...] [--favourites] [--mode merge|only-first|common] [--order sequential|interleave|shuffle|spread] [--keep highest-quality|first] [--exact-ids-only] [--name <name>] [--public | --private] [--apply]",
       "  crosstune split (--favourites | --playlist <id or link>) --by <decade|genre|artist|year-added|quality|length|count> [--top N] [--no-rest] [--minutes N] [--tracks N] [--name-template <t>] [--public | --private] [--yes] [--apply]",
       "  crosstune suggest-songs <playlist id or link> [--count N] [--from-songs 50|100|250|500|all] [--ignore-never] [--from lastfm|listenbrainz] [--apply]",
@@ -4188,6 +4328,7 @@ function printUsage(): void {
       "upgrade reports only unless --apply is given; it matches by ISRC unless --allow-signature-match is given.",
       "export writes to stdout unless --out is given; --account writes a full JSON backup; --all-playlists writes one file per playlist into --out-dir.",
       "import resolves and reports only unless --apply is given; --account restores a backup; a Spotify playlist exported with Exportify (CSV) is recognised and matched by ISRC first.",
+      "compare takes two playlist ids or links, or one and favourites; it reports only unless --apply is given with --remove-extra-artists a|b (remove from that side the artists the other lacks) or --copy-missing-to a|b (add the songs that side lacks; songs on another service are left to the web page or crosstune copy).",
       'combine reports only unless --apply is given; the new playlist is named "A + B" unless --name is given.',
       'split reports only unless --apply is given; each new playlist is named "<source>: <part>" unless --name-template (with {name}, {part}, {n}) says otherwise; the source is only read.',
       "suggest-songs needs the chosen source on (--from lastfm|listenbrainz, default the saved one; settings lastfm or settings listenbrainz on); it reports only unless --apply is given, which adds the exact matches (likely ones are for the web page); --count defaults to 25 (1-100), --from-songs to 100.",

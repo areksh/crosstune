@@ -46,6 +46,7 @@ import {
   type PlaylistOrder,
 } from "../features/playlist-shape.js";
 import { parsePlaylistId } from "../features/music-links.js";
+import { sidesProblem, type CompareSide, type Which } from "../features/compare.js";
 import type { ListRef } from "../snapshots/list.js";
 import { SIMILAR_SETTINGS, type SettingBounds } from "../features/similar-artists.js";
 import type { StatsSource } from "../features/stats.js";
@@ -1162,6 +1163,90 @@ export function parseSimilarArgs(argv: readonly string[]): SimilarArgs {
       isPublic,
     },
     ...shared,
+  };
+}
+
+/** Arguments for the `compare` command. */
+export interface CompareArgs {
+  a: CompareSide;
+  b: CompareSide;
+  includeGuests: boolean;
+  /** Remove from this side the artists the other lacks. */
+  removeExtraArtists?: Which;
+  /** Copy to this side the songs it lacks. */
+  copyMissingTo?: Which;
+  /** Whether to write (otherwise report only). */
+  apply: boolean;
+}
+
+/**
+ * Parse `compare <a> <b> [--include-guests] [--remove-extra-artists a|b]
+ * [--copy-missing-to a|b] [--apply]`, where each side is a playlist id or link,
+ * or `favourites`.
+ *
+ * @throws {Error} on other than two sides, the same playlist twice, a side
+ *   that is neither a nor b, or an unknown argument.
+ */
+export function parseCompareArgs(argv: readonly string[]): CompareArgs {
+  const sides: CompareSide[] = [];
+  let includeGuests = false;
+  let removeExtraArtists: Which | undefined;
+  let copyMissingTo: Which | undefined;
+  let apply = false;
+  const which = (flag: string, value: string | undefined): Which => {
+    if (value !== "a" && value !== "b") {
+      throw new Error(`${flag} must be a or b (the first or the second playlist given)`);
+    }
+    return value;
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]!;
+    switch (arg) {
+      case "--include-guests":
+        includeGuests = true;
+        break;
+      case "--remove-extra-artists":
+        removeExtraArtists = which(arg, argv[i + 1]);
+        i += 1;
+        break;
+      case "--copy-missing-to":
+        copyMissingTo = which(arg, argv[i + 1]);
+        i += 1;
+        break;
+      case "--apply":
+        apply = true;
+        break;
+      default: {
+        if (arg.startsWith("--")) {
+          throw new Error(`Unknown argument: ${arg}`);
+        }
+        if (arg === "favourites" || arg === "favorites") {
+          sides.push({ type: "favourites" });
+          break;
+        }
+        const playlistId = parsePlaylistId(arg);
+        if (playlistId === undefined) {
+          throw new Error(`compare: "${arg}" is not a playlist id or link, nor "favourites"`);
+        }
+        sides.push({ type: "playlist", playlistId });
+      }
+    }
+  }
+  const [a, b] = sides;
+  if (sides.length !== 2 || a === undefined || b === undefined) {
+    throw new Error("compare: give two playlists (ids or links), or a playlist and favourites");
+  }
+  const problem = sidesProblem(a, b);
+  if (problem !== undefined) {
+    throw new Error(`compare: ${problem}`);
+  }
+  return {
+    a,
+    b,
+    includeGuests,
+    ...(removeExtraArtists !== undefined && { removeExtraArtists }),
+    ...(copyMissingTo !== undefined && { copyMissingTo }),
+    apply,
   };
 }
 

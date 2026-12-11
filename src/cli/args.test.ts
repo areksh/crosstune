@@ -18,6 +18,7 @@ import {
   extractLogLevel,
   parseAlbumArgs,
   parseCombineArgs,
+  parseCompareArgs,
   parseDedupeArgs,
   parseExportArgs,
   parseHealthArgs,
@@ -1960,5 +1961,46 @@ describe("parseSuggestSongsArgs", () => {
   it("refuses an unknown flag and a second playlist", () => {
     expect(() => parseSuggestSongsArgs(["123", "--bogus"])).toThrow(/Unknown/);
     expect(() => parseSuggestSongsArgs(["123", "456"])).toThrow(/Unknown/);
+  });
+});
+
+describe("parseCompareArgs", () => {
+  it("takes two playlists, with defaults", () => {
+    expect(parseCompareArgs(["12", "34"])).toEqual({
+      a: { type: "playlist", playlistId: qid(12) },
+      b: { type: "playlist", playlistId: qid(34) },
+      includeGuests: false,
+      apply: false,
+    });
+  });
+
+  it("takes favourites for either side", () => {
+    expect(parseCompareArgs(["favourites", "12"]).a).toEqual({ type: "favourites" });
+    expect(parseCompareArgs(["12", "favorites"]).b).toEqual({ type: "favourites" });
+  });
+
+  it("takes the options and the actions", () => {
+    expect(
+      parseCompareArgs(["12", "34", "--include-guests", "--remove-extra-artists", "b", "--copy-missing-to", "a", "--apply"]),
+    ).toMatchObject({ includeGuests: true, removeExtraArtists: "b", copyMissingTo: "a", apply: true });
+  });
+
+  it("refuses a side that is neither a or b", () => {
+    expect(() => parseCompareArgs(["12", "34", "--remove-extra-artists", "c"])).toThrow(/a or b/);
+    expect(() => parseCompareArgs(["12", "34", "--copy-missing-to"])).toThrow(/a or b/);
+  });
+
+  it("needs exactly two sides", () => {
+    expect(() => parseCompareArgs(["12"])).toThrow(/two/);
+    expect(() => parseCompareArgs(["12", "34", "56"])).toThrow(/two/);
+    expect(() => parseCompareArgs(["12", "nonsense"])).toThrow(/nonsense/);
+  });
+
+  it("refuses the same playlist twice", () => {
+    expect(() => parseCompareArgs(["12", "12"])).toThrow(/same playlist/);
+  });
+
+  it("refuses an unknown argument", () => {
+    expect(() => parseCompareArgs(["12", "34", "--shuffle"])).toThrow("Unknown argument: --shuffle");
   });
 });
