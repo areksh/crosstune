@@ -1296,7 +1296,7 @@ artists asks the source saved under *Similar artists from*
 ([Defaults](#defaults)); the list is kept 30 days. When the chosen source
 cannot be reached at a refresh (it is off, not connected or failing), the
 playlist keeps the list it had and the run says so as a notice, once and then
-every 7 days while it lasts, unless that playlist's `--notify` is `off`. It
+every 7 days by default (a [preference](#preferences)) while it lasts, unless that playlist's `--notify` is `off`. It
 never turns to another source.
 
 **Notifications.** When you have a [notification](#notifications) channel, a
@@ -1392,7 +1392,8 @@ with nothing to report" line, not listed; if no pass ran at all, it says so. A
 playlist deleted or renamed since is shown under the name of its latest pass.
 After the totals, `Needs attention` lists what a pass would also tell you as a
 problem that lasts (failing or paused playlists, a sign-in, a conflict,
-suggestions waiting, a failing backup). The run log keeps 90 days and the
+suggestions waiting, a failing backup). The run log keeps 90 days by default (a
+[preference](#preferences)) and the
 latest 5,000 passes, so on a very busy setup it may not reach back the whole
 period: the digest then starts from the first pass it has and says so (`the
 log goes back to ...`, a day in your computer's time zone). It only reads:
@@ -1410,17 +1411,18 @@ playlist's *Sync now* or any change to a link. If the digest cannot be read,
 the panel is simply not shown.
 
 *The weekly message.* Switch on the weekly summary
-(`crosstune notify events digest on`, or *A weekly summary (Mondays)* under
+(`crosstune notify events digest on`, or *A weekly summary* under
 *Settings > Notifications*; it is off until you do) and the
 [notification](#notifications) channels get this digest, for the 7 days before,
-on the first scheduled pass at or after Monday 08:00 (local time): up to 5
+on the first scheduled pass at or after its day and hour (Monday 08:00 local
+time unless you change them under [Preferences](#preferences)): up to 5
 lines of what needs attention first (a channel cuts a long message from the
 end), then the first 15 playlists, "and k more", and the totals. Its title is
 "crosstune: the last 7 days", or "crosstune: since <day>" when the run log
 does not reach back that far. When no pass ran in those 7 days it says so, and
 is sent only if something needs attention (a sign-in that ended writes no
 pass). Switching it on never sends at once: the first one comes at the next
-Monday 08:00. (One exception: if it was switched off and on again while no
+time that day and hour come round. (One exception: if it was switched off and on again while no
 channel was set up, a channel added later may get one at once.) If every channel fails it is tried again at a later pass, no
 more than once an hour; when two processes pass at once (a scheduler's
 `run-due` beside `serve`), only one sends it. It carries playlist names and
@@ -1517,9 +1519,10 @@ npm run dev -- playlist-from-artists --name "Mix" --private --no-fit "Air"
 ```
 
 - The tool defaults above (**tracks-per-artist** to **discovery-tracks**) fill
-  what a command's flag, or a request that leaves the value out, would
-  otherwise take from the built-in value; a flag or a value sent always wins,
-  and a discovery job already saved keeps its own sizes.
+  what a command's flag would otherwise take from the built-in value, and
+  the web page's forms start with them. Only two are also used by the server
+  when a request leaves the value out: tracks per artist and New releases (its
+  days and kinds). A flag or a value sent always wins, and a discovery job already saved keeps its own sizes.
 - **keep** is the Deduplicator's chain: `deduplicate` takes it as `--keep`, and
   the web page's two *Keep the* boxes start with it. It is not used by
   `combine`, `backup` or `jobs create` (their `--keep` means something else),
@@ -1861,20 +1864,23 @@ off (the first four are on by default, the weekly summary off):
 
 - **changes**: a managed or linked playlist gained, lost or replaced tracks, or
   a managed playlist has suggestions waiting for you;
-- **failures**: a managed or linked playlist has failed three times in a row,
+- **failures**: a managed or linked playlist has failed three times in a row (the default;
+  a [preference](#preferences)),
   and later, once it next runs and succeeds, that it works again; or a managed
   playlist was paused because its playlist was deleted or cannot be read;
 - **sign-in**: a service needs you to sign in again, Qobuz changed its web
-  player (so crosstune needs updating), or a sign-in ends within 14 days or
+  player (so crosstune needs updating), or a sign-in ends within 14 days (the default; a
+  [preference](#preferences)) or
   has ended (read from the saved sign-in, whether or not the pass used it);
 - **conflicts**: a linked playlist's copies disagree, so nothing is written
   until you settle it;
 - **digest**: a weekly summary of what the passes did (the
-  [digest](#managed-playlists)), on Mondays; off until you switch it on.
+  [digest](#managed-playlists)), on Mondays at 08:00 unless you change the day
+  and hour in [Preferences](#preferences); off until you switch it on.
 
 A problem that lasts (failing, a paused playlist, a sign-in needed or ending, a
 conflict) and suggestions that wait are told when they first appear and again
-every 7 days while they stand, not at each pass. A failing playlist's message
+every 7 days (the default; a [preference](#preferences)) while they stand, not at each pass. A failing playlist's message
 says how many times it failed and to look in crosstune for why; it does not
 quote the error, which can hold ids, addresses and paths on this computer. A
 pass with several things to say sends one message: the title says how many need
@@ -2022,7 +2028,8 @@ something is broken. It prints one line a check, in this order:
 - **Music services**: a line for each of Qobuz, TIDAL and Spotify: connected,
   not set up, the sign-in has run out, Qobuz's web player could not be read,
   the service could not be reached, or it answered with a problem; a sign-in
-  that ends within 14 days is a warning. Each service has its own time limit,
+  that ends within 14 days (the default; a [preference](#preferences)) is a
+  warning. Each service has its own time limit,
   so one that does not answer is that line's alone. When no service is
   connected and none has a sign-in saved, one more line says so. A sign-in is
   checked by using it, so one you revoked at the service shows here once its
@@ -2057,7 +2064,7 @@ second line saying what to do. The last line counts the problems and warnings
 afresh (only the age of the saved copy is shown), and the sign-ins are not
 resumed, so a service with a saved sign-in is skipped ("A sign-in is saved; not
 checked offline.") rather than shown as working; but a saved sign-in whose end
-is known and within 14 days, or already past, is still a warning. Everything
+is known and within 14 days (the default), or already past, is still a warning. Everything
 else, the Playlists line too, is read from the computer as usual.
 
 `--json` prints the report as one JSON document (see [Output](#output)). The

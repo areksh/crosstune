@@ -17,8 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   repeated (7 days), how many failed passes before a failure notice (3) and
   how far ahead a sign-in's expiry is warned (14 days, also `doctor`'s "ends
   soon"); how long snapshot versions (7 days all, 60 daily, 365 weekly) and the
-  run log (90 days) are kept; and, under *Advanced*, the best quality Upgrade
-  looks for, how far apart two lengths may be for the same song (5 s) and how
+  run log (90 days) are kept; and, under *Advanced*, the quality at or above which
+  Upgrade does not check songs, how far apart two lengths may be for the same song (5 s) and how
   many reads run at once (5). Defaults are what crosstune did before. A lower
   snapshot or run-log time asks first, with how much would be removed (`--yes`
   on the command line); the removal happens as each list's snapshots next
@@ -30,8 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   songs looks for and asks about, the window and kinds of New releases, and a
   new discovery job's sizes can be saved (`settings default tracks-per-artist`,
   `suggest-count`, `suggest-seeds`, `new-releases-days`, `new-releases-include`,
-  `discovery-artists`, `discovery-tracks`; `none` clears). The commands and the
-  server use them where you give no value yourself, and a settings file that
+  `discovery-artists`, `discovery-tracks`; `none` clears). The commands use them
+  where you give no flag, the page's forms start with them, and the server also
+  uses tracks per artist and the New releases window and kinds when a request
+  leaves them out; and a settings file that
   cannot be read leaves the built-in values.
 
 - **A cache of what the services answer, with times you can change.** Opening

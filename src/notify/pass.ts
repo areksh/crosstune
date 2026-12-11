@@ -27,13 +27,13 @@ export interface NotifyDeps {
   warn(line: string): void;
   /** Where this runs: a desktop channel cannot deliver everywhere. */
   platform: NodeJS.Platform;
+  /** The saved schedule choices, read at each pass; today's constants when absent. */
+  schedule?: () => Pick<Preferences["schedule"], "digestWeekday" | "digestHour" | "remindDays" | "failuresBeforeNotice">;
   /**
    * What the weekly summary is made from; called only when one is due. Reads
    * what is kept and never runs a pass or calls the network. May throw. When
    * absent, no summary is ever sent.
    */
-  /** The saved schedule choices, read at each pass; today's constants when absent. */
-  schedule?: () => Pick<Preferences["schedule"], "digestWeekday" | "digestHour" | "remindDays" | "failuresBeforeNotice">;
   digest?: () => { records: RunRecord[]; linked: ReadonlySet<string>; attention: string[] };
 }
 

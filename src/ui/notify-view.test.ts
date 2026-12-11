@@ -4,7 +4,7 @@ import { channelDetail, eventLabel, fieldsFor, parseHeaders, resultLine, urlPlac
 describe("notify-view", () => {
   it("words each event", () => {
     expect(eventLabel("changes")).toBe("A playlist changed, or has suggestions");
-    expect(eventLabel("digest")).toBe("A weekly summary (Mondays)");
+    expect(eventLabel("digest")).toBe("A weekly summary");
     expect(eventLabel("outside")).toBe("A playlist changed outside crosstune");
     expect(eventLabel("failures")).toBe("A playlist failed three times in a row, or works again");
     expect(eventLabel("signIn")).toBe("A service needs a sign-in, or one is about to end");
