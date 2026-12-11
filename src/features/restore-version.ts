@@ -32,7 +32,7 @@ import type { SnapshotStore } from "../cli/snapshot-store.js";
 import { trackInfo } from "../snapshots/capture.js";
 import { clean, diffVersions, songLabel } from "../snapshots/diff.js";
 import type { ListHistory, ListKey, SongInfo, Version } from "../snapshots/model.js";
-import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
+import { mapWithConcurrency, readsAtOnce } from "./concurrency.js";
 import { matchTracks, MemoryMatches, sameArtist, sameTitle, type MatchClient } from "./match.js";
 import { addInOrder, missingFrom, type ConfirmedAddClient } from "./playlist-add.js";
 import { stayingIds } from "./playlist-order.js";
@@ -330,7 +330,7 @@ export async function resolveRestore(
   // The songs the playlist lacks: does the service still have each?
   const have = counts(currentIds);
   const unknown = diff.added.filter((item) => (have.get(item.id) ?? 0) === 0 && !readIds.has(item.id));
-  const checked = await mapWithConcurrency(unknown, DEFAULT_CONCURRENCY, async (item) => ({ item, there: await stillThere(client, item.id) }));
+  const checked = await mapWithConcurrency(unknown, readsAtOnce(), async (item) => ({ item, there: await stillThere(client, item.id) }));
   const gone = checked.filter(({ there }) => !there).map(({ item }) => item);
   const found = await findAgain(client, gone, songs);
   const substitutions: { origin: string; written: string; count: number }[] = [];

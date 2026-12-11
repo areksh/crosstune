@@ -19,7 +19,7 @@
 import { shortId, type AlbumId, type EntryId, type PlaylistId, type TrackId } from "../services/ids.js";
 import { normaliseIsrc } from "../services/isrc.js";
 import type { Playlist, Track } from "../services/model.js";
-import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
+import { mapWithConcurrency, readsAtOnce } from "./concurrency.js";
 
 /** The fields duplicate detection and keep-strategies need from a track. */
 export interface DedupTrack {
@@ -783,7 +783,7 @@ export async function scanAllPlaylists(
   const playlists = await client.getUserPlaylists();
   const lists: PlaylistTracks[] = await mapWithConcurrency(
     playlists,
-    options.concurrency ?? DEFAULT_CONCURRENCY,
+    options.concurrency ?? readsAtOnce(),
     async (playlist) => ({
       playlist: { id: playlist.id, name: playlist.name },
       tracks: await client.getPlaylistTracks(playlist.id),

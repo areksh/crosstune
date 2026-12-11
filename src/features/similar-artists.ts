@@ -36,7 +36,7 @@
 
 import { shortId, type ArtistId, type PlaylistId, type TrackId } from "../services/ids.js";
 import type { Artist, Track } from "../services/model.js";
-import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
+import { mapWithConcurrency, readsAtOnce } from "./concurrency.js";
 import { stopsEverySong } from "./match.js";
 import {
   fetchTopTrackPool,
@@ -310,7 +310,7 @@ export async function walkSimilarArtists(
   for (let level = 1; level <= options.depth && frontier.length > 0 && !truncated; level += 1) {
     // An artist whose lookup fails is just not expanded; an error every lookup
     // would run into (signed out, rate-limited) ends the walk.
-    const candidateLists = await mapWithConcurrency(frontier, DEFAULT_CONCURRENCY, (node) =>
+    const candidateLists = await mapWithConcurrency(frontier, readsAtOnce(), (node) =>
       unlessFailed(client.getSimilarArtists(node.artist.id, SIMILAR_CANDIDATE_LIMIT)),
     );
     const next: typeof frontier = [];
@@ -401,7 +401,7 @@ export async function fetchArtistTracks(
   failedArtists: Artist[];
 }> {
   const deep = isFilterActive(filter) || picker?.active === true;
-  const pools = await mapWithConcurrency(artists, DEFAULT_CONCURRENCY, (artist) =>
+  const pools = await mapWithConcurrency(artists, readsAtOnce(), (artist) =>
     unlessFailed(fetchTopTrackPool(client, artist.id, tracksPerArtist, deep)),
   );
   const failedArtists = artists.filter((_artist, index) => pools[index] === undefined);

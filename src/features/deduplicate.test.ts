@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { readsAtOnce, setReadsAtOnce } from "./concurrency.js";
 
 import type { Track } from "../services/model.js";
 import {
@@ -743,5 +745,28 @@ describe("KEEP_LABELS", () => {
     const select = /<select id="dedup-keep">([\s\S]*?)<\/select>/.exec(html)?.[1] ?? "";
     const options = [...select.matchAll(/<option value="([^"]*)">([^<]*)<\/option>/g)].map((m) => [m[1], m[2]]);
     expect(options).toEqual(KEEP_STRATEGIES.map((strategy) => [strategy, KEEP_LABELS[strategy]]));
+  });
+});
+
+describe("scanAllPlaylists reads at once", () => {
+  afterEach(() => setReadsAtOnce(5));
+  it("reads as many playlists together as the setting allows", async () => {
+    setReadsAtOnce(2);
+    expect(readsAtOnce()).toBe(2);
+    let active = 0;
+    let most = 0;
+    const client = {
+      getUserPlaylists: vi.fn(async () => [1, 2, 3, 4, 5, 6].map((id) => ({ id, name: `P${id}` }))),
+      getPlaylistTracks: vi.fn(async () => {
+        active += 1;
+        most = Math.max(most, active);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        active -= 1;
+        return [] as Track[];
+      }),
+      getAlbumReleaseDate: vi.fn(async () => undefined),
+    };
+    await scanAllPlaylists(client, ["highest-quality", "oldest"]);
+    expect(most).toBe(2);
   });
 });

@@ -107,6 +107,8 @@ export interface PassOptions {
    * for only by a source that may follow it. A throw fails the pass.
    */
   never?: () => ManagedNever;
+  /** Tracks at or above this are not checked for an upgrade (default: the best Qobuz streams). */
+  ceiling?: { bitDepth: number; samplingRate: number };
 }
 
 export const MANAGED_DESCRIPTION = "Managed by crosstune";
@@ -515,6 +517,7 @@ async function tidyStep(
     now,
     state: state.tidy,
     favouriteDates: target.type === "favourites" ? book.favouriteDates : (options.favouriteDates ?? new Map()),
+    ...(options.ceiling !== undefined && { ceiling: options.ceiling }),
   });
   const screened = screenFindings(found.findings, book);
   const modeOf = (finding: Finding): TidyMode => job.tidy[finding.tidy]?.mode ?? "apply";

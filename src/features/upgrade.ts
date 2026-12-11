@@ -30,7 +30,7 @@
 import { normaliseIsrc } from "../services/isrc.js";
 import { shortId, type EntryId, type PlaylistId, type TrackId } from "../services/ids.js";
 import type { Playlist, Track } from "../services/model.js";
-import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
+import { mapWithConcurrency, readsAtOnce } from "./concurrency.js";
 import { toDedupTrack, trackSignature } from "./deduplicate.js";
 import { stopsEverySong } from "./match.js";
 
@@ -111,9 +111,11 @@ export interface UpgradeOptions {
    * (true) or leave it (false, the default).
    */
   removeUnplayable?: boolean;
+  /** Tracks at or above this are not checked (default {@link BEST_QUALITY}); a copy above it may still be proposed. */
+  ceiling?: { bitDepth: number; samplingRate: number };
   /** Maximum searches per run (default {@link DEFAULT_MAX_SEARCHES}). */
   maxSearches?: number;
-  /** Concurrent searches (default {@link DEFAULT_CONCURRENCY}). */
+  /** Concurrent searches (default {@link readsAtOnce}). */
   concurrency?: number;
 }
 
@@ -160,9 +162,9 @@ function hasKnownQuality(track: Quality): boolean {
   return track.bitDepth !== undefined && track.samplingRate !== undefined;
 }
 
-/** Whether a track is below {@link BEST_QUALITY} (so an upgrade may exist). */
-export function isBelowBestQuality(track: Quality): boolean {
-  return compareQuality(BEST_QUALITY, track) > 0;
+/** Whether a track is below the ceiling ({@link BEST_QUALITY} unless given), so an upgrade may exist. */
+export function isBelowBestQuality(track: Quality, ceiling: Quality = BEST_QUALITY): boolean {
+  return compareQuality(ceiling, track) > 0;
 }
 
 /**
@@ -261,7 +263,7 @@ export async function resolveUpgrades(
   source: UpgradeSource,
   options: UpgradeOptions = {},
 ): Promise<UpgradePlan> {
-  const concurrency = options.concurrency ?? DEFAULT_CONCURRENCY;
+  const concurrency = options.concurrency ?? readsAtOnce();
   const entries = await readSource(client, source, concurrency);
   return resolveUpgradesOf(client, entries, options);
 }
@@ -283,7 +285,7 @@ export async function resolveUpgradesOf(
   entries: readonly UpgradeEntry[],
   options: UpgradeEntriesOptions = {},
 ): Promise<UpgradePlan> {
-  const concurrency = options.concurrency ?? DEFAULT_CONCURRENCY;
+  const concurrency = options.concurrency ?? readsAtOnce();
   const allowSignature = options.allowSignatureMatch ?? false;
   const kinds = new Set(options.kinds ?? ["upgrade", "unplayable"]);
   const skip = options.skip ?? (() => false);
@@ -302,7 +304,7 @@ export async function resolveUpgradesOf(
       continue;
     } else if (!hasKnownQuality(track)) {
       skippedUnknownQuality += 1;
-    } else if (!isBelowBestQuality(track)) {
+    } else if (!isBelowBestQuality(track, options.ceiling)) {
       continue;
     } else if (track.isrc === undefined && !(allowSignature && signatureOf(track) !== undefined)) {
       skippedNoIsrc += 1;

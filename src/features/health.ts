@@ -19,7 +19,7 @@ import { ServiceError } from "../services/errors.js";
 import { checkAllOn, type AlbumId, type ArtistId, type PlaylistId, type ServiceName, type TrackId, type UserId } from "../services/ids.js";
 import { normaliseIsrc } from "../services/isrc.js";
 import type { Album, Artist, Playlist, Track } from "../services/model.js";
-import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
+import { mapWithConcurrency, readsAtOnce } from "./concurrency.js";
 import { normalise, toDedupTrack, trackSignature } from "./deduplicate.js";
 import { followedText, HEALTH_TITLES, type FindingKey } from "./health-titles.js";
 import { isOwnPlaylist } from "./import-export.js";
@@ -421,7 +421,7 @@ export async function resolveHealth(client: HealthClient, options: { owner?: Use
   const followed =
     owners === undefined ? [] : listedPlaylists.filter((p) => !isOwnPlaylist(p, owners)).map((p) => ({ id: p.id, name: p.name }));
 
-  const read = await mapWithConcurrency(own, DEFAULT_CONCURRENCY, async (playlist) => {
+  const read = await mapWithConcurrency(own, readsAtOnce(), async (playlist) => {
     try {
       return { playlist, tracks: await client.getPlaylistTracks(playlist.id), error: undefined };
     } catch (error) {
@@ -445,7 +445,7 @@ export async function resolveHealth(client: HealthClient, options: { owner?: Use
     .partAlbums.items.map((row) => row.albumId)
     .filter((id) => !albumLengths.has(id))
     .slice(0, ALBUM_READS);
-  await mapWithConcurrency(toRead, DEFAULT_CONCURRENCY, async (albumId) => {
+  await mapWithConcurrency(toRead, readsAtOnce(), async (albumId) => {
     try {
       const album = await client.getAlbum(albumId);
       if (album.trackCount !== undefined) albumLengths.set(albumId, album.trackCount);

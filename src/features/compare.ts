@@ -26,7 +26,7 @@ import { parseId, shortId, type EntryId, type PlaylistId } from "../services/ids
 import type { Playlist, Track } from "../services/model.js";
 import { guestNamesOf } from "./artist-match.js";
 import { FAVOURITES_LABEL, groupCopies } from "./combine.js";
-import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
+import { mapWithConcurrency, readsAtOnce } from "./concurrency.js";
 import { findOtherVersions, normalise, toDedupTrack, type DedupTrack } from "./deduplicate.js";
 import type { PlaylistRemoval } from "./playlist-manager.js";
 import { normaliseArtistName } from "./track-filter.js";
@@ -427,7 +427,7 @@ export async function resolveCompare(
       { side: a, which: "a" as Which },
       { side: b, which: "b" as Which },
     ],
-    DEFAULT_CONCURRENCY,
+    readsAtOnce(),
     async ({ side, which }): Promise<CompareInput> => {
       const label = labelFor(side);
       try {

@@ -13,7 +13,7 @@ import { ServiceError } from "../services/errors.js";
 import { serviceOf, type ServiceName, type TrackId } from "../services/ids.js";
 import { normaliseIsrc } from "../services/isrc.js";
 import type { QualityTier, Track } from "../services/model.js";
-import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
+import { mapWithConcurrency, readsAtOnce } from "./concurrency.js";
 import { normalise } from "./deduplicate.js";
 import { baseTitle, titleKeys, tokens, tokensOverlap, withoutFeaturing } from "./song-text.js";
 
@@ -61,12 +61,19 @@ const SEARCH_LIMIT = 10;
 export const LENGTH_SLACK = 5;
 const MAX_OPTIONS = 8;
 
+export interface MatchOptions {
+  /** Recordings whose lengths differ by more than this (seconds) may differ (default {@link LENGTH_SLACK}). */
+  lengthSlackSeconds?: number;
+}
+
 /** Find each song on `client`'s service, in the order given. */
 export async function matchTracks(
   client: MatchClient,
   tracks: readonly Track[],
   memory: MatchMemory,
+  options: MatchOptions = {},
 ): Promise<SongMatch[]> {
+  const slack = options.lengthSlackSeconds ?? LENGTH_SLACK;
   const toFind = tracks.filter((track) => track.other === undefined && serviceOf(track.id) !== client.name);
   const isrcs = toFind
     .filter((track) => memory.recall(track.id, client.name) !== null)
@@ -74,10 +81,10 @@ export async function matchTracks(
   const byIsrc = isrcs.length === 0 ? new Map<string, Track[]>() : await client.findByIsrc([...new Set(isrcs)]);
   // A song that appears more than once is asked about once.
   const known = new Map<TrackId, Promise<SongMatch>>();
-  return mapWithConcurrency(tracks, DEFAULT_CONCURRENCY, async (source) => {
+  return mapWithConcurrency(tracks, readsAtOnce(), async (source) => {
     let match = known.get(source.id);
     if (match === undefined) {
-      match = matchOne(client, source, byIsrc, memory);
+      match = matchOne(client, source, byIsrc, memory, slack);
       known.set(source.id, match);
     }
     return { ...(await match), source };
@@ -89,6 +96,7 @@ async function matchOne(
   source: Track,
   byIsrc: ReadonlyMap<string, Track[]>,
   memory: MatchMemory,
+  slack: number,
 ): Promise<SongMatch> {
   if (serviceOf(source.id) === client.name) {
     return { source, grade: "exact", via: "same", track: source, options: [] };
@@ -110,9 +118,9 @@ async function matchOne(
     const sameRecording = source.isrc === undefined ? [] : (byIsrc.get(normaliseIsrc(source.isrc)) ?? []);
     const playable = sameRecording.filter((track) => track.streamable !== false);
     if (playable.length > 0) {
-      return byRecording(source, playable);
+      return byRecording(source, playable, slack);
     }
-    const byName = await matchByName(client, source);
+    const byName = await matchByName(client, source, slack);
     return byName.grade === "missing" && sameRecording.length > 0
       ? missing(source, "It is there, but cannot be played.")
       : byName;
@@ -164,11 +172,11 @@ async function stillPlays(client: MatchClient, id: TrackId): Promise<Track | und
 }
 
 /** A match by ISRC: exact, unless the title, artist or length says otherwise. */
-function byRecording(source: Track, candidates: readonly Track[]): SongMatch {
+function byRecording(source: Track, candidates: readonly Track[], slack: number): SongMatch {
   const ranked = rank(source, candidates);
-  const agreeing = ranked.filter((track) => contradiction(source, track) === undefined);
+  const agreeing = ranked.filter((track) => contradiction(source, track, slack) === undefined);
   const track = agreeing[0] ?? ranked[0]!;
-  const reason = contradiction(source, track);
+  const reason = contradiction(source, track, slack);
   return {
     source,
     grade: reason === undefined ? "exact" : "likely",
@@ -179,7 +187,7 @@ function byRecording(source: Track, candidates: readonly Track[]): SongMatch {
   };
 }
 
-async function matchByName(client: MatchClient, source: Track): Promise<SongMatch> {
+async function matchByName(client: MatchClient, source: Track, slack: number): Promise<SongMatch> {
   const title = withoutFeaturing(source.title);
   const query = source.artist === undefined ? title : `${source.artist} ${title}`;
   const candidates = (await client.searchTracks(query, SEARCH_LIMIT)).filter(
@@ -198,21 +206,21 @@ async function matchByName(client: MatchClient, source: Track): Promise<SongMatc
   const reason =
     same.length === 0
       ? "It is another version."
-      : differentLength(source, track)
+      : differentLength(source, track, slack)
         ? "Matched by name; the length differs."
         : "Matched by name.";
   return { source, grade: "likely", via: "search", track, options, reason };
 }
 
 /** What speaks against two tracks with one ISRC being the same song. */
-function contradiction(source: Track, track: Track): string | undefined {
+function contradiction(source: Track, track: Track, slack: number): string | undefined {
   if (!sameTitle(source, track)) {
     return "The title differs.";
   }
   if (!sameArtist(source, track)) {
     return "The artist differs.";
   }
-  return differentLength(source, track) ? "The length differs." : undefined;
+  return differentLength(source, track, slack) ? "The length differs." : undefined;
 }
 
 function titlesOf(track: Track): string[] {
@@ -236,8 +244,8 @@ export function sameArtist(a: Track, b: Track): boolean {
   return mine.length === 0 || theirs.length === 0 || mine.some((x) => theirs.some((y) => tokensOverlap(x, y)));
 }
 
-function differentLength(a: Track, b: Track): boolean {
-  return a.duration !== undefined && b.duration !== undefined && Math.abs(a.duration - b.duration) > LENGTH_SLACK;
+function differentLength(a: Track, b: Track, slack: number): boolean {
+  return a.duration !== undefined && b.duration !== undefined && Math.abs(a.duration - b.duration) > slack;
 }
 
 const TIERS: Record<QualityTier, number> = { lossy: 0, lossless: 1, hires: 2 };

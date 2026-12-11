@@ -31,7 +31,7 @@
 
 import type { PlaylistId, TrackId } from "../services/ids.js";
 import type { Playlist, Track } from "../services/model.js";
-import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
+import { mapWithConcurrency, readsAtOnce } from "./concurrency.js";
 import {
   addTracksToExistingPlaylist,
   createPlaylistWithTracks,
@@ -832,7 +832,7 @@ async function resolveSentence(
     queue(span.key, span.query);
   }
   const searched = queries.slice(0, MAX_SENTENCE_SEARCHES);
-  const results = await mapWithConcurrency(searched, DEFAULT_CONCURRENCY, (query) =>
+  const results = await mapWithConcurrency(searched, readsAtOnce(), (query) =>
     client.searchTracks(query, SPAN_SEARCH_LIMIT),
   );
   const deep = await searchDeeper(client, singles, results, options);
@@ -949,7 +949,7 @@ async function searchDeeper(
   const done = new Set<string>();
   for (let i = 0; i < pages.length && budget > 0; ) {
     const batch: typeof pages = [];
-    for (; i < pages.length && batch.length < Math.min(budget, DEFAULT_CONCURRENCY); i += 1) {
+    for (; i < pages.length && batch.length < Math.min(budget, readsAtOnce()); i += 1) {
       if (!done.has(pages[i]!.word.key)) {
         batch.push(pages[i]!);
       }

@@ -31,7 +31,7 @@ import {
 } from "../services/ids.js";
 import type { Artist, Playlist, Track } from "../services/model.js";
 import { findArtistByName } from "./artist-match.js";
-import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
+import { mapWithConcurrency, readsAtOnce } from "./concurrency.js";
 import { stopsEverySong } from "./match.js";
 import { shapePlaylist, uniqueGroups, type PlaylistOrder } from "./playlist-shape.js";
 import { describeLinkMismatch, linkNotFound, parseMusicLink } from "./music-links.js";
@@ -240,7 +240,7 @@ export async function resolveArtistTracks(
   // one every artist would run into (signed out, rate-limited) ends the run.
   const lookups = await mapWithConcurrency(
     options.artists,
-    DEFAULT_CONCURRENCY,
+    readsAtOnce(),
     async (query): Promise<(ArtistMatch & { pool: Track[] }) | { problem: string }> => {
       const match = await failsAlone(
         () => lookUpArtist(client, query),

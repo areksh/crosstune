@@ -29,7 +29,7 @@
 
 import type { AlbumId } from "../services/ids.js";
 import type { Album, Playlist, Track } from "../services/model.js";
-import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
+import { mapWithConcurrency, readsAtOnce } from "./concurrency.js";
 import { normalise } from "./deduplicate.js";
 import { stripEditionLabels } from "./discography.js";
 import { stopsEverySong } from "./match.js";
@@ -190,7 +190,7 @@ export async function resolveAlbumVersions(
   // browser to abort the fetch.
   const outcomes = await mapWithConcurrency(
     options.entries,
-    DEFAULT_CONCURRENCY,
+    readsAtOnce(),
     async (input): Promise<{ entry: AlbumEntry; versions: Album[]; fromLink?: boolean } | string> => {
       if (!("albumId" in input)) {
         // One album's failed search is that line's problem alone; an error
@@ -450,7 +450,7 @@ export async function fetchAlbumTracks(
   type Outcome = AlbumTracks | { albumId: AlbumId; failed: true };
   const outcomes = await mapWithConcurrency<AlbumId, Outcome>(
     uniqueAlbumIds,
-    DEFAULT_CONCURRENCY,
+    readsAtOnce(),
     async (albumId) => {
       try {
         const tracks = await client.getAlbumTracks(albumId);

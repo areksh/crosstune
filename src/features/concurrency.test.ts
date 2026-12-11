@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
-import { mapWithConcurrency } from "./concurrency.js";
+import { mapWithConcurrency, readsAtOnce, setReadsAtOnce } from "./concurrency.js";
 
 /** A worker whose completion can be released out of order, tracking in-flight count. */
 function controllable() {
@@ -103,5 +103,16 @@ describe("mapWithConcurrency", () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     // The three first items were in flight; nothing beyond a few more is asked for.
     expect(started.length).toBeLessThan(10);
+  });
+});
+
+describe("readsAtOnce", () => {
+  afterEach(() => setReadsAtOnce(5));
+  it("is 5 until set, then what was set, floored and at least 1", () => {
+    expect(readsAtOnce()).toBe(5);
+    setReadsAtOnce(3);
+    expect(readsAtOnce()).toBe(3);
+    setReadsAtOnce(0);
+    expect(readsAtOnce()).toBe(1);
   });
 });

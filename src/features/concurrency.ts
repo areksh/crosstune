@@ -10,8 +10,23 @@
  * backoff-and-retry rides out, so a large fan-out would be counter-productive.
  */
 
-/** The default pool width shared by the resolve/fetch feature helpers. */
+/** The default pool width: the service adapters' own pacing, and what the setting starts at. */
 export const DEFAULT_CONCURRENCY = 5;
+
+let reads = DEFAULT_CONCURRENCY;
+
+/**
+ * How many reads the tools make at once against a service. Process
+ * configuration: the glue sets it at start and when the preferences change,
+ * and each tool reads it when it starts its fan-out.
+ */
+export function setReadsAtOnce(n: number): void {
+  reads = Number.isFinite(n) ? Math.max(1, Math.floor(n)) : DEFAULT_CONCURRENCY;
+}
+
+export function readsAtOnce(): number {
+  return reads;
+}
 
 /**
  * Map over `items` running at most `limit` calls of `worker` concurrently, and

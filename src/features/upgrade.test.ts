@@ -50,6 +50,25 @@ describe("isBelowBestQuality", () => {
   });
 });
 
+describe("the upgrade ceiling", () => {
+  const ceiling96 = { bitDepth: 24, samplingRate: 96 };
+  it("does not check a track at or above it, and does below", () => {
+    expect(isBelowBestQuality(hires96, ceiling96)).toBe(false);
+    expect(isBelowBestQuality(hires96, { bitDepth: 24, samplingRate: 192 })).toBe(true);
+    expect(isBelowBestQuality(hires192, ceiling96)).toBe(false);
+  });
+
+  it("still upgrades a 16-bit track to a copy above the ceiling", async () => {
+    const top = { id: 2, title: "Unfinished Sympathy", isrc: "GBAAA9100001", streamable: true, ...hires192 };
+    const client = resolver({ searchIndex: { GBAAA9100001: [top] } });
+    const at96 = { id: 7, title: "Unfinished Sympathy", artist: "Massive Attack", isrc: "GBAAA9100001", streamable: true, ...hires96 };
+    const entries = [sympathy, at96].map((track) => ({ track, location: { type: "favourites" as const } }));
+    const plan = await resolveUpgradesOf(client, entries, { ceiling: ceiling96 });
+    expect(plan.checkedTrackIds).toEqual([1]);
+    expect(plan.items[0]?.kind === "upgrade" && plan.items[0].candidates[0]?.track.id).toBe(2);
+  });
+});
+
 describe("resolveUpgradesOf", () => {
   const better = { id: 2, title: "Unfinished Sympathy", isrc: "GBAAA9100001", streamable: true, ...hires96 };
   const gone: Track = { ...sympathy, id: 5, isrc: "GBAAA9100005", streamable: false };

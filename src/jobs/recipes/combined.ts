@@ -11,7 +11,7 @@
 import { shortId, type PlaylistId } from "../../services/ids.js";
 import type { Track } from "../../services/model.js";
 import { combineTracks, type CombineInput } from "../../features/combine.js";
-import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "../../features/concurrency.js";
+import { mapWithConcurrency, readsAtOnce } from "../../features/concurrency.js";
 import { compileTrackFilter, trackExclusion } from "../../features/track-filter.js";
 import type { CombinedSource, PlaylistInput } from "../model.js";
 import type { DesiredTrack } from "../reconcile.js";
@@ -32,7 +32,7 @@ export async function readInputs(
   client: PlaylistInputsClient,
   inputs: readonly PlaylistInput[],
 ): Promise<{ input: PlaylistInput; tracks?: Track[]; error?: string }[]> {
-  return mapWithConcurrency(inputs, DEFAULT_CONCURRENCY, async (input) => {
+  return mapWithConcurrency(inputs, readsAtOnce(), async (input) => {
     try {
       const tracks =
         input.type === "favourites"

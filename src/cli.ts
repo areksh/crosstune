@@ -400,7 +400,7 @@ import { doctorAccounts as doctorAccountsOf } from "./cli/doctor-accounts.js";
 import { realProbes } from "./cli/doctor-probes.js";
 import { filePreferences, preferencesReader } from "./cli/preferences-store.js";
 import { serveStart, fellBackLine } from "./cli/serve-options.js";
-import { PREFERENCE_DEFAULTS, type Preferences } from "./settings/preferences.js";
+import { ceilingQuality, PREFERENCE_DEFAULTS, type Preferences } from "./settings/preferences.js";
 import { shared } from "./server/shared.js";
 import { openInBrowser } from "./cli/open-browser.js";
 import {
@@ -623,6 +623,7 @@ import { linksService, type LinksService } from "./sync/service.js";
 import { signInListener, type SignInListener } from "./cli/sign-in-listener.js";
 import { SIGN_IN_MINUTES } from "./accounts/sign-in.js";
 import { forgetInHistoryText } from "./features/forget.js";
+import { setReadsAtOnce } from "./features/concurrency.js";
 import { commitTransfer, resolveTransfer } from "./features/transfer.js";
 import { homeService, jobServices } from "./jobs/model.js";
 import { unflag } from "./jobs/stores.js";
@@ -694,6 +695,7 @@ async function main(): Promise<void> {
   const command = given[0] ?? "check";
   const args = withSavedDefaults(command, given, json);
   output = createOutput(json, command);
+  setReadsAtOnce(oneShotPreferences().advanced.readsAtOnce);
   if (command === "--help" || command === "-h") {
     printUsage();
     return;
@@ -1308,6 +1310,7 @@ async function startUi(
     accounts: { accounts, hub, listen: () => listener.listen(), forget: (service) => forgetService(service) },
     history: { journal },
     matches: fileMatches(),
+    preferences: livePreferences,
     settings: fileSettings(),
     notify: {
       store: fileNotify(),
@@ -1479,6 +1482,7 @@ function jobRunnerDeps(journal: Journal, connect: RunDueDeps["connect"]): RunDue
     connect,
     journalRun: (label, fn) => journal.run({ tool: "managed", label }, fn),
     never: managedNever(dir),
+    ceiling: () => ceilingQuality(livePreferences().advanced.upgradeCeiling),
   };
 }
 
@@ -1723,6 +1727,15 @@ function jobsApi(deps: RunDueDeps, hub: ServiceHub): NonNullable<ApiDeps["jobs"]
 /** The saved preferences, read again at most every few seconds (the defaults when the file cannot be read). */
 const livePreferences = preferencesReader();
 
+/** The preferences for a one-shot command: the defaults when the file cannot be read. */
+function oneShotPreferences(): Preferences {
+  try {
+    return filePreferences().read();
+  } catch {
+    return PREFERENCE_DEFAULTS;
+  }
+}
+
 /** The run log, trimmed to the days the preferences keep, read at each append. */
 function savedRunLog(dir: string = configDir()): ReturnType<typeof fileRunLog> {
   return fileRunLog(dir, {}, () => livePreferences().kept.runLogDays);
@@ -1779,6 +1792,7 @@ async function runServe(args: ServeArgs): Promise<void> {
     }
     running = true;
     try {
+      setReadsAtOnce(livePreferences().advanced.readsAtOnce);
       await runScheduledPass(deps, links, connections.accounts, {
         exitCode: false,
         afterJobs: (summary) => {
@@ -1813,6 +1827,7 @@ function openLinks(journal: Journal, connections: Connections | undefined): Link
     state: fileLinkStateStore(dir),
     runs: savedRunLog(dir),
     matches: fileMatches(dir),
+    lengthSlackSeconds: () => livePreferences().advanced.lengthSlackSeconds,
     connect:
       connections === undefined
         ? async () => ({ ok: false, reason: "needs-sign-in", message: "not connected" })
@@ -2628,7 +2643,7 @@ async function runCopy(hub: ServiceHub, args: CopyArgs): Promise<void> {
   const name =
     args.name ?? (source.type === "playlist" ? (await hub.getPlaylist(source.playlistId)).name : "Favourites");
   const matches = fileMatches();
-  const plan = await resolveTransfer(hub.service(to), tracks, matches);
+  const plan = await resolveTransfer(hub.service(to), tracks, matches, { lengthSlackSeconds: oneShotPreferences().advanced.lengthSlackSeconds });
   // Keys ending in Id: Qobuz's ids are written in its own form (src/cli/output.ts).
   output.assign({
     to,
@@ -3624,6 +3639,7 @@ function planUpgrade(argv: string[]): (client: MusicService) => Promise<void> {
     const plan = await resolveUpgrades(client, args.source, {
       allowSignatureMatch: args.allowSignatureMatch,
       removeUnplayable: args.removeUnplayable,
+      ceiling: ceilingQuality(oneShotPreferences().advanced.upgradeCeiling),
     });
     logger.info(`\n${formatUpgradeReport(plan)}`);
 

@@ -178,7 +178,7 @@ export async function findTidyFindings(
   kinds: readonly TidyKind[],
   target: TidyTarget,
   tracks: readonly Track[],
-  ctx: { now: Date; state: TidyState; favouriteDates: ReadonlyMap<TrackId, string> },
+  ctx: { now: Date; state: TidyState; favouriteDates: ReadonlyMap<TrackId, string>; ceiling?: { bitDepth: number; samplingRate: number } },
 ): Promise<FindResult> {
   const findings: Finding[] = [];
   const notes: string[] = [];
@@ -206,6 +206,7 @@ export async function findTidyFindings(
       allowSignatureMatch: tidy.upgrade?.allowSignatureMatch ?? false,
       maxSearches: tidy.upgrade?.maxSearches ?? DEFAULT_TIDY.upgrade.maxSearches,
       removeUnplayable: tidy.repair?.action === "remove",
+      ...(ctx.ceiling !== undefined && { ceiling: ctx.ceiling }),
       skip: (track, kind) => kind === "upgrade" && recent.has(track.id),
     });
     findings.push(...plan.items.flatMap((item) => upgradeFinding(item) ?? []));

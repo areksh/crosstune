@@ -20,6 +20,8 @@ const MAX_SONGS = 5000;
 export interface TransferDeps {
   hub: ServiceHub;
   matches: MatchMemory;
+  /** The length tolerance of matching (seconds); the default when absent. */
+  lengthSlackSeconds?: number;
 }
 
 const bad = (error: string): ApiResponse => ({ status: 400, body: { error } });
@@ -59,7 +61,7 @@ async function resolve(body: Record<string, unknown>, to: ServiceName, deps: Tra
     }
     tracks = read;
   }
-  return { status: 200, body: await resolveTransfer(target, tracks, deps.matches) };
+  return { status: 200, body: await resolveTransfer(target, tracks, deps.matches, deps.lengthSlackSeconds === undefined ? {} : { lengthSlackSeconds: deps.lengthSlackSeconds }) };
 }
 
 /** A song as the page holds it: what matching needs. */

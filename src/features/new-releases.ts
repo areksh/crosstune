@@ -24,7 +24,7 @@
 
 import type { AlbumId, ArtistId, PlaylistId, TrackId } from "../services/ids.js";
 import type { Album, Artist, Playlist, Release, ReleaseType, Track } from "../services/model.js";
-import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
+import { mapWithConcurrency, readsAtOnce } from "./concurrency.js";
 import { editionKey, isByArtist, type ArtistReleasesClient } from "./discography.js";
 import { fetchAlbumTracks, type AlbumTracksClient } from "./playlist-from-albums.js";
 import {
@@ -169,7 +169,7 @@ export async function findNewReleases(
   const favourites = hideFavourites
     ? favouriteIndex(await client.getFavoriteAlbums())
     : { has: () => false };
-  const outcomes = await mapWithConcurrency(checked, DEFAULT_CONCURRENCY, async (artist) => {
+  const outcomes = await mapWithConcurrency(checked, readsAtOnce(), async (artist) => {
     try {
       const { releases } = await client.getArtistReleases(artist.id, RELEASES_PER_ARTIST);
       return { artist, releases };

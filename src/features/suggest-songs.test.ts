@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { setReadsAtOnce } from "./concurrency.js";
 
 import { ServiceError } from "../services/errors.js";
 import type { SimilarTrack } from "../sources/capabilities.js";
@@ -314,5 +316,26 @@ describe("suggestSongs", () => {
     const plan = await suggestSongs({ similarTracks }, client, [track("S", "a"), track("T", "b")], { cap: "all", count: 5, filter: NO_FILTER });
     expect(plan).toEqual({ suggestions: [], seeds: 2, unknown: 2, candidates: 0, missing: 0 });
     expect(client.searchTracks).not.toHaveBeenCalled();
+  });
+});
+
+describe("askSeeds and the reads-at-once setting", () => {
+  afterEach(() => setReadsAtOnce(5));
+  it("keeps its own width", async () => {
+    setReadsAtOnce(1);
+    let active = 0;
+    let most = 0;
+    const client = {
+      similarTracks: vi.fn(async () => {
+        active += 1;
+        most = Math.max(most, active);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        active -= 1;
+        return [] as SimilarTrack[];
+      }),
+    };
+    const seeds = Array.from({ length: 8 }, (_, i) => ({ artist: `A${i}`, title: `T${i}` }));
+    await askSeeds(client, seeds as never);
+    expect(most).toBe(4);
   });
 });

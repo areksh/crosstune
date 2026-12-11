@@ -20,7 +20,7 @@ import {
   type ParsedArtistTerms,
 } from "./artist-match.js";
 import { isPattern, type RemovedArtists } from "./never-list.js";
-import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
+import { mapWithConcurrency, readsAtOnce } from "./concurrency.js";
 import { lookUpArtist, type ArtistLookupClient } from "./playlist-from-artists.js";
 import { addConfirmed, addInOrder, missingFrom, type ConfirmedAdd, type ConfirmedAddClient } from "./playlist-add.js";
 import { driftOf, type Destination, type DraftChanges, type Drift, type Entry } from "./playlist-draft.js";
@@ -267,7 +267,7 @@ export async function resolveArtistLinks(
   lines: readonly string[],
 ): Promise<Map<string, Artist | { problem: string }>> {
   const links = linkLines(lines);
-  const found = await mapWithConcurrency(links, DEFAULT_CONCURRENCY, async (line) => {
+  const found = await mapWithConcurrency(links, readsAtOnce(), async (line) => {
     const match = await lookUpArtist(client, line);
     return "problem" in match ? { problem: match.problem } : match.artist;
   });
@@ -312,7 +312,7 @@ export async function resolveRemoveArtists(
   lines: readonly string[],
 ): Promise<RemoveArtistsPlan> {
   const { terms, problems } = parseArtistTerms(lines, await resolveArtistLinks(client, lines));
-  const read = await mapWithConcurrency(playlists, DEFAULT_CONCURRENCY, async (playlist) => {
+  const read = await mapWithConcurrency(playlists, readsAtOnce(), async (playlist) => {
     try {
       return { playlist, entries: toEntries(await client.getPlaylistTracks(playlist.id)) };
     } catch (error) {

@@ -58,6 +58,8 @@ export interface RunDueDeps {
    * cannot be read) fails each job that needed it, and no other.
    */
   never?: () => ManagedNever;
+  /** The quality upgrade checks stop at, read for each run; the default when absent. */
+  ceiling?: () => { bitDepth: number; samplingRate: number };
 }
 
 export interface JobRunReport {
@@ -207,6 +209,7 @@ async function runLocked(deps: RunDueDeps, now: Date, options: RunDueOptions): P
           ...(options.dryRun === true && { dryRun: true }),
           ...(favouriteDates !== undefined && { favouriteDates }),
           ...(never !== undefined && { never }),
+          ...(deps.ceiling !== undefined && { ceiling: deps.ceiling() }),
         }),
       );
       result = outcome.result;

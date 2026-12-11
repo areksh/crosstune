@@ -6,7 +6,7 @@
 import type { PlaylistId, ServiceName, TrackId } from "../services/ids.js";
 import { checkAllOn } from "../services/ids.js";
 import type { Playlist, Track } from "../services/model.js";
-import { countGrades, matchTracks, type MatchClient, type MatchGrade, type MatchMemory, type SongMatch } from "./match.js";
+import { countGrades, matchTracks, type MatchClient, type MatchGrade, type MatchMemory, type MatchOptions, type SongMatch } from "./match.js";
 import { addInOrder, missingFrom } from "./playlist-add.js";
 
 export interface TransferPlan {
@@ -19,8 +19,9 @@ export async function resolveTransfer(
   client: MatchClient,
   tracks: readonly Track[],
   matches: MatchMemory,
+  options: MatchOptions = {},
 ): Promise<TransferPlan> {
-  const found = await matchTracks(client, tracks, matches);
+  const found = await matchTracks(client, tracks, matches, options);
   return { to: client.name, matches: found, counts: countGrades(found) };
 }
 

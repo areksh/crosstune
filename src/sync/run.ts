@@ -5,7 +5,7 @@
  */
 
 import { withFreshSongs } from "../services/read-context.js";
-import { matchTracks, type MatchClient, type MatchMemory, type SongMatch } from "../features/match.js";
+import { matchTracks, type MatchClient, type MatchMemory, type MatchOptions, type SongMatch } from "../features/match.js";
 import { addInOrder } from "../features/playlist-add.js";
 import { mergeOrder, planOrder } from "../features/playlist-order.js";
 import { ServiceError, isNotFound } from "../services/errors.js";
@@ -47,6 +47,8 @@ export interface SyncInput {
   copies: LinkCopies;
   state: LinkState;
   matches: MatchMemory;
+  /** The length tolerance of matching (seconds); the default when absent. */
+  lengthSlackSeconds?: number;
   now: Date;
   /** Keep the state; called before the first write and after the last. */
   save(state: LinkState): void;
@@ -164,7 +166,7 @@ export type CopyComparison = { since: "last-sync" | "in-common"; copies: CopySid
  * additions are the songs only it has, against what they all have in common.
  * Writes nothing.
  */
-export async function compareCopies(input: Pick<SyncInput, "clients" | "copies" | "state" | "matches">): Promise<CopyComparison> {
+export async function compareCopies(input: Pick<SyncInput, "clients" | "copies" | "state" | "matches" | "lengthSlackSeconds">): Promise<CopyComparison> {
   const read = await readCopies(input);
   if ("conflicts" in read) {
     return { conflicts: read.conflicts };
@@ -229,12 +231,15 @@ async function readCopies(
   return conflicts.length > 0 ? { conflicts } : { copies: copies.filter((copy) => copy !== undefined) };
 }
 
+const slackOf = (input: { lengthSlackSeconds?: number }): MatchOptions =>
+  input.lengthSlackSeconds === undefined ? {} : { lengthSlackSeconds: input.lengthSlackSeconds };
+
 function songsOf(copy: Copy): Track[] {
   return copy.entries.filter((track) => track.other === undefined);
 }
 
 /** The songs every copy has, in the first copy's order. */
-async function commonBase(input: Pick<SyncInput, "clients" | "matches">, copies: readonly ReadCopy[]): Promise<SyncBase> {
+async function commonBase(input: Pick<SyncInput, "clients" | "matches" | "lengthSlackSeconds">, copies: readonly ReadCopy[]): Promise<SyncBase> {
   const [first, ...others] = copies;
   if (first === undefined) {
     return { name: "", songs: [] };
@@ -248,7 +253,7 @@ async function commonBase(input: Pick<SyncInput, "clients" | "matches">, copies:
       return at === -1 ? undefined : open.splice(at, 1)[0]!.id;
     });
     const left = songs.filter((_, index) => found[index] === undefined);
-    const matches = await matchTracks(other.client, left, input.matches);
+    const matches = await matchTracks(other.client, left, input.matches, slackOf(input));
     songs.forEach((_, index) => {
       if (found[index] === undefined) {
         const match = matches.shift();
@@ -311,7 +316,7 @@ async function gatherFacts(
   }
   const matches = new Map<string, SongMatch>();
   for (const copy of copies) {
-    for (const match of await matchTracks(copy.client, wanted.get(copy.service)!, input.matches)) {
+    for (const match of await matchTracks(copy.client, wanted.get(copy.service)!, input.matches, slackOf(input))) {
       matches.set(`${copy.service} ${match.source.id}`, match);
     }
   }

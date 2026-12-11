@@ -14,11 +14,16 @@ import { compareCopies, linkAsSame, resolveConflict, type CopyComparison, type S
 import type { Choice } from "./plan.js";
 import { isLinkEntry, pausedByUndo, runLinks, savingEntries, validateLink, type InvalidLink, type Link, type LinkConnect, type LinksSummary } from "./runner.js";
 
+const slack = (deps: Pick<LinksServiceDeps, "lengthSlackSeconds">): { lengthSlackSeconds?: number } =>
+  deps.lengthSlackSeconds === undefined ? {} : { lengthSlackSeconds: deps.lengthSlackSeconds() };
+
 export interface LinksServiceDeps {
   links: { load(): { links: Link[]; invalid: InvalidLink[] }; save(links: Link[]): void };
   state: { load(id: string): LinkState; save(id: string, state: LinkState): void; remove(id: string): void };
   runs: { append(record: RunRecord, now?: Date): void; read(id?: string, limit?: number): RunRecord[] };
   matches: MatchMemory;
+  /** The length tolerance of matching (seconds), read for each run; the default when absent. */
+  lengthSlackSeconds?: () => number;
   connect: LinkConnect;
   journalRun<T>(label: string, fn: (entry: { id: string }) => Promise<T>, link?: string): Promise<T>;
   /** Run `fn` holding the jobs lock (no managed playlist refresh meanwhile). */
@@ -111,11 +116,11 @@ export function linksService(deps: LinksServiceDeps): LinksService {
       return deps.lock(() => {
         const state = deps.state.load(id);
         return dryRun
-          ? resolveConflict({ clients, copies: link.copies, state, matches: deps.matches, now: now(), choice, dryRun, save: () => {} })
+          ? resolveConflict({ clients, copies: link.copies, state, matches: deps.matches, ...slack(deps), now: now(), choice, dryRun, save: () => {} })
           : deps.journalRun(`Settled ${link.name}`, (entry) => {
               // Undoing the settling pauses the link, as undoing a sync does.
               const save = savingEntries((next) => deps.state.save(id, next), state, entry.id);
-              return resolveConflict({ clients, copies: link.copies, state, matches: deps.matches, now: now(), choice, save });
+              return resolveConflict({ clients, copies: link.copies, state, matches: deps.matches, ...slack(deps), now: now(), choice, save });
             }, link.id);
       });
     },
@@ -124,7 +129,7 @@ export function linksService(deps: LinksServiceDeps): LinksService {
       const link = find(id);
       const clients = await clientsFor(link);
       await deps.lock(async () => {
-        const state = await linkAsSame({ clients, copies: link.copies, state: deps.state.load(id), matches: deps.matches, from, now: now() });
+        const state = await linkAsSame({ clients, copies: link.copies, state: deps.state.load(id), matches: deps.matches, ...slack(deps), from, now: now() });
         deps.state.save(id, state);
       });
       return run(id);
@@ -173,7 +178,7 @@ export function linksService(deps: LinksServiceDeps): LinksService {
     compare: async (id) => {
       const link = find(id);
       const clients = await clientsFor(link);
-      return compareCopies({ clients, copies: link.copies, state: deps.state.load(id), matches: deps.matches });
+      return compareCopies({ clients, copies: link.copies, state: deps.state.load(id), matches: deps.matches, ...slack(deps) });
     },
 
     remove: async (id) => {

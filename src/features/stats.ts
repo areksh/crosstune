@@ -15,7 +15,7 @@
 
 import { shortId, type PlaylistId, type TrackId } from "../services/ids.js";
 import type { Playlist, Track } from "../services/model.js";
-import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
+import { mapWithConcurrency, readsAtOnce } from "./concurrency.js";
 
 /** Where the tracks come from. */
 export type StatsSource =
@@ -113,7 +113,7 @@ export async function collectLibrary(
         client.getFavoriteTracks(),
         client.getUserPlaylists(),
       ]);
-      const lists = await mapWithConcurrency(playlists, DEFAULT_CONCURRENCY, (playlist) =>
+      const lists = await mapWithConcurrency(playlists, readsAtOnce(), (playlist) =>
         client.getPlaylistTracks(playlist.id),
       );
       const seen = new Set<TrackId>();

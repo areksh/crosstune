@@ -85,6 +85,7 @@ import {
 import { type TrackFilter } from "../features/track-filter.js";
 import { neverOf, NO_NEVER, parseFilterInput, type NeverSource, type Parsed } from "./filter-input.js";
 import { isSimilarFrom, NO_DEFAULTS, SettingsFileError, SIMILAR_SOURCES, type Defaults, type SettingsStore, type SimilarFrom } from "../settings/model.js";
+import { ceilingQuality, PREFERENCE_DEFAULTS, type Preferences } from "../settings/preferences.js";
 import type { MusicService } from "../services/service.js";
 import {
   buildBackup,
@@ -291,6 +292,8 @@ export interface ApiDeps {
    * default; without it a `similarFrom` in a request is ignored.
    */
   similarVia?: (service: MusicService, from: SimilarFrom) => MusicService;
+  /** The saved preferences (read again by the caller as it likes); the defaults without it. */
+  preferences?: () => Preferences;
   /** The signed-in user's id on each service (with `accounts`). */
   ownerIds?: ReadonlySet<UserId>;
   nonce: string;
@@ -583,7 +586,11 @@ async function route(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
     return linkRoutes(req, deps.links);
   }
   if (req.path.startsWith(TRANSFER_PREFIX) && deps.accounts !== undefined && deps.matches !== undefined) {
-    const transfer = { hub: deps.accounts.hub, matches: deps.matches };
+    const transfer = {
+      hub: deps.accounts.hub,
+      matches: deps.matches,
+      lengthSlackSeconds: (deps.preferences ?? (() => PREFERENCE_DEFAULTS))().advanced.lengthSlackSeconds,
+    };
     return req.path === TRANSFER_COMMIT
       ? withWriteLock(deps, () => transferRoutes(req, transfer))
       : transferRoutes(req, transfer);
@@ -1089,6 +1096,7 @@ async function upgradeResolve(body: unknown, deps: ApiDeps): Promise<ApiResponse
   const plan = await resolveUpgrades(deps.service, source, {
     allowSignatureMatch,
     removeUnplayable,
+    ceiling: ceilingQuality((deps.preferences ?? (() => PREFERENCE_DEFAULTS))().advanced.upgradeCeiling),
   });
   return { status: 200, body: plan };
 }

@@ -41,6 +41,8 @@ export interface LinksDeps {
   state: { load(id: string): LinkState; save(id: string, state: LinkState): void };
   runs: { append(record: RunRecord, now?: Date): void };
   matches: MatchMemory;
+  /** The length tolerance of matching (seconds), read for each run; the default when absent. */
+  lengthSlackSeconds?: () => number;
   connect: LinkConnect;
   /** `link` is stored on the History entry, so undoing it, however old, pauses that link. */
   journalRun<T>(label: string, fn: (entry: { id: string }) => Promise<T>, link?: string): Promise<T>;
@@ -237,6 +239,7 @@ export async function runLinks(
           copies: link.copies,
           state,
           matches: deps.matches,
+          ...(deps.lengthSlackSeconds !== undefined && { lengthSlackSeconds: deps.lengthSlackSeconds() }),
           now,
           // Kept as it goes: the intended writes are on disk before the first.
           save: (next) => {

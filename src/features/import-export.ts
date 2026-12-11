@@ -38,7 +38,7 @@ import {
   type UserId,
 } from "../services/ids.js";
 import type { Album, Artist, Playlist, Track } from "../services/model.js";
-import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
+import { mapWithConcurrency, readsAtOnce } from "./concurrency.js";
 import { normalise } from "./deduplicate.js";
 import { findAlbumVersions, selectAlbumVersion } from "./playlist-from-albums.js";
 import {
@@ -778,17 +778,17 @@ export async function resolveImport(
   // fetch, while the first-occurrence de-duplication and reporting order are
   // unchanged.
   if (parsed.kind === "tracks") {
-    const resolved = await mapWithConcurrency(parsed.items, DEFAULT_CONCURRENCY, (item) =>
+    const resolved = await mapWithConcurrency(parsed.items, readsAtOnce(), (item) =>
       attempt(trackLabel(item), () => resolveTrack(client, item)),
     );
     for (const { label, match } of resolved) add(label, match);
   } else if (parsed.kind === "albums") {
-    const resolved = await mapWithConcurrency(parsed.items, DEFAULT_CONCURRENCY, (item) =>
+    const resolved = await mapWithConcurrency(parsed.items, readsAtOnce(), (item) =>
       attempt(albumLabel(item), () => resolveAlbum(client, item)),
     );
     for (const { label, match } of resolved) add(label, match);
   } else {
-    const resolved = await mapWithConcurrency(parsed.items, DEFAULT_CONCURRENCY, (item) =>
+    const resolved = await mapWithConcurrency(parsed.items, readsAtOnce(), (item) =>
       attempt(item.name ?? "(unknown)", () => resolveArtist(client, item)),
     );
     for (const { label, match } of resolved) add(label, match);
@@ -1289,7 +1289,7 @@ export async function exportAllPlaylists(
     playlists.map((playlist) => playlist.name),
     extensionFor(format),
   );
-  const trackLists = await mapWithConcurrency(playlists, DEFAULT_CONCURRENCY, (playlist) =>
+  const trackLists = await mapWithConcurrency(playlists, readsAtOnce(), (playlist) =>
     client.getPlaylistTracks(playlist.id),
   );
   return playlists.map((playlist, index) => {

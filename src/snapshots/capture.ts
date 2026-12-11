@@ -9,7 +9,7 @@
 
 import type { SnapshotStore } from "../cli/snapshot-store.js";
 import type { HistoryEntry } from "../features/history.js";
-import { mapWithConcurrency, DEFAULT_CONCURRENCY } from "../features/concurrency.js";
+import { mapWithConcurrency, readsAtOnce } from "../features/concurrency.js";
 import { isOwnPlaylist } from "../features/import-export.js";
 import { labelOf } from "../services/errors.js";
 import type { PlaylistId, UserId } from "../services/ids.js";
@@ -304,7 +304,7 @@ export async function captureService(
     }
   };
 
-  const reads = await mapWithConcurrency(own, DEFAULT_CONCURRENCY, async (playlist) => {
+  const reads = await mapWithConcurrency(own, readsAtOnce(), async (playlist) => {
     try {
       const read = readOfTracks(await client.getPlaylistTracks(playlist.id));
       const counted = playlist.trackCount;

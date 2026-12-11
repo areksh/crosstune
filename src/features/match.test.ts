@@ -86,6 +86,12 @@ describe("matchTracks", () => {
     expect(match.reason).toMatch(reason);
   });
 
+  it("takes its length tolerance from the options", async () => {
+    const eight = tidal([found(5, { duration: 311 })]);
+    expect((await matchTracks(eight, [source()], new MemoryMatches(), { lengthSlackSeconds: 10 }))[0]?.grade).toBe("exact");
+    expect((await matchTracks(eight, [source()], new MemoryMatches(), { lengthSlackSeconds: 5 }))[0]?.grade).toBe("likely");
+  });
+
   it.each([
     ["edition noise", { title: "Roads (2011 Remaster)" }],
     ["a featured credit", { title: "Roads (feat. Someone)" }],

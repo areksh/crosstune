@@ -24,7 +24,7 @@
 import { labelOf } from "../services/errors.js";
 import { parseId, shortId, type PlaylistId, type TrackId } from "../services/ids.js";
 import type { Playlist, Track } from "../services/model.js";
-import { DEFAULT_CONCURRENCY, mapWithConcurrency } from "./concurrency.js";
+import { mapWithConcurrency, readsAtOnce } from "./concurrency.js";
 import { keepApart, artistNameKey } from "./spread.js";
 import { findDuplicateGroups, selectKeeper, toDedupTrack, type DedupTrack } from "./deduplicate.js";
 
@@ -159,7 +159,7 @@ export async function resolveCombine(
   };
   const inputs = await mapWithConcurrency(
     sources,
-    DEFAULT_CONCURRENCY,
+    readsAtOnce(),
     async (source): Promise<CombineInput> =>
       source.type === "favourites"
         ? { label: FAVOURITES_LABEL, tracks: await client.getFavoriteTracks() }

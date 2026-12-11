@@ -84,6 +84,8 @@ export interface StartServerOptions {
   matches?: ApiDeps["matches"];
   /** The settings (see ApiDeps). */
   settings?: ApiDeps["settings"];
+  /** The saved preferences (see ApiDeps). */
+  preferences?: ApiDeps["preferences"];
   /** Notification channels and the test send (see ApiDeps). */
   notify?: ApiDeps["notify"];
   cache?: ApiDeps["cache"];
@@ -241,6 +243,7 @@ async function handle(
         ...(options.links !== undefined && { links: options.links }),
         ...(options.matches !== undefined && { matches: options.matches }),
         ...(options.settings !== undefined && { settings: options.settings }),
+        ...(options.preferences !== undefined && { preferences: options.preferences }),
         ...(options.notify !== undefined && { notify: options.notify }),
         ...(options.cache !== undefined && { cache: options.cache }),
         ...(options.sources !== undefined && { sources: options.sources }),
