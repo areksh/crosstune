@@ -119,13 +119,13 @@ export function readPreferences(raw: unknown): Preferences {
     return result;
   }
   for (const group of PREFERENCE_GROUPS) {
-    const stored = raw[group];
+    const stored = Object.hasOwn(raw, group) ? raw[group] : undefined;
     if (!isRecord(stored)) {
       continue;
     }
     const target: Record<string, unknown> = result[group];
     for (const [field, rule] of Object.entries<Rule>(RULES[group])) {
-      if (rule.valid(stored[field])) {
+      if (Object.hasOwn(stored, field) && rule.valid(stored[field])) {
         target[field] = stored[field];
       }
     }
@@ -159,7 +159,7 @@ export function applyPreferencesChange(current: Preferences, change: unknown): P
     const labels: Record<string, string> = PREFERENCE_LABELS[name];
     const target: Record<string, unknown> = next[name];
     for (const [field, value] of Object.entries(fields)) {
-      const rule = rules[field];
+      const rule = Object.hasOwn(rules, field) ? rules[field] : undefined;
       if (rule === undefined) {
         throw new PreferencesError(`Unknown setting: ${group}.${field}`);
       }

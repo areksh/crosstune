@@ -80,6 +80,15 @@ describe("preferences", () => {
     expect(() => applyPreferencesChange(D, { ui: 3 })).toThrow(PreferencesError);
   });
 
+  it("refuse names that only exist on every object", () => {
+    expect(() => applyPreferencesChange(D, { ui: { constructor: 1 } })).toThrow(new PreferencesError("Unknown setting: ui.constructor"));
+    expect(() => applyPreferencesChange(D, JSON.parse('{"ui":{"__proto__":{"port":1}}}'))).toThrow(
+      new PreferencesError("Unknown setting: ui.__proto__"),
+    );
+    expect(() => applyPreferencesChange(D, { toString: {} })).toThrow(new PreferencesError("Unknown setting: toString"));
+    expect(() => applyPreferencesChange(D, JSON.parse('{"__proto__":{}}'))).toThrow(new PreferencesError("Unknown setting: __proto__"));
+  });
+
   it("keep snapshot times in order, judged on the result", () => {
     expect(() => applyPreferencesChange(D, { kept: { snapshotAllDays: 61 } })).toThrow(
       "Snapshot versions: every version <= one a day <= one a week",
