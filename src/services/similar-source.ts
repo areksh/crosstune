@@ -31,6 +31,7 @@ export const SIMILAR_NAMES_MAX = 50;
 const SEARCHES_AT_ONCE = 4;
 
 const LASTFM_OFF = "Last.fm is off. Turn it on in Settings to take similar artists from it.";
+const LISTENBRAINZ_OFF = "ListenBrainz is off. Turn it on in Settings to take similar artists from it.";
 
 /** `service` with getSimilarArtists answered from `from()`; "service" leaves it as it is. */
 export function withSimilarSource(service: MusicService, from: () => SimilarFrom, sources: SimilarSources): MusicService {
@@ -54,6 +55,10 @@ export function withSimilarSource(service: MusicService, from: () => SimilarFrom
     const source = from();
     if (source === "service" || source === service.name) {
       return service.getSimilarArtists(artistId, limit);
+    }
+    if (source === "listenbrainz") {
+      // Wired in a later task: until then an off source, ending a walk at once.
+      throw new ServiceError(service.name, "not-connected", LISTENBRAINZ_OFF);
     }
     if (source === "lastfm") {
       const lastfm = sources.lastfm();
@@ -82,6 +87,9 @@ export function withSimilarSource(service: MusicService, from: () => SimilarFrom
     const source = from();
     if (source === "service" || source === service.name) {
       return service.capabilities;
+    }
+    if (source === "listenbrainz") {
+      return { ...service.capabilities, similarArtists: { ok: false, reason: LISTENBRAINZ_OFF } };
     }
     if (source === "lastfm") {
       return { ...service.capabilities, similarArtists: sources.lastfm() === undefined ? { ok: false, reason: LASTFM_OFF } : { ok: true } };

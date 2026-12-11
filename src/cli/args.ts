@@ -4,7 +4,7 @@
 
 import type { BackupChange } from "../backup/change.js";
 import { isServiceName, SERVICES, type ServiceName } from "../services/names.js";
-import { isSimilarFrom, MAX_FIT_MINUTES, SIMILAR_SOURCES, type Defaults, type SimilarFrom } from "../settings/model.js";
+import { isSimilarFrom, isSuggestFrom, MAX_FIT_MINUTES, SIMILAR_SOURCES, SUGGEST_SOURCES, type Defaults, type SimilarFrom } from "../settings/model.js";
 import { serviceOf, type PlaylistId } from "../services/ids.js";
 import {
   COMBINE_KEEPS,
@@ -2131,8 +2131,13 @@ function parseDefaultChange(argv: readonly string[]): Partial<Defaults> {
         throw new Error(`settings default similar-from needs one of: ${SIMILAR_SOURCES.join(", ")}`);
       }
       return { similarFrom: value };
+    case "suggest-from":
+      if (!isSuggestFrom(value) || extra.length > 0) {
+        throw new Error(`settings default suggest-from needs one of: ${SUGGEST_SOURCES.join(", ")}`);
+      }
+      return { suggestFrom: value };
     default:
-      throw new Error("settings default needs one of: keep, public, fit, service, similar-from");
+      throw new Error("settings default needs one of: keep, public, fit, service, similar-from, suggest-from");
   }
 }
 

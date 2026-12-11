@@ -37,7 +37,7 @@ async function markUnusable(select: HTMLSelectElement): Promise<void> {
     if (!isSimilarFrom(value) || value === "service") {
       continue;
     }
-    const reason = value === "lastfm" ? (lastfm ? "" : " (off)") : connected.includes(value) ? "" : " (not connected)";
+    const reason = value === "listenbrainz" ? " (off)" : value === "lastfm" ? (lastfm ? "" : " (off)") : connected.includes(value) ? "" : " (not connected)";
     option.text = `${SIMILAR_LABELS[value]}${reason}`;
     option.disabled = reason !== "" && value !== select.value;
   }

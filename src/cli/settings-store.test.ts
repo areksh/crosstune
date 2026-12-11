@@ -164,7 +164,7 @@ describe("fileSettings", () => {
       }
       const { settings } = fileSettings(dir).read();
       expect(settings.never.artists).toEqual(["Drake"]);
-      expect(settings.defaults).toEqual({ keep: ["oldest"], publicPlaylists: false, fitMinutes: 45, service: null, similarFrom: "service" });
+      expect(settings.defaults).toEqual({ keep: ["oldest"], publicPlaylists: false, fitMinutes: 45, service: null, similarFrom: "service", suggestFrom: "lastfm" });
       expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")).defaults.fitMinutes).toBe(45);
     });
     it("writes no defaults key when none are saved, and removes it when they are cleared", () => {

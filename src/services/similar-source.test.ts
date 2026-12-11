@@ -47,6 +47,12 @@ describe("withSimilarSource", () => {
     expect(lastfm.similarArtists).not.toHaveBeenCalled();
   });
 
+  it("listenbrainz is off until it is wired, as an off source is", async () => {
+    const { wrapped } = setup("listenbrainz");
+    await expect(wrapped.getSimilarArtists(seed, 5)).rejects.toThrow("ListenBrainz is off. Turn it on in Settings to take similar artists from it.");
+    expect(wrapped.capabilities.similarArtists.ok).toBe(false);
+  });
+
   it("lastfm finds each similar name here by exact name, and drops names shared by several", async () => {
     const lastfm = lastfmStub();
     lastfm.similarArtists.mockResolvedValue([
