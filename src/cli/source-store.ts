@@ -28,8 +28,6 @@ export interface SectionStore<C> {
   write(config: C | undefined): void;
 }
 
-export type LastfmStore = SectionStore<LastfmConfig>;
-
 export function fileLastfm(dir?: string): SectionStore<LastfmConfig> {
   const section = fileSettings(dir).section("lastfm");
   return {

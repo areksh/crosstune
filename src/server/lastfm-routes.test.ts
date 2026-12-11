@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { LastfmStore } from "../cli/source-store.js";
+import type { SectionStore, SourceRegistry } from "../cli/source-store.js";
 import type { LastfmClient } from "../lastfm/client.js";
 import { SourceError, sourceError } from "../sources/errors.js";
 import type { LastfmConfig } from "../lastfm/settings.js";
-import { lastfmRoutes, type LastfmDeps } from "./lastfm-routes.js";
+import { lastfmRoutes } from "./lastfm-routes.js";
+import type { SourceDeps } from "./source-routes.js";
 import type { ApiRequest } from "./router.js";
 
 const KEY = "0123456789abcdef0123456789abcdef";
@@ -14,10 +15,11 @@ function setup(saved: LastfmConfig | undefined, check: () => Promise<{ username:
   const write = vi.fn((config: LastfmConfig | undefined) => {
     held = config;
   });
-  const store: LastfmStore = { read: () => held, write };
+  const store: SectionStore<LastfmConfig> = { read: () => held, write };
   const client = { check: vi.fn(check) } as unknown as LastfmClient;
   const clearCache = vi.fn();
-  const deps: LastfmDeps = { store, client: () => (held === undefined ? undefined : client), clientFor: () => client, clearCache };
+  const registry = { lastfm: () => (held === undefined ? undefined : client), lastfmFor: () => client, clearCache } as unknown as SourceRegistry;
+  const deps: SourceDeps = { registry, stores: { lastfm: store } as SourceDeps["stores"] };
   const call = (method: string, path: string, body?: unknown) => lastfmRoutes({ method, path, headers: {}, body } as ApiRequest, deps);
   return { write, clearCache, call, client };
 }
@@ -65,13 +67,13 @@ describe("lastfm routes", () => {
     const res = await call("POST", "/api/lastfm/off");
     expect(res?.body).toEqual({ on: false });
     expect(write).toHaveBeenCalledWith(undefined);
-    expect(clearCache).toHaveBeenCalled();
+    expect(clearCache).toHaveBeenCalledWith("lastfm");
   });
 
   it("clears the cache", async () => {
     const { call, clearCache } = setup(undefined, async () => ({ username: "rj", playcount: 1 }));
     expect((await call("POST", "/api/lastfm/clear-cache"))?.status).toBe(200);
-    expect(clearCache).toHaveBeenCalled();
+    expect(clearCache).toHaveBeenCalledWith("lastfm");
   });
 
   it("check when off is 409", async () => {

@@ -26,7 +26,7 @@ function setup(options: { lastfm?: boolean; similar?: (artist: string, title: st
   const service = { name: "qobuz", getPlaylistTracks: vi.fn(async () => held), searchTracks };
   const deps = {
     service,
-    lastfm: options.lastfm === false ? { client: () => undefined } : { client: () => client },
+    sources: { registry: { lastfm: () => (options.lastfm === false ? undefined : client) } },
   } as unknown as ApiDeps;
   const call = (action: string, body: unknown) =>
     suggestSongsRoutes({ method: "POST", path: `/api/suggest-songs/${action}`, headers: {}, body } as ApiRequest, deps);

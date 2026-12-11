@@ -34,8 +34,10 @@ import type { LinksService } from "../sync/service.js";
 import { LINKS_PREFIX, linkRoutes } from "./link-routes.js";
 import { BACKUP_PREFIX, backupRoutes, type BackupDeps } from "./backup-routes.js";
 import { SourceError } from "../sources/errors.js";
-import { LASTFM_PREFIX, lastfmRoutes, type LastfmDeps } from "./lastfm-routes.js";
-import { failed } from "./source-routes.js";
+import { LASTFM_PREFIX, lastfmRoutes } from "./lastfm-routes.js";
+import { LISTENBRAINZ_PREFIX, listenbrainzRoutes } from "./listenbrainz-routes.js";
+import { MUSICBRAINZ_PREFIX, musicbrainzRoutes } from "./musicbrainz-routes.js";
+import { failed, type SourceDeps } from "./source-routes.js";
 import { SUGGEST_PREFIX, suggestSongsRoutes } from "./suggest-songs-routes.js";
 import { NOTIFY_PREFIX, notifyRoutes, type NotifyDeps } from "./notify-routes.js";
 import { SETTINGS_PREFIX, settingsRoutes } from "./settings-routes.js";
@@ -271,8 +273,8 @@ export interface ApiDeps {
   settings?: SettingsStore;
   /** Notification channels (in `settings.json`) and the test send; without it the notify routes answer 404. */
   notify?: NotifyDeps;
-  /** Last.fm (a username and API key in `settings.json`); without it the Last.fm routes answer 404. */
-  lastfm?: LastfmDeps;
+  /** The fact sources (their sections in `settings.json` and their clients); without it their routes answer 404. */
+  sources?: SourceDeps;
   /** The scheduled backup (its settings are in `settings.json`); without it the backup routes answer 404. */
   backup?: BackupDeps;
   /** The versions kept of every list, and restoring one; without it the snapshot routes answer 404. */
@@ -388,7 +390,7 @@ export async function handleApi(
       return { status: 409, body: { error: error.message, kind: "settings-file" } };
     }
     if (error instanceof SourceError) {
-      // Last.fm as a tool's chosen source (similar artists) failing as a whole.
+      // A fact source as a tool's chosen source (similar artists) failing as a whole.
       return failed(error);
     }
     if (error instanceof ServiceError) {
@@ -439,6 +441,8 @@ const FOR_ALL = [
   SETTINGS_PREFIX,
   NOTIFY_PREFIX,
   LASTFM_PREFIX,
+  LISTENBRAINZ_PREFIX,
+  MUSICBRAINZ_PREFIX,
   BACKUP_PREFIX,
   // A list names its own service.
   SNAPSHOTS_PREFIX,
@@ -518,10 +522,18 @@ async function route(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
   if ((req.path === NOTIFY_PREFIX || req.path.startsWith(`${NOTIFY_PREFIX}/`)) && deps.notify !== undefined) {
     return notifyRoutes(req, deps.notify);
   }
-  if ((req.path === LASTFM_PREFIX || req.path.startsWith(`${LASTFM_PREFIX}/`)) && deps.lastfm !== undefined) {
-    const answer = await lastfmRoutes(req, deps.lastfm);
-    if (answer !== undefined) {
-      return answer;
+  if (deps.sources !== undefined) {
+    for (const [prefix, routes] of [
+      [LASTFM_PREFIX, lastfmRoutes],
+      [LISTENBRAINZ_PREFIX, listenbrainzRoutes],
+      [MUSICBRAINZ_PREFIX, musicbrainzRoutes],
+    ] as const) {
+      if (req.path === prefix || req.path.startsWith(`${prefix}/`)) {
+        const answer = await routes(req, deps.sources);
+        if (answer !== undefined) {
+          return answer;
+        }
+      }
     }
   }
   if (req.path.startsWith(SUGGEST_PREFIX)) {

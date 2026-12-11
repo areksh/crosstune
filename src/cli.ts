@@ -527,7 +527,8 @@ import { fileLinkStateStore, fileLinkStore } from "./cli/link-store.js";
 import { fileMatches } from "./cli/match-store.js";
 import { needsDefaults, takesDefaultFlags, usedLine, withDefaultFlags } from "./cli/default-flags.js";
 import { fileSettings } from "./cli/settings-store.js";
-import { fileLastfm, processSources } from "./cli/source-store.js";
+import { similarClient } from "./cli/similar-choice.js";
+import { fileLastfm, fileListenbrainz, fileMusicbrainz, processSources } from "./cli/source-store.js";
 import { checkLastfm, publicLastfm } from "./lastfm/settings.js";
 import { fileNotify, fileNotifyState } from "./cli/notify-store.js";
 import { TEST_MESSAGE } from "./notify/message.js";
@@ -1095,7 +1096,7 @@ function openConnections(journal: Journal): Connections {
   const layers = similarLayers({
     connected: () => hub.connected(),
     savedFrom: readableSimilarFrom(() => fileSettings().read().settings.defaults.similarFrom, (message) => logger.warn(message)),
-    lastfm: () => lastfmOfProcess()(),
+    factSource: (name) => processSources().similarArtists(name),
     matches,
   });
   const accounts = new Accounts({
@@ -1207,8 +1208,6 @@ async function startUi(
   options: { port?: number } = {},
   links?: LinksService,
 ): Promise<RunningServer> {
-  const lastfmStore = fileLastfm();
-  const lastfmClient = lastfmOfProcess();
   return startServer({
     similarVia: chooseSimilar,
     ...(links !== undefined && { links }),
@@ -1221,7 +1220,10 @@ async function startUi(
       newId: () => randomBytes(4).toString("hex"),
       test: (channels) => send(channels, TEST_MESSAGE, realSendDeps()),
     },
-    lastfm: { store: lastfmStore, client: lastfmClient, clientFor: (config) => processSources().lastfmFor(config), clearCache: () => processSources().clearCache("lastfm") },
+    sources: {
+      registry: processSources(),
+      stores: { lastfm: fileLastfm(), listenbrainz: fileListenbrainz(), musicbrainz: fileMusicbrainz() },
+    },
     backup: backupApi(jobs.connect),
     snapshots: snapshotsApi(jobs.connect, hub),
     // One run at a time; the port is the server's own while a sign-in holds it.
@@ -2812,12 +2814,7 @@ function planSimilarArtists(
   }
 
   return async (signedIn: MusicService): Promise<void> => {
-    if (from === "lastfm" && lastfmOfProcess()() === undefined) {
-      throw new Error(
-        `Last.fm is off. Turn it on with: crosstune settings lastfm <username> <api-key>${parsed.similarFrom === undefined ? ", or pass --similar-from service for this run (the saved default is Last.fm)" : ""}`,
-      );
-    }
-    const client = from === "lastfm" ? withSimilarSource(signedIn, () => from, { donors: () => [signedIn], lastfm: () => lastfmOfProcess()() }) : signedIn;
+    const client = similarClient(signedIn, from, parsed.similarFrom !== undefined, (name) => processSources().similarArtists(name));
     if (estimate.large) {
       logger.warn(`large run: ${describeEstimate(estimate)}`);
     }

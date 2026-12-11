@@ -536,7 +536,7 @@ describe("walkSimilarArtists", () => {
 
     it("when Last.fm is off", async () => {
       const client = stubClient({ similar: {} });
-      const viaLastfm = withSimilarSource(client as unknown as MusicService, () => "lastfm", { donors: () => [], lastfm: () => undefined });
+      const viaLastfm = withSimilarSource(client as unknown as MusicService, () => "lastfm", { donors: () => [], factSource: () => undefined });
       await expect(
         walkSimilarArtists(viaLastfm, { seeds: [artist(1), artist(2)], similarPerArtist: 1, depth: 1 }),
       ).rejects.toThrow(/Last.fm is off/);

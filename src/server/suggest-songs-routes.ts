@@ -74,7 +74,7 @@ export async function suggestSongsRoutes(req: ApiRequest, deps: ApiDeps): Promis
   if (req.method !== "POST") return undefined;
   const action = req.path.slice(SUGGEST_PREFIX.length);
   if (action !== "seeds" && action !== "ask" && action !== "find") return undefined;
-  const client = deps.lastfm?.client();
+  const client = deps.sources?.registry.lastfm();
   if (client === undefined) return fail(409, "Last.fm is off. Turn it on in Settings.", "lastfm-off");
   const service = deps.service as MusicService;
   const body = req.body;
