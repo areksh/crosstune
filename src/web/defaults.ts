@@ -9,7 +9,18 @@
  * (its `change` event) is left alone from then on.
  */
 
-import { CREATED_PUBLIC_FIELD, fieldValues, FIT_FIELDS, fitOptions, KEEP_FIELDS, mayFill, PUBLIC_FIELDS } from "../ui/defaults.js";
+import {
+  CREATED_PUBLIC_FIELD,
+  fieldValues,
+  FIT_FIELDS,
+  fitOptions,
+  KEEP_FIELDS,
+  mayFill,
+  PUBLIC_FIELDS,
+  RELEASES_INCLUDE_FIELDS,
+  RELEASES_SINCE_FIELD,
+  VALUE_FIELDS,
+} from "../ui/defaults.js";
 import { onSettingsLoaded, settings } from "./never.js";
 
 type Field = HTMLInputElement | HTMLSelectElement;
@@ -18,7 +29,16 @@ type Field = HTMLInputElement | HTMLSelectElement;
 const initial = new Map<Field, string | boolean>();
 
 function fields(): Field[] {
-  return [...PUBLIC_FIELDS, ...FIT_FIELDS, KEEP_FIELDS.first, KEEP_FIELDS.then].flatMap((id) => {
+  const ids = [
+    ...PUBLIC_FIELDS,
+    ...FIT_FIELDS,
+    KEEP_FIELDS.first,
+    KEEP_FIELDS.then,
+    ...Object.values(VALUE_FIELDS),
+    RELEASES_SINCE_FIELD,
+    ...Object.values(RELEASES_INCLUDE_FIELDS),
+  ];
+  return ids.flatMap((id) => {
     const node = document.getElementById(id);
     return node instanceof HTMLInputElement || node instanceof HTMLSelectElement ? [node] : [];
   });
@@ -57,14 +77,21 @@ export function applyDefaults(): void {
       fit.append(added);
     }
   }
-  const { checked, values } = fieldValues(defaults);
+  const { checked, values, choices } = fieldValues(defaults);
   for (const node of fields()) {
     if (!mayFill(node.id, node.dataset["touched"] === "1")) {
       continue;
     }
     const start = initial.get(node);
-    if (node instanceof HTMLInputElement) {
-      node.checked = checked[node.id] === true ? true : start === true;
+    if (node instanceof HTMLInputElement && node.type === "checkbox") {
+      // A tick the saved kinds decide (ticked or not), else the public default's, else as served.
+      node.checked = choices[node.id] ?? (checked[node.id] === true ? true : start === true);
+    } else if (node instanceof HTMLInputElement) {
+      // A number or a date: the saved default, or what it held when served.
+      const next = values[node.id] ?? start;
+      if (typeof next === "string") {
+        node.value = next;
+      }
     } else {
       const wanted = values[node.id];
       // A strategy a later version dropped is not an option: the select stays as it is.

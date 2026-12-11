@@ -10,7 +10,10 @@
 import type { KeepStrategy } from "../../features/deduplicate.js";
 import { SERVICE_LABELS, type ServiceName } from "../../services/names.js";
 import { fieldValues, fitOptions, forgetOnDefaultChange, KEEP_FIELDS, FIT_FIELDS, keepToSave } from "../../ui/defaults.js";
+import { defaultsChange } from "../../ui/preferences-form.js";
+import { SEED_CAPS } from "../../features/tool-limits.js";
 import type { Defaults, Settings } from "../../settings/model.js";
+import { RELEASE_TYPES, type ReleaseType } from "../../services/releases.js";
 import { el, showError } from "../dom.js";
 import { onSettingsLoaded, saveSettings, settings } from "../never.js";
 import { isSuggestFrom, SUGGEST_SOURCES } from "../../settings/model.js";
@@ -82,6 +85,27 @@ function fillFrom(loaded: Settings): void {
   const suggest = select("defaults-suggest-from");
   suggest.replaceChildren(...SUGGEST_SOURCES.map((value) => new Option(SOURCE_LABELS[value], value)));
   suggest.value = defaults.suggestFrom;
+  const seeds = select("defaults-suggest-seeds");
+  seeds.replaceChildren(new Option(NOT_SAVED, ""), ...SEED_CAPS.map((cap) => new Option(cap === "all" ? "all songs" : `${cap} songs`, String(cap))));
+  seeds.value = defaults.suggestSeeds === null ? "" : String(defaults.suggestSeeds);
+  for (const [id, saved] of NUMBER_FIELDS) {
+    el<HTMLInputElement>(id).value = defaults[saved] === null ? "" : String(defaults[saved]);
+  }
+  for (const box of includeBoxes()) {
+    box.checked = defaults.newReleasesInclude?.includes(box.value as ReleaseType) ?? false;
+  }
+}
+
+const NUMBER_FIELDS = [
+  ["defaults-tracks-per-artist", "tracksPerArtist"],
+  ["defaults-suggest-count", "suggestCount"],
+  ["defaults-releases-days", "newReleasesDays"],
+  ["defaults-discovery-artists", "discoveryArtists"],
+  ["defaults-discovery-tracks", "discoveryTracksPerArtist"],
+] as const;
+
+function includeBoxes(): HTMLInputElement[] {
+  return RELEASE_TYPES.map((kind) => el<HTMLInputElement>(`defaults-include-${kind}`));
 }
 
 function show(): void {
@@ -116,6 +140,15 @@ async function onSave(): Promise<void> {
         // Left out when the select holds none: a save never overwrites the saved source with a made-up one.
         ...(similar !== undefined && { similarFrom: similar }),
         ...(suggest !== undefined && { suggestFrom: suggest }),
+        ...defaultsChange({
+          tracksPerArtist: el<HTMLInputElement>("defaults-tracks-per-artist").value,
+          suggestCount: el<HTMLInputElement>("defaults-suggest-count").value,
+          suggestSeeds: select("defaults-suggest-seeds").value,
+          newReleasesDays: el<HTMLInputElement>("defaults-releases-days").value,
+          discoveryArtists: el<HTMLInputElement>("defaults-discovery-artists").value,
+          discoveryTracksPerArtist: el<HTMLInputElement>("defaults-discovery-tracks").value,
+          include: includeBoxes().filter((box) => box.checked).map((box) => box.value),
+        }),
       },
     });
     // A new default service opens the next load there, not on the service this browser remembers.

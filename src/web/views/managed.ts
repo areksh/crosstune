@@ -32,6 +32,9 @@ import { readTerms } from "../tracks.js";
 import { isViewShown } from "../route-state.js";
 import { drawThisWeek, jobCardId, showThisWeek } from "./this-week.js";
 import { settings } from "../never.js";
+import { DEFAULT_SETTINGS } from "../../settings/model.js";
+import { discoverySizes } from "../../ui/defaults.js";
+import { scheduleFill } from "../../ui/preferences-form.js";
 import { managedNeverLabel } from "../../ui/never-offer.js";
 import { advancedPlace, advancedText, joinRules, splitRules, type FlatRules } from "../../ui/smart-form.js";
 
@@ -511,6 +514,27 @@ function minutes(seconds: number | undefined): string {
   return seconds === undefined ? "" : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+/** Whether a new job's time and weekday fields hold the saved schedule (so they are what is sent). */
+let scheduleFilled = false;
+
+let opened = 0;
+
+async function fillNewSchedule(): Promise<void> {
+  const mine = ++opened;
+  try {
+    const saved = await api<{ values: { schedule: { jobAt: string; jobWeekday: number } } }>("GET", "/api/preferences", undefined, "all");
+    const fill = scheduleFill(saved.values.schedule);
+    // Only into the form it was asked for, still open and still a new job's.
+    if (fill !== undefined && mine === opened && editing === undefined && !el("managed-form-panel").hidden) {
+      setValue("managed-at", fill.at);
+      setValue("managed-weekday", fill.weekday);
+      scheduleFilled = true;
+    }
+  } catch {
+    // The fields stay empty and the server's saved schedule applies.
+  }
+}
+
 function openForm(job: Job | undefined): void {
   if (saving) {
     return;
@@ -592,8 +616,10 @@ function openForm(job: Job | undefined): void {
 
   // Discovery.
   const discovery = source?.type === "discovery" ? source : undefined;
-  setValue("managed-discovery-artists", String(discovery?.artistsPerRotation ?? 10));
-  setValue("managed-discovery-tracks", String(discovery?.tracksPerArtist ?? 3));
+  // A new form opens with the saved sizes; an existing job keeps its own.
+  const sizes = discoverySizes((settings() ?? DEFAULT_SETTINGS).defaults);
+  setValue("managed-discovery-artists", String(discovery?.artistsPerRotation ?? sizes.artists));
+  setValue("managed-discovery-tracks", String(discovery?.tracksPerArtist ?? sizes.tracks));
   setValue("managed-discovery-rotation", discovery?.rotation ?? "week");
   setValue("managed-discovery-avoid", String(discovery?.avoidRepeatsFor ?? 8));
   setChecked("managed-discovery-skip-favourites", discovery?.skipFavouriteTracks ?? true);
@@ -635,10 +661,18 @@ function openForm(job: Job | undefined): void {
   setValue("managed-tidy-dedupe-cadence", tidy.dedupe?.cadence ?? "every-pass");
   setValue("managed-tidy-dedupe-mode", tidy.dedupe?.mode ?? "apply");
 
-  const schedule = job?.schedule ?? { every: "day", at: "06:00" };
-  setValue("managed-every", schedule.every);
-  setValue("managed-weekday", String(schedule.every === "week" ? schedule.weekday : 1));
-  setValue("managed-at", schedule.every === "hour" ? "06:00" : schedule.at);
+  if (job === undefined) {
+    // A new job takes the saved schedule; until it is read the form sends no time or weekday, so the server applies it.
+    setValue("managed-every", "day");
+    setValue("managed-at", "");
+    scheduleFilled = false;
+    void fillNewSchedule();
+  } else {
+    const schedule = job.schedule;
+    setValue("managed-every", schedule.every);
+    setValue("managed-weekday", String(schedule.every === "week" ? schedule.weekday : 1));
+    setValue("managed-at", schedule.every === "hour" ? "06:00" : schedule.at);
+  }
   showForm(job === undefined ? "Manage a playlist" : `Edit "${job.name}"`);
 }
 
@@ -1010,13 +1044,15 @@ async function readForm(): Promise<Record<string, unknown>> {
     throw new Error("Choose a source, a tidy-up, or both.");
   }
   const every = el<HTMLSelectElement>("managed-every").value;
-  const at = el<HTMLInputElement>("managed-at").value || "06:00";
+  const sent = editing !== undefined || scheduleFilled;
+  const at = el<HTMLInputElement>("managed-at").value;
+  const timed = sent && at !== "" ? { at } : {};
   const schedule =
     every === "hour"
       ? { every }
       : every === "week"
-        ? { every, weekday: Number(el<HTMLSelectElement>("managed-weekday").value), at }
-        : { every, at };
+        ? { every, ...(sent && { weekday: Number(el<HTMLSelectElement>("managed-weekday").value) }), ...timed }
+        : { every, ...timed };
   const shape = {
     ...(kind === "new-releases" && { maxReleases: optionalNumber("managed-max-releases") }),
     maxTracks: optionalNumber("managed-max-tracks"),

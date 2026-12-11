@@ -4274,3 +4274,29 @@ ul.result .is-failed {
   margin: 0;
 }
 #cache-max { max-width: 10em; }
+
+.pref-fields {
+  display: grid;
+  grid-template-columns: max-content minmax(8em, 14em) 1fr;
+  gap: 6px 12px;
+  align-items: center;
+  margin: 8px 0 12px;
+}
+.pref-fields .hint {
+  margin: 0;
+}
+.pref-fields input[type="text"],
+.pref-fields input[type="time"],
+.pref-fields select {
+  width: 100%;
+}
+.advanced-settings {
+  margin-top: 24px;
+}
+.advanced-settings > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.filter-grid .field-inline input[type="text"] {
+  max-width: 8em;
+}

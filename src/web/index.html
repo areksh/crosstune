@@ -2564,6 +2564,19 @@
           <h2 class="settings-head">Accounts</h2>
           <p id="accounts-error" class="error" hidden></p>
           <div id="accounts-list" class="accounts-list"></div>
+          <h2 class="settings-head">Web UI</h2>
+          <p class="hint">
+            The port the page is served on and whether starting crosstune opens the
+            browser. A port you save applies the next time crosstune starts.
+          </p>
+          <p id="pref-ui-error" class="error" hidden></p>
+          <div id="pref-ui-fields" class="pref-fields"></div>
+          <p id="pref-ui-note" class="hint" hidden></p>
+          <div class="actions">
+            <button id="pref-ui-save" type="button">Save</button>
+            <button id="pref-ui-reset" type="button" class="secondary">Reset to defaults</button>
+          </div>
+          <p id="pref-ui-result" class="result" role="status" hidden></p>
           <h2 class="settings-head">Artwork</h2>
           <label
             class="checkbox artwork-toggle"
@@ -2610,7 +2623,39 @@
               <span>Similar songs from</span>
               <select id="defaults-suggest-from"></select>
             </label>
+            <label class="field field-inline">
+              <span>Songs per artist (playlist from artists)</span>
+              <input id="defaults-tracks-per-artist" type="text" inputmode="numeric" autocomplete="off" placeholder="not saved" />
+            </label>
+            <label class="field field-inline">
+              <span>Songs to suggest</span>
+              <input id="defaults-suggest-count" type="text" inputmode="numeric" autocomplete="off" placeholder="not saved" />
+            </label>
+            <label class="field field-inline">
+              <span>Suggest from up to</span>
+              <select id="defaults-suggest-seeds"></select>
+            </label>
+            <label class="field field-inline">
+              <span>New releases: days back</span>
+              <input id="defaults-releases-days" type="text" inputmode="numeric" autocomplete="off" placeholder="not saved" />
+            </label>
+            <label class="field field-inline">
+              <span>New discovery: artists a rotation</span>
+              <input id="defaults-discovery-artists" type="text" inputmode="numeric" autocomplete="off" placeholder="not saved" />
+            </label>
+            <label class="field field-inline">
+              <span>New discovery: songs per artist</span>
+              <input id="defaults-discovery-tracks" type="text" inputmode="numeric" autocomplete="off" placeholder="not saved" />
+            </label>
           </div>
+          <fieldset class="choice-group choice-row">
+            <legend>New releases include (none ticked: not saved)</legend>
+            <label class="checkbox"><input id="defaults-include-album" type="checkbox" value="album" /> Albums</label>
+            <label class="checkbox"><input id="defaults-include-ep-single" type="checkbox" value="ep-single" /> EPs and singles</label>
+            <label class="checkbox"><input id="defaults-include-live" type="checkbox" value="live" /> Live</label>
+            <label class="checkbox"><input id="defaults-include-compilation" type="checkbox" value="compilation" /> Compilations</label>
+            <label class="checkbox"><input id="defaults-include-other" type="checkbox" value="other" /> Other</label>
+          </fieldset>
           <label class="checkbox">
             <input id="defaults-public" type="checkbox" />
             Make new playlists public
@@ -2709,6 +2754,19 @@
           <fieldset id="notify-events" class="choice-group">
             <legend>Tell me when</legend>
           </fieldset>
+          <h3 class="settings-head">Schedules</h3>
+          <p class="hint">
+            When scheduled playlists take their turn by default (a playlist's own time
+            stays), when the weekly summary is sent, and when a standing problem is
+            repeated or a sign-in warned about.
+          </p>
+          <p id="pref-schedule-error" class="error" hidden></p>
+          <div id="pref-schedule-fields" class="pref-fields"></div>
+          <div class="actions">
+            <button id="pref-schedule-save" type="button">Save</button>
+            <button id="pref-schedule-reset" type="button" class="secondary">Reset to defaults</button>
+          </div>
+          <p id="pref-schedule-result" class="result" role="status" hidden></p>
           <h2 class="settings-head">Sources</h2>
           <h3 class="settings-head">Last.fm</h3>
           <p class="hint">
@@ -2888,6 +2946,18 @@
             <button id="cache-clear" type="button" class="secondary danger-text">Clear cache</button>
           </div>
           <p id="cache-result" class="result" role="status" hidden></p>
+          <h3 class="settings-head">What is kept</h3>
+          <p class="hint">
+            How long snapshot versions of your playlists and the run log are kept
+            before they are removed. Keeping less asks first.
+          </p>
+          <p id="pref-kept-error" class="error" hidden></p>
+          <div id="pref-kept-fields" class="pref-fields"></div>
+          <div class="actions">
+            <button id="pref-kept-save" type="button">Save</button>
+            <button id="pref-kept-reset" type="button" class="secondary">Reset to defaults</button>
+          </div>
+          <p id="pref-kept-result" class="result" role="status" hidden></p>
           <h2 class="settings-head">Check everything</h2>
           <p class="hint">
             Looks at what crosstune needs in order to keep working by itself:
@@ -2903,6 +2973,21 @@
             <ul id="doctor-skipped-list" class="doctor-list"></ul>
           </details>
           <p id="doctor-error" class="error" role="alert" hidden></p>
+          <details class="advanced-settings">
+            <summary>Advanced</summary>
+            <p class="hint">
+              The best quality Upgrade looks for, how far apart two lengths may be for
+              the same song, and how many reads run at once. The defaults suit most
+              people.
+            </p>
+          <p id="pref-advanced-error" class="error" hidden></p>
+          <div id="pref-advanced-fields" class="pref-fields"></div>
+          <div class="actions">
+            <button id="pref-advanced-save" type="button">Save</button>
+            <button id="pref-advanced-reset" type="button" class="secondary">Reset to defaults</button>
+          </div>
+          <p id="pref-advanced-result" class="result" role="status" hidden></p>
+          </details>
         </section>
 
         <section id="view-history" class="view" hidden>
