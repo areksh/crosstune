@@ -2,8 +2,8 @@
  * The "Similar artists from" select (Settings > Defaults, and the Similar
  * artists form): where similar artists come from. The options and the chosen
  * value are set at once, so a Save or a Find pressed straight away reads what
- * was saved; only then, once the page knows whether Last.fm is on, a source
- * that cannot be used is marked and disabled, and again whenever Last.fm is
+ * was saved; only then, once the page knows whether Last.fm and ListenBrainz are on, a source
+ * that cannot be used is marked and disabled, and again whenever a source is
  * turned on or off in Settings. The one chosen (or saved) stays choosable, so
  * showing it never changes it.
  */
@@ -11,7 +11,8 @@
 import { isSimilarFrom, SIMILAR_LABELS, SIMILAR_SOURCES, type SimilarFrom } from "../../settings/model.js";
 import type { ServiceName } from "../../services/names.js";
 import { connectedServices } from "../service.js";
-import { LASTFM_CHANGED, lastfmOn } from "./lastfm-settings.js";
+import { similarMark, similarOptionText } from "../../ui/sources.js";
+import { SOURCES_CHANGED, sourceOn } from "./source-settings.js";
 
 /** Every select filled so far: marked again when Last.fm is turned on or off. */
 const filled = new Set<HTMLSelectElement>();
@@ -23,22 +24,22 @@ export function fillSimilarFrom(select: HTMLSelectElement, chosen: SimilarFrom):
   );
   select.value = chosen;
   if (filled.size === 0) {
-    window.addEventListener(LASTFM_CHANGED, () => filled.forEach((one) => void markUnusable(one)));
+    window.addEventListener(SOURCES_CHANGED, () => filled.forEach((one) => void markUnusable(one)));
   }
   filled.add(select);
   void markUnusable(select);
 }
 
 async function markUnusable(select: HTMLSelectElement): Promise<void> {
-  const lastfm = await lastfmOn();
+  const on = { lastfm: await sourceOn("lastfm"), listenbrainz: await sourceOn("listenbrainz") };
   const connected: readonly ServiceName[] = connectedServices();
   for (const option of select.options) {
     const value = option.value;
     if (!isSimilarFrom(value) || value === "service") {
       continue;
     }
-    const reason = value === "listenbrainz" ? " (off)" : value === "lastfm" ? (lastfm ? "" : " (off)") : connected.includes(value) ? "" : " (not connected)";
-    option.text = `${SIMILAR_LABELS[value]}${reason}`;
+    const reason = similarMark(value, on, connected);
+    option.text = similarOptionText(value, reason);
     option.disabled = reason !== "" && value !== select.value;
   }
 }

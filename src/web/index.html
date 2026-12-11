@@ -1553,11 +1553,16 @@
           <header class="view-header">
             <div class="view-title">
               <h1>Suggest songs</h1>
-              <p class="lede">Songs like the ones in this playlist, from Last.fm. Nothing is added until you choose.</p>
+              <p class="lede">Songs like the ones in this playlist, from Last.fm or ListenBrainz. Nothing is added until you choose.</p>
             </div>
           </header>
 
-          <p id="suggest-off" class="hint" hidden>Turn on Last.fm in <a href="#/settings">Settings</a> to get suggestions.</p>
+          <label class="field field-inline">
+            <span>Similar songs from</span>
+            <select id="suggest-from"></select>
+          </label>
+
+          <p id="suggest-off" class="hint" hidden>Turn on <span id="suggest-off-name">Last.fm</span> in <a href="#/settings">Settings</a> to get suggestions.</p>
 
           <section id="suggest-form" class="panel" hidden>
             <div class="split-controls">
@@ -2634,7 +2639,8 @@
           <fieldset id="notify-events" class="choice-group">
             <legend>Tell me when</legend>
           </fieldset>
-          <h2 class="settings-head">Last.fm</h2>
+          <h2 class="settings-head">Sources</h2>
+          <h3 class="settings-head">Last.fm</h3>
           <p class="hint">
             crosstune reads Last.fm's similar songs and artists. It writes
             nothing there. Song and artist names are sent to
@@ -2668,6 +2674,56 @@
             </div>
           </div>
           <p id="lastfm-result" class="result" role="status" hidden></p>
+          <h3 class="settings-head">ListenBrainz</h3>
+          <p class="hint">
+            crosstune reads ListenBrainz's similar songs and artists. It writes
+            nothing there. Song and artist names (and MusicBrainz ids) are sent
+            to ListenBrainz and MusicBrainz only while this is on.
+          </p>
+          <p id="listenbrainz-error" class="error" hidden></p>
+          <div id="listenbrainz-off">
+            <div class="filter-grid">
+              <label class="field">
+                <span>User token (optional)</span>
+                <input id="listenbrainz-token" type="password" autocomplete="off" spellcheck="false" />
+              </label>
+            </div>
+            <p class="hint">
+              Without a token, songs and artists are looked up on MusicBrainz, one a second. A token from
+              <a href="https://listenbrainz.org/settings/" rel="noreferrer" target="_blank">listenbrainz.org/settings</a>
+              makes song lookups faster.
+            </p>
+            <div class="actions">
+              <button id="listenbrainz-save" type="button">Turn on</button>
+            </div>
+          </div>
+          <div id="listenbrainz-on" hidden>
+            <p id="listenbrainz-state" class="hint"></p>
+            <div class="actions">
+              <button id="listenbrainz-check" type="button" class="secondary">Check</button>
+              <button id="listenbrainz-clear" type="button" class="secondary">Clear ListenBrainz cache</button>
+              <button id="listenbrainz-turn-off" type="button" class="secondary">Turn off</button>
+            </div>
+          </div>
+          <p id="listenbrainz-result" class="result" role="status" hidden></p>
+          <h3 class="settings-head">MusicBrainz</h3>
+          <p class="hint">
+            Read by features that need catalogue facts. ListenBrainz looks names up here whether or not this is on.
+          </p>
+          <p id="musicbrainz-error" class="error" hidden></p>
+          <div id="musicbrainz-off">
+            <div class="actions">
+              <button id="musicbrainz-save" type="button">Turn on</button>
+            </div>
+          </div>
+          <div id="musicbrainz-on" hidden>
+            <div class="actions">
+              <button id="musicbrainz-check" type="button" class="secondary">Check</button>
+              <button id="musicbrainz-clear" type="button" class="secondary">Clear MusicBrainz cache</button>
+              <button id="musicbrainz-turn-off" type="button" class="secondary">Turn off</button>
+            </div>
+          </div>
+          <p id="musicbrainz-result" class="result" role="status" hidden></p>
           <h2 class="settings-head">Your data</h2>
           <p class="hint">
             <a href="#/import-export">Import, export or back up everything</a>.

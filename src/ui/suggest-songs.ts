@@ -27,9 +27,10 @@ export function firstRunEstimate(uncached: number, count: number, perSecond: num
   return `about ${Math.round(seconds / 60)} minutes`;
 }
 
-export function progressLine(phase: "ask" | "find", done: number, total: number, service: string): string {
+/** `source` is the chosen source's name ("Last.fm", "ListenBrainz"). */
+export function progressLine(phase: "ask" | "find", done: number, total: number, service: string, source: string): string {
   return phase === "ask"
-    ? `Asking Last.fm about your songs: ${done} / ${total}`
+    ? `Asking ${source} about your songs: ${done} / ${total}`
     : `Looking for the songs on ${service}: ${done} / ${total}`;
 }
 
@@ -39,8 +40,8 @@ export function initialTicks(suggestions: readonly { grade: "exact" | "likely" }
 }
 
 /** "Asked about 25 songs; Last.fm knew 20; 3 not found on TIDAL." */
-export function countsLine(asked: number, known: number, missing: number, service: string): string {
-  return `Asked about ${asked} song${asked === 1 ? "" : "s"}; Last.fm knew ${known}; ${missing} not found on ${service}.`;
+export function countsLine(asked: number, known: number, missing: number, service: string, source: string): string {
+  return `Asked about ${asked} song${asked === 1 ? "" : "s"}; ${source} knew ${known}; ${missing} not found on ${service}.`;
 }
 
 /** What `find` has so far in a run. */

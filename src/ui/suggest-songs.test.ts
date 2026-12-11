@@ -35,8 +35,9 @@ describe("suggest songs on the page", () => {
   });
 
   it("words the progress", () => {
-    expect(progressLine("ask", 140, 500, "TIDAL")).toBe("Asking Last.fm about your songs: 140 / 500");
-    expect(progressLine("find", 3, 25, "TIDAL")).toBe("Looking for the songs on TIDAL: 3 / 25");
+    expect(progressLine("ask", 140, 500, "TIDAL", "Last.fm")).toBe("Asking Last.fm about your songs: 140 / 500");
+    expect(progressLine("ask", 1, 5, "TIDAL", "ListenBrainz")).toBe("Asking ListenBrainz about your songs: 1 / 5");
+    expect(progressLine("find", 3, 25, "TIDAL", "Last.fm")).toBe("Looking for the songs on TIDAL: 3 / 25");
   });
 
   it("ticks exact suggestions and not likely ones", () => {
@@ -44,8 +45,8 @@ describe("suggest songs on the page", () => {
   });
 
   it("words the counts, also when Last.fm knew none", () => {
-    expect(countsLine(25, 20, 3, "TIDAL")).toBe("Asked about 25 songs; Last.fm knew 20; 3 not found on TIDAL.");
-    expect(countsLine(1, 0, 0, "Qobuz")).toBe("Asked about 1 song; Last.fm knew 0; 0 not found on Qobuz.");
+    expect(countsLine(25, 20, 3, "TIDAL", "Last.fm")).toBe("Asked about 25 songs; Last.fm knew 20; 3 not found on TIDAL.");
+    expect(countsLine(1, 0, 0, "Qobuz", "ListenBrainz")).toBe("Asked about 1 song; ListenBrainz knew 0; 0 not found on Qobuz.");
   });
 
   it("asks for what is still wanted, a batch at a time, passing next and the ids shown", () => {

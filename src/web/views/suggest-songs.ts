@@ -1,13 +1,14 @@
 /**
- * Suggest songs view: songs like the ones in a playlist, from Last.fm.
+ * Suggest songs view: songs like the ones in a playlist, from Last.fm or ListenBrainz.
  *
  * The page drives a run in batches so it can show progress and be stopped:
- * `seeds` chooses the songs to ask about, `ask` warms Last.fm's answers 25 at
+ * `seeds` chooses the songs to ask about, `ask` warms the source's answers 25 at
  * a time, `find` ranks them and looks for the next few on the service. Only
  * the seeds whose ask batch succeeded are passed to find, so a run cut short
  * (Stop, or a failed batch) ranks from what has come back. The list is
  * ticked and added with the ordinary commit. The source is the route's (the
- * tool is hosted) and every request goes to the playlist's own service. DOM
+ * tool is hosted) and every request goes to the playlist's own service. The
+ * source chosen when a run starts is sent on every call of it. DOM
  * glue; what a run sends next and how it is worded is in src/ui/suggest-songs.ts.
  */
 
@@ -41,7 +42,11 @@ import { coverSlot } from "../artwork.js";
 import { el, showError } from "../dom.js";
 import { VIEW_SHOWN } from "../route-state.js";
 import { choiceList } from "../song-choice.js";
-import { lastfmOn } from "./lastfm-settings.js";
+import { isSuggestFrom, type SuggestFrom } from "../../settings/model.js";
+import { SOURCE_LABELS } from "../../sources/names.js";
+import { onSettingsLoaded, settings } from "../never.js";
+import { chosenSuggestFrom, fillSuggestFrom } from "./suggest-from.js";
+import { SOURCES_CHANGED, sourceOn } from "./source-settings.js";
 
 interface Row {
   suggestion: SongSuggestion;
@@ -67,7 +72,9 @@ let busy = false;
 let control: Control = startControl("done");
 /** The last find ended in an error or a Stop. */
 let interrupted = false;
-let lastfmOff = false;
+let sourceOff = false;
+/** The source the run on show was started with; every call of it names this one, whatever the select says since. */
+let runFrom: SuggestFrom = "lastfm";
 let rows: Row[] = [];
 /** The seeds whose ask batch succeeded: the only ones find is given. */
 let answered: SeedSong[] = [];
@@ -93,6 +100,21 @@ export function initSuggestSongsView(): void {
   });
   el("suggest-go-on").addEventListener("click", () => void onGoOn());
   el("suggest-add").addEventListener("click", () => void onAdd());
+  const from = el<HTMLSelectElement>("suggest-from");
+  fillSuggestFrom(from, "lastfm");
+  from.addEventListener("change", () => {
+    from.dataset["touched"] = "1";
+    void showOffState();
+  });
+  // The saved default fills it until the person chooses another.
+  onSettingsLoaded(() => {
+    const saved = settings()?.defaults.suggestFrom;
+    if (saved !== undefined && from.dataset["touched"] !== "1") {
+      fillSuggestFrom(from, saved);
+      void showOffState();
+    }
+  });
+  window.addEventListener(SOURCES_CHANGED, () => void showOffState());
   window.addEventListener(VIEW_SHOWN, (event) => {
     if ((event as CustomEvent<string>).detail === "suggest-songs") {
       void onShown();
@@ -106,7 +128,20 @@ async function onShown(): Promise<void> {
     reset();
     listed = where.playlistId;
   }
-  const on = await lastfmOn();
+  await showOffState();
+}
+
+/** The source the select shows (the saved default until chosen); Last.fm before the settings are read. */
+function selected(): SuggestFrom {
+  return chosenSuggestFrom(el<HTMLSelectElement>("suggest-from")) ?? "lastfm";
+}
+
+/** Show the form when the chosen source is on, else the hint naming it. A run keeps its own source while it is on show. */
+async function showOffState(): Promise<void> {
+  const from = selected();
+  const on = await sourceOn(from);
+  if (from !== selected()) return;
+  el("suggest-off-name").textContent = SOURCE_LABELS[from];
   el("suggest-off").hidden = on;
   el("suggest-form").hidden = !on;
 }
@@ -117,7 +152,7 @@ function reset(): void {
   busy = false;
   control = startControl("done");
   interrupted = false;
-  lastfmOff = false;
+  sourceOff = false;
   rows = [];
   answered = [];
   finding = startFind(0);
@@ -145,7 +180,7 @@ function setRunning(running: boolean): void {
 /** Go on is offered only when another find can return something. */
 function updateGoOn(): void {
   el<HTMLButtonElement>("suggest-go-on").hidden =
-    busy || !canGoOn({ answered: answered.length, known, find: finding, interrupted, sourceOff: lastfmOff });
+    busy || !canGoOn({ answered: answered.length, known, find: finding, interrupted, sourceOff: sourceOff });
 }
 
 /** The run moves to its next phase; the Stop button works again in it. */
@@ -154,23 +189,25 @@ function advance(): void {
   el<HTMLButtonElement>("suggest-stop").disabled = false;
 }
 
-/** Show an error from a batch, keeping an earlier one; Last.fm found off swaps the page to its hint. */
+/** Show an error from a batch, keeping an earlier one; the source found off swaps the page to its hint. */
 function fail(error: unknown): void {
   const node = el("suggest-error");
   const message = (error as Error).message;
   showError(node, joinErrors(node.hidden ? undefined : node.textContent ?? undefined, message));
   if (isSourceOff(error)) {
-    lastfmOff = true;
+    sourceOff = true;
+    el("suggest-off-name").textContent = SOURCE_LABELS[runFrom];
     el("suggest-off").hidden = false;
     el("suggest-form").hidden = true;
   }
 }
 
 function progress(phase: "ask" | "find", done: number, total: number, service: string): void {
+  const source = SOURCE_LABELS[runFrom];
   const bar = el<HTMLProgressElement>("suggest-progress");
   bar.max = Math.max(total, 1);
   bar.value = done;
-  el("suggest-progress-line").textContent = progressLine(phase, done, total, service);
+  el("suggest-progress-line").textContent = progressLine(phase, done, total, service, source);
 }
 
 function readCount(): number | undefined {
@@ -191,6 +228,11 @@ async function onRun(): Promise<void> {
   }
   reset();
   listed = where.playlistId;
+  const from = chosenSuggestFrom(el<HTMLSelectElement>("suggest-from"));
+  if (from === undefined) {
+    return;
+  }
+  runFrom = from;
   const mine = run;
   const service = SERVICE_LABELS[where.service];
   const capValue = el<HTMLSelectElement>("suggest-cap").value;
@@ -203,7 +245,7 @@ async function onRun(): Promise<void> {
     const chosenSeeds = await api<{ seeds: SeedSong[]; uncached: number; perSecond: number }>(
       "POST",
       "/api/suggest-songs/seeds",
-      { playlistId: where.playlistId, cap },
+      { playlistId: where.playlistId, cap, from: runFrom },
       where.service,
     );
     if (mine !== run) return;
@@ -211,7 +253,7 @@ async function onRun(): Promise<void> {
     showError(
       estimate,
       chosenSeeds.uncached > 0
-        ? `Last.fm has not been asked about ${chosenSeeds.uncached} of these songs yet. The first run takes ${firstRunEstimate(chosenSeeds.uncached, count, chosenSeeds.perSecond)}; later runs are quicker.`
+        ? `${SOURCE_LABELS[runFrom]} has not been asked about ${chosenSeeds.uncached} of these songs yet. The first run takes ${firstRunEstimate(chosenSeeds.uncached, count, chosenSeeds.perSecond)}; later runs are quicker.`
         : undefined,
     );
     if (chosenSeeds.seeds.length === 0) {
@@ -232,7 +274,7 @@ async function onRun(): Promise<void> {
   }
 }
 
-/** Ask Last.fm batch by batch; a stop or a failed batch ends asking and keeps the seeds answered so far. */
+/** Ask the source batch by batch; a stop or a failed batch ends asking and keeps the seeds answered so far. */
 async function askAll(
   seeds: readonly SeedSong[],
   on: ReturnType<typeof serviceOf>,
@@ -244,7 +286,7 @@ async function askAll(
   for (const batch of batches(seeds, ASK_BATCH)) {
     if (control.stopped) return;
     try {
-      const result = await api<{ answered: number; unknown: number }>("POST", "/api/suggest-songs/ask", { seeds: batch }, on);
+      const result = await api<{ answered: number; unknown: number }>("POST", "/api/suggest-songs/ask", { seeds: batch, from: runFrom }, on);
       if (mine !== run) return;
       answered.push(...batch);
       asked += batch.length;
@@ -273,7 +315,7 @@ async function findMore(where: NonNullable<ReturnType<typeof chosen>>, service: 
       answer = await api<Found>(
         "POST",
         "/api/suggest-songs/find",
-        { playlistId: where.playlistId, seeds: answered, ...request },
+        { playlistId: where.playlistId, seeds: answered, from: runFrom, ...request },
         where.service,
       );
     } catch (error) {
@@ -312,7 +354,7 @@ async function onGoOn(): Promise<void> {
 function finish(service: string): void {
   setRunning(false);
   el("suggest-review").hidden = false;
-  el("suggest-counts").textContent = countsLine(asked, known, finding.missing, service);
+  el("suggest-counts").textContent = countsLine(asked, known, finding.missing, service, SOURCE_LABELS[runFrom]);
   updateAdd();
 }
 
