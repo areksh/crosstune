@@ -12,7 +12,7 @@
  *   crosstune logout
  *       Discard the saved session.
  *
- *   crosstune ui
+ *   crosstune ui [--no-open] [--port N]
  *       Serve the local web UI and open it in the browser.
  *
  *   crosstune jobs digest [--days N]
@@ -334,6 +334,7 @@ import {
   parseRunDueArgs,
   parseScheduleArgs,
   parseServeArgs,
+  type ServeArgs,
   parseNewReleasesArgs,
   parsePlaylistArgs,
   parseNotifyArgs,
@@ -397,6 +398,9 @@ import { formatDoctor, runDoctor, type DoctorReport } from "./cli/doctor.js";
 import { buildConnectors } from "./cli/connectors.js";
 import { doctorAccounts as doctorAccountsOf } from "./cli/doctor-accounts.js";
 import { realProbes } from "./cli/doctor-probes.js";
+import { filePreferences } from "./cli/preferences-store.js";
+import { serveStart, fellBackLine } from "./cli/serve-options.js";
+import { PREFERENCE_DEFAULTS, type Preferences } from "./settings/preferences.js";
 import { shared } from "./server/shared.js";
 import { openInBrowser } from "./cli/open-browser.js";
 import {
@@ -762,7 +766,7 @@ async function main(): Promise<void> {
 
   // The web UI opens whatever is connected: accounts are signed in to from it.
   if (command === "ui") {
-    await runUi();
+    await runUi(parseServeArgs(args.slice(1)));
     return;
   }
   if (command === "serve") {
@@ -1282,7 +1286,7 @@ async function startUi(
   { hub, accounts, listener, similarVia: chooseSimilar }: Connections,
   journal: Journal,
   jobs: RunDueDeps,
-  options: { port?: number } = {},
+  options: { port?: number; fallbackPort?: boolean } = {},
   links?: LinksService,
 ): Promise<RunningServer> {
   return startServer({
@@ -1313,6 +1317,7 @@ async function startUi(
     jobs: jobsApi(jobs, hub),
     acquireWriteLock: () => acquireLockWithin(jobsLockPath(), WRITE_LOCK_WAIT_MS),
     ...(options.port !== undefined && { port: options.port }),
+    ...(options.fallbackPort === true && { fallbackPort: true }),
   });
 }
 
@@ -1371,18 +1376,26 @@ function forgetService(service: ServiceName): void {
  * are saved; others are connected from its Accounts page. The server runs until
  * interrupted, recording every change the UI commits as web entries.
  */
-async function runUi(): Promise<void> {
+async function runUi(args: ServeArgs): Promise<void> {
+  const options = serveStart(args, savedUi());
   const journal = openJournal("web");
   const connections = openConnections(journal);
   const jobs = jobRunnerDeps(journal, connectThrough(connections));
   await connections.accounts.resume();
   pruneCache();
-  const server = await startUi(connections, journal, jobs, {}, openLinks(journal, connections));
+  const server = await startUi(connections, journal, jobs, options, openLinks(journal, connections));
   logger.info(`\nWeb UI running at ${server.url}`);
+  if (server.fellBack) {
+    logger.info(fellBackLine(options.port, server.url));
+  }
   logConnected(connections.accounts);
-  logger.info("Open it in your browser (it should open automatically).");
+  if (options.open) {
+    logger.info("Open it in your browser (it should open automatically).");
+  }
   logger.info("Press Ctrl-C to stop.");
-  openInBrowser(server.url);
+  if (options.open) {
+    openInBrowser(server.url);
+  }
   await waitForInterrupt();
   logger.info("\nStopping...");
   connections.listener.close();
@@ -1693,11 +1706,21 @@ function jobsApi(deps: RunDueDeps, hub: ServiceHub): NonNullable<ApiDeps["jobs"]
   };
 }
 
+/** The saved web UI start-up choices; the defaults when the settings cannot be read. */
+function savedUi(): Preferences["ui"] {
+  try {
+    return filePreferences().read().ui;
+  } catch {
+    return PREFERENCE_DEFAULTS.ui;
+  }
+}
+
 /**
  * `serve`: the web UI plus a ticker that runs due jobs every minute, until
  * interrupted. Meant to stay up on an always-on machine.
  */
-async function runServe(options: { open: boolean; port?: number }): Promise<void> {
+async function runServe(args: ServeArgs): Promise<void> {
+  const options = serveStart(args, savedUi());
   const journal = openJournal("web");
   const connections = openConnections(journal);
   const deps = jobRunnerDeps(journal, connectThrough(connections));
@@ -1705,6 +1728,9 @@ async function runServe(options: { open: boolean; port?: number }): Promise<void
   await connections.accounts.resume();
   const server = await startUi(connections, journal, deps, options, links);
   logger.info(`\nWeb UI running at ${server.url}`);
+  if (server.fellBack) {
+    logger.info(fellBackLine(options.port, server.url));
+  }
   logConnected(connections.accounts);
   logger.info("Running due jobs every minute. Press Ctrl-C to stop.");
   if (options.open) {
@@ -4357,7 +4383,7 @@ function printUsage(): void {
       "  crosstune forget <qobuz|tidal|spotify>",
       "  crosstune copy (--playlist <id> | --favourites --from <service>) --to <service> [--name <name>] [--apply] [--accept-likely]",
       "  crosstune sync",
-      "  crosstune ui",
+      "  crosstune ui [--no-open] [--port N]",
       "  crosstune check",
       '  crosstune playlist-from-artists --name "<name>" [--tracks N] [--public | --private] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] "Artist" ... [--no-never-list]',
       '  crosstune playlist-from-albums --name "<name>" [--prefer <preference>] [--public | --private] [--discs <list>] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] "Artist - Album" ... [--no-never-list]',

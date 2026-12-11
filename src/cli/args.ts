@@ -3402,22 +3402,26 @@ export function parseRunDueArgs(argv: readonly string[]): { dryRun: boolean } {
   return { dryRun };
 }
 
-/** `serve [--no-open] [--port <n>]`. */
-export function parseServeArgs(argv: readonly string[]): { open: boolean; port?: number } {
-  let open = true;
-  let port: number | undefined;
+/** `serve [--no-open] [--port <n>]`; undefined means the flag was not given. */
+export interface ServeArgs {
+  port?: number;
+  open?: boolean;
+}
+
+export function parseServeArgs(argv: readonly string[]): ServeArgs {
+  const result: ServeArgs = {};
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--no-open") {
-      open = false;
+      result.open = false;
     } else if (arg === "--port") {
       i += 1;
-      port = positiveInteger("--port", argv[i], 65_535);
+      result.port = positiveInteger("--port", argv[i], 65_535);
     } else {
       throw new Error(`Unknown argument: ${arg}`);
     }
   }
-  return port === undefined ? { open } : { open, port };
+  return result;
 }
 
 /** `schedule print --cron|--systemd|--launchd|--windows`. */

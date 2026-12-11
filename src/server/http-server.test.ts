@@ -135,3 +135,39 @@ describe("POST /api/doctor over the wire", () => {
     }
   });
 });
+
+describe("startServer port fallback", () => {
+  const open: { close(cb?: () => void): unknown }[] = [];
+  afterEach(async () => {
+    for (const s of open.splice(0)) {
+      await new Promise<void>((done) => s.close(() => done()));
+    }
+  });
+
+  async function hold(): Promise<number> {
+    const { createServer } = await import("node:net");
+    const blocker = createServer();
+    open.push(blocker);
+    await new Promise<void>((done) => blocker.listen(0, "127.0.0.1", () => done()));
+    return (blocker.address() as { port: number }).port;
+  }
+
+  it("listens elsewhere when the port is taken and fallbackPort is set", async () => {
+    const taken = await hold();
+    const running = await startServer({ port: taken, fallbackPort: true });
+    open.push({ close: (cb) => void running.close().then(() => cb?.()) });
+    expect(running.fellBack).toBe(true);
+    expect(running.port).not.toBe(taken);
+  });
+
+  it("fails on a taken port without fallbackPort", async () => {
+    const taken = await hold();
+    await expect(startServer({ port: taken })).rejects.toMatchObject({ code: "EADDRINUSE" });
+  });
+
+  it("does not report a fall back when the port was free", async () => {
+    const running = await startServer({ port: 0, fallbackPort: true });
+    open.push({ close: (cb) => void running.close().then(() => cb?.()) });
+    expect(running.fellBack).toBeUndefined();
+  });
+});

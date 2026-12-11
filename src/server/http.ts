@@ -103,6 +103,8 @@ export interface StartServerOptions {
   maxBodyBytes?: number;
   /** Port to bind; 0 (default) picks an ephemeral free port. */
   port?: number;
+  /** When the port is taken, listen on a free one instead (see `fellBack`). */
+  fallbackPort?: boolean;
   /** Directory holding the built frontend; defaults to the bundled `dist/web`. */
   staticDir?: string;
 }
@@ -111,6 +113,8 @@ export interface RunningServer {
   url: string;
   port: number;
   nonce: string;
+  /** Set when the wanted port was taken and a free one was used instead. */
+  fellBack?: true;
   close(): Promise<void>;
 }
 
@@ -160,22 +164,38 @@ export function startServer(
     });
   });
 
-  return new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(options.port ?? 0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      resolve({
-        url: `http://127.0.0.1:${port}`,
-        port,
-        nonce,
-        close: () =>
-          new Promise((done, fail) =>
-            server.close((err) => (err ? fail(err) : done())),
-          ),
+  const listen = (port: number): Promise<void> =>
+    new Promise((done, fail) => {
+      server.once("error", fail);
+      server.listen(port, "127.0.0.1", () => {
+        server.off("error", fail);
+        done();
       });
     });
-  });
+
+  return (async () => {
+    let fellBack = false;
+    const wanted = options.port ?? 0;
+    try {
+      await listen(wanted);
+    } catch (error) {
+      if (options.fallbackPort !== true || (error as NodeJS.ErrnoException).code !== "EADDRINUSE") {
+        throw error;
+      }
+      await listen(0);
+      fellBack = true;
+    }
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    return {
+      url: `http://127.0.0.1:${port}`,
+      port,
+      nonce,
+      ...(fellBack && { fellBack: true as const }),
+      close: () =>
+        new Promise<void>((done, fail) => server.close((err) => (err ? fail(err) : done()))),
+    };
+  })();
 }
 
 async function handle(

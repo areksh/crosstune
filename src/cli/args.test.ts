@@ -1428,8 +1428,9 @@ describe("driver commands' arguments", () => {
   it("parses run-due, serve, schedule and login", () => {
     expect(parseRunDueArgs([])).toEqual({ dryRun: false });
     expect(parseRunDueArgs(["--dry-run"])).toEqual({ dryRun: true });
-    expect(parseServeArgs([])).toEqual({ open: true });
+    expect(parseServeArgs([])).toEqual({});
     expect(parseServeArgs(["--no-open", "--port", "8123"])).toEqual({ open: false, port: 8123 });
+    expect(parseServeArgs(["--port", "5000", "--no-open"])).toEqual({ open: false, port: 5000 });
     expect(parseScheduleArgs(["print", "--systemd"])).toEqual({ target: "systemd" });
     expect(parseLoginArgs(["--print-url"])).toEqual({ printUrl: true, service: "qobuz" });
     expect(parseLoginArgs([])).toEqual({ printUrl: false, service: "qobuz" });
