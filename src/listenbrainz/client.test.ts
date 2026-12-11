@@ -82,6 +82,21 @@ describe("similarTracks", () => {
     expect(params(calls[1]!)["recording_mbids"]).toBe("ref");
   });
 
+  it("a lookup that stays unavailable falls through to MusicBrainz' search", async () => {
+    const recordingIds = vi.fn(async () => ["ref"]);
+    const { client, calls } = setup([{ status: 503 }, { status: 503 }, { status: 503 }, { status: 503 }, { body: [rec("r1", "One", "X", 1)] }], { token: "t", mb: { recordingIds } });
+    expect(await client.similarTracks("A", "T", 5)).toHaveLength(1);
+    expect(recordingIds).toHaveBeenCalledWith({ artist: "A", title: "T" });
+    expect(calls).toHaveLength(5);
+  });
+
+  it("a refused token in the lookup stops without asking MusicBrainz", async () => {
+    const recordingIds = vi.fn(async () => ["ref"]);
+    const { client } = setup([{ status: 401 }], { token: "t", mb: { recordingIds } });
+    expect((await rejection(client.similarTracks("A", "T", 5))).kind).toBe("bad-credentials");
+    expect(recordingIds).not.toHaveBeenCalled();
+  });
+
   it("makes no metadata lookup without a token", async () => {
     const recordingIds = vi.fn(async () => ["ref"]);
     const { client, calls } = setup([{ body: [rec("r1", "One", "X", 1)] }], { mb: { recordingIds } });

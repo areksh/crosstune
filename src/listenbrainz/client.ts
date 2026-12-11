@@ -81,14 +81,17 @@ export function createListenbrainzClient(options: ListenbrainzClientOptions): Li
     }
   }
 
-  /** Looks the pair up by name (a token is needed); a refused token is the error, anything else is no match. */
+  /**
+   * Looks the pair up by name (a token is needed). It is only a shortcut: a refused token is the
+   * error, but a lookup that is not known, slow or down just means no match, and the caller goes on to MusicBrainz.
+   */
   async function lookupByName(artist: string, title: string): Promise<string | undefined> {
     if (!token) return undefined;
     let found;
     try {
       found = parseLookup(await get(API, "metadata/lookup/", { artist_name: artist, recording_name: title }));
     } catch (e) {
-      if (e instanceof SourceError && e.kind === "not-found") return undefined;
+      if (e instanceof SourceError && e.kind !== "bad-credentials") return undefined;
       throw e;
     }
     return found && sameName(found.artist, artist) && sameName(found.title, title) ? found.mbid : undefined;
