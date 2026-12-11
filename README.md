@@ -1744,6 +1744,70 @@ signing out of or forgetting a service removes that service's cache. It is not
 in backups, and deleting it loses nothing. When it grows past its limit the
 least recently used files go first. `doctor` has a *Cache* line.
 
+#### Preferences
+
+Fixed values that you might want different are settings, shown and changed in
+*Settings* and with `settings <group> <setting> <value>` (settings names are
+lower case with dashes). Each has a default, which is what crosstune did
+before, except the port. Only what you change is stored (the `preferences`
+section of `settings.json`); a value there that cannot be used is read as the
+default, and a change outside its range is refused with a message naming the
+setting. `settings preferences` shows them all, `settings <group> reset` puts a
+group back, and `settings preferences reset` everything. A flag you give on a
+command line always wins over a preference.
+
+| Group, on the page | Setting (`settings ...`) | Default | Range |
+|---|---|---|---|
+| `ui`, *Web UI* | `ui port` | 4567 | 1024 to 65535 (not 53683), or 0 for a random port at every start |
+| | `ui open-browser` | on | `on` or `off` |
+| `schedule`, *Notifications > Schedules* | `schedule job-at` | 06:00 | `HH:MM`; the time a new scheduled playlist starts with |
+| | `schedule job-weekday` | 1 (Monday) | 0 (Sunday) to 6; a new weekly playlist's day |
+| | `schedule digest-weekday` | 1 (Monday) | 0 to 6; the weekly summary's day |
+| | `schedule digest-hour` | 8 | 0 to 23 |
+| | `schedule remind-days` | 7 | 1 to 30; a standing problem is told again after this many days |
+| | `schedule failures-before-notice` | 3 | 1 to 10; failed passes before a failure notice |
+| | `schedule sign-in-warn-days` | 14 | 1 to 60; how far ahead an expiring sign-in is warned about, which `doctor`'s "ends soon" follows too |
+| `kept`, *Your data > What is kept* | `kept snapshot-all-days` | 7 | 1 to 3650; every snapshot version is kept this long |
+| | `kept snapshot-daily-days` | 60 | 1 to 3650; then one a day |
+| | `kept snapshot-weekly-days` | 365 | 1 to 3650; then one a week |
+| | `kept run-log-days` | 90 | 7 to 365; the job run log |
+| `advanced`, *Advanced* (collapsed, last) | `advanced upgrade-ceiling` | `24/192` | `16/44.1`, `24/48`, `24/96` or `24/192` |
+| | `advanced length-slack-seconds` | 5 | 0 to 30; two copies are the same recording if their lengths differ by no more |
+| | `advanced reads-at-once` | 5 | 1 to 10; the tools' reads from the services that run together |
+
+```sh
+npm run dev -- settings preferences                        # every value
+npm run dev -- settings ui port 8080
+npm run dev -- settings ui open-browser off
+npm run dev -- settings schedule job-at 07:30
+npm run dev -- settings kept run-log-days 30 --yes         # shortening asks first (below)
+npm run dev -- settings advanced upgrade-ceiling 24/96
+npm run dev -- settings advanced reset                     # one group back at its defaults
+```
+
+- **Snapshot times** must keep every version <= one a day <= one a week; a
+  change that breaks it is refused.
+- **Upgrade ceiling:** songs at or above it are not checked by Upgrade. A song
+  below it may still be upgraded to a copy above it.
+- **Reads at once** is for the tools' reads from the music services; the
+  calls paced for Last.fm, ListenBrainz and MusicBrainz keep their own pace.
+- **New jobs' time and weekday** apply to jobs made after the change; existing
+  jobs keep theirs.
+- **Shortening asks first.** A lower snapshot or run-log time removes data, so
+  the page's dialog and the command (which needs `--yes`, and otherwise prints
+  the count and stops) say how many snapshot versions and how many run-log
+  entries it would remove. Nothing goes at once: the old versions are removed as
+  each list's snapshots next change, and the log as it is next written.
+- **The web UI's port** is 4567 by default, so the page can be bookmarked.
+  `ui` and `serve` start there; when it is taken, a random free port is used
+  and the start-up line says so. An explicit `--port` that is taken fails,
+  and port 0 means a random port at every start. `ui` takes `--port` and
+  `--no-open` as `serve` does; both win over the preference for that run.
+- The saved tool defaults (tracks per artist, Suggest songs, New releases and
+  discovery jobs) are described under [Defaults](#defaults). **new-releases-days**
+  and **new-releases-include** apply to the New releases tool, not to
+  `jobs create new-releases`.
+
 #### Suggest songs
 
 Songs that fit a playlist, from Last.fm or ListenBrainz: some of the playlist's
@@ -2138,7 +2202,9 @@ npm run ui            # build the frontend, then serve it and open the browser
 ```
 
 `crosstune ui` starts a small web server on `127.0.0.1`, opens your browser
-at it, and runs until you stop it with Ctrl-C.
+at it, and runs until you stop it with Ctrl-C. It listens on port 4567 so the
+page can be bookmarked (see [Preferences](#preferences) for the port and for
+`--port` and `--no-open`).
 
 The page starts from your library. The sidebar lists your playlists from every
 connected service (a dot in each service's colour, ⇄ on a linked one), then

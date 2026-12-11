@@ -125,6 +125,17 @@ Layers, dependencies pointing downwards only:
 - `src/settings/` -- the pure settings model (the never-list, two switches
   and the saved defaults -- keep, public, fit, service; ADR-0018); the file is
   `src/cli/settings-store.ts`.
+- `src/settings/preferences.ts` -- the `preferences` section of
+  `settings.json` (ADR-0024): groups `ui`, `schedule`, `kept`, `advanced`, a
+  pure model like the cache's (read with a fallback per field, a change
+  refused naming the field, stored as only what differs from
+  `PREFERENCE_DEFAULTS`); `shortening.ts` says whether a change shortens what
+  is kept. The store and throttled reader are `src/cli/preferences-store.ts`,
+  the routes `src/server/preferences-routes.ts`. `readsAtOnce()` and
+  `lengthSlack()` are process configuration that glue sets at start, on each
+  scheduled tick and after a change; features take every other value as a
+  parameter, never reading it from disk. Tool defaults are not here but in
+  `defaults`.
 - `src/notify/` -- what a scheduled pass tells the user (ADR-0019): `noticesOf`
   turns a pass's facts into notices with stable keys, `toSend` keeps a standing
   problem to once and then weekly (`notify-state.json`, changed only through

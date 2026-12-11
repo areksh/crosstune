@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **More settings.** Values that were fixed can be changed in *Settings* and
+  with `settings ui|schedule|kept|advanced <setting> <value>` (each group also
+  `reset`; `settings preferences` shows them): the web UI's port and whether
+  it opens the browser; the time and weekday a new scheduled playlist starts
+  with, the weekly summary's day and hour, how often a standing problem is
+  repeated (7 days), how many failed passes before a failure notice (3) and
+  how far ahead a sign-in's expiry is warned (14 days, also `doctor`'s "ends
+  soon"); how long snapshot versions (7 days all, 60 daily, 365 weekly) and the
+  run log (90 days) are kept; and, under *Advanced*, the best quality Upgrade
+  looks for, how far apart two lengths may be for the same song (5 s) and how
+  many reads run at once (5). Defaults are what crosstune did before. A lower
+  snapshot or run-log time asks first, with how much would be removed (`--yes`
+  on the command line); the removal happens as each list's snapshots next
+  change and as the log is next written. A flag always wins over a setting.
+  `new-releases-days` applies to the New releases tool, not to
+  `jobs create new-releases`.
+
 - **Saved defaults for more tools.** Tracks per artist, how many songs Suggest
   songs looks for and asks about, the window and kinds of New releases, and a
   new discovery job's sizes can be saved (`settings default tracks-per-artist`,
@@ -59,6 +76,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ADR-0022).
 
 ### Changed
+
+- **The web UI starts on port 4567, not a random port.** So the page can be
+  bookmarked. When 4567 is taken, a random free port is used and the start-up
+  line says so; an explicit `--port` that is taken still fails. Set another
+  with `settings ui port` (0 brings back a random port at every start). `ui`
+  now takes `--port` and `--no-open`, as `serve` does.
 
 - **Suggest songs takes a source.** A *Similar songs from* select on the tool,
   `suggest-songs --from lastfm|listenbrainz` and a saved default
