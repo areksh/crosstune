@@ -1,5 +1,5 @@
 import { SourceError, sourceError } from "./errors.js";
-import type { Limiter } from "./limiter.js";
+import { MAX_SERVER_WAIT_MS, type Limiter } from "./limiter.js";
 import type { FactSourceName } from "./names.js";
 import { USER_AGENT } from "./version.js";
 
@@ -54,7 +54,7 @@ async function once<T>(http: SourceHttp, request: SourceRequest, judge: (reply: 
 /** Seconds in a Retry-After header, as milliseconds; 0 when absent or not a number of seconds. */
 function retryAfterMs(headers: Headers | undefined): number {
   const seconds = Number(headers?.get("retry-after"));
-  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0;
+  return Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds * 1000, MAX_SERVER_WAIT_MS) : 0;
 }
 
 /** One request with pacing, timeout, User-Agent and retries; `judge` turns a reply into a value or throws a SourceError. */

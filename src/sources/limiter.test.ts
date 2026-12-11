@@ -72,5 +72,23 @@ describe("createLimiter", () => {
       await limiter.take();
       expect(clock.now()).toBe(0);
     });
+
+    it("ignores an unreadable or empty remaining", async () => {
+      for (const bad of ["abc", ""]) {
+        const clock = fakeClock();
+        const limiter = createLimiter(1, clock);
+        limiter.observe!(reset(bad));
+        await limiter.take();
+        expect(clock.now()).toBe(0);
+      }
+    });
+
+    it("holds at most a minute", async () => {
+      const clock = fakeClock();
+      const limiter = createLimiter(1, clock);
+      limiter.observe!(new Headers({ "x-ratelimit-remaining": "0", "x-ratelimit-reset-in": "3600" }));
+      await limiter.take();
+      expect(clock.now()).toBe(60000);
+    });
   });
 });

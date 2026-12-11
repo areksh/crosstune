@@ -13,6 +13,9 @@ export interface LimiterClock {
 /** Last.fm asks for no more than a few requests a second; this is across the whole process. */
 export const LASTFM_PER_SECOND = 4;
 
+/** The longest a source's own headers may make us wait. */
+export const MAX_SERVER_WAIT_MS = 60_000;
+
 const realClock: LimiterClock = {
   now: () => Date.now(),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -47,10 +50,11 @@ export function createLimiter(perSecond: number, clock: LimiterClock = realClock
       return mine;
     },
     observe(headers: Headers): void {
-      const remaining = headers.get("x-ratelimit-remaining");
+      const raw = headers.get("x-ratelimit-remaining");
+      const remaining = raw === null || raw.trim() === "" ? NaN : Number(raw);
       const resetIn = Number(headers.get("x-ratelimit-reset-in"));
-      if (remaining === null || Number(remaining) > 0 || !Number.isFinite(resetIn) || resetIn <= 0) return;
-      heldUntil = Math.max(heldUntil, clock.now() + resetIn * 1000);
+      if (!Number.isFinite(remaining) || remaining > 0 || !Number.isFinite(resetIn) || resetIn <= 0) return;
+      heldUntil = Math.max(heldUntil, clock.now() + Math.min(resetIn * 1000, MAX_SERVER_WAIT_MS));
     },
   };
 }

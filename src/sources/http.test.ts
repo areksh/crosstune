@@ -54,6 +54,12 @@ describe("sourceRequest", () => {
     expect(sleeps).toEqual([3000]);
   });
 
+  it("caps a Retry-After at a minute", async () => {
+    const { http, sleeps } = setup([{ status: 429, headers: { "Retry-After": "3600" } }, { status: 200 }]);
+    await sourceRequest(http, { url: "https://x.test/a" }, judge);
+    expect(sleeps).toEqual([60000]);
+  });
+
   it("keeps the usual wait when Retry-After is shorter", async () => {
     const { http, sleeps } = setup([{ status: 429, headers: { "Retry-After": "0" } }, { status: 200 }]);
     await sourceRequest(http, { url: "https://x.test/a" }, judge);
