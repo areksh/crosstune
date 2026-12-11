@@ -22,6 +22,7 @@
  *  - favourite tracks are only added and removed.
  */
 
+import { withFreshSongs } from "../services/read-context.js";
 import { isNotFound, labelOf } from "../services/errors.js";
 import { checkAllOn, tagId, type EntryId, type PlaylistId, type TrackId, type UserId } from "../services/ids.js";
 import { normaliseIsrc } from "../services/isrc.js";
@@ -216,7 +217,8 @@ async function readNow(client: RestoreClient, key: ListKey): Promise<Now> {
 
 async function stillThere(client: MatchClient, id: string): Promise<boolean> {
   try {
-    return (await client.getTrack(id as TrackId)).streamable !== false;
+    // Asked of the service, never the cache: a song gone is found again or left out.
+    return (await withFreshSongs(() => client.getTrack(id as TrackId))).streamable !== false;
   } catch (error) {
     if (isNotFound(error)) {
       return false;

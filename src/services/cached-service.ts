@@ -65,8 +65,6 @@ const KIND_OF: Record<string, CacheKind> = {
   searchTracks: "search",
 };
 
-/** Reads of song details: fresh where a tool judges whether songs play. */
-const SONG_READS = new Set(["getTrack"]);
 
 /** The kind a kept entry is (its time and its Clear); undefined for none of ours. */
 export function kindOf(key: string, value: unknown): CacheKind | undefined {
@@ -112,7 +110,8 @@ export function cachedService(
   /** `read`'s answer, from the cache when it is kept there; `undefined` answers are kept as null. */
   async function kept<T>(method: string, args: readonly unknown[], read: () => Promise<T>): Promise<T> {
     const key = exactKey(method, ...args.map((arg) => (arg === undefined ? "" : String(arg))));
-    if (!(SONG_READS.has(method) && wantsFreshSongs())) {
+    // A tool that judges whether songs play reads everything fresh: songs come from searches and albums too.
+    if (!wantsFreshSongs()) {
       const hit = entries.get<T>(key);
       if (hit !== undefined) {
         return (hit.value ?? undefined) as T;
@@ -137,13 +136,16 @@ export function cachedService(
     }
     if (missing.length > 0) {
       const answer = await service.findByIsrc(missing);
+      const kept: Array<readonly [string, Track[]]> = [];
       for (const isrc of missing) {
         const tracks = answer.get(isrc) ?? [];
-        entries.set(exactKey("isrc", isrc), tracks);
+        kept.push([exactKey("isrc", isrc), tracks]);
         if (tracks.length > 0) {
           found.set(isrc, tracks);
         }
       }
+      // One write per shard, however many: a whole playlist's ISRCs at once.
+      entries.setMany(kept);
     }
     return found;
   }

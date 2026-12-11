@@ -4,6 +4,7 @@
  * cut off half-way is finished rather than mistaken for the user's changes.
  */
 
+import { withFreshSongs } from "../services/read-context.js";
 import { matchTracks, type MatchClient, type MatchMemory, type SongMatch } from "../features/match.js";
 import { addInOrder } from "../features/playlist-add.js";
 import { mergeOrder, planOrder } from "../features/playlist-order.js";
@@ -333,7 +334,8 @@ async function gatherFacts(
 
 async function isOffered(client: SyncClient, id: TrackId): Promise<Offered> {
   try {
-    const track = await client.getTrack(id);
+    // Whether it still plays decides an unseen removal: asked of the service, never the cache.
+    const track = await withFreshSongs(() => client.getTrack(id));
     if (track.streamable === false) {
       return "no";
     }

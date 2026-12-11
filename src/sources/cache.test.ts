@@ -262,3 +262,19 @@ describe("removeWhere", () => {
     expect(keys.filter((key) => fresh.get(key) !== undefined)).toHaveLength(25);
   });
 });
+
+describe("setMany", () => {
+  it("writes each shard once, keeping what was there", () => {
+    const { files } = memoryFiles();
+    let writes = 0;
+    const cache = createSourceCache({ ...files, write: (s, t) => { writes++; files.write(s, t); } });
+    cache.set("old", 0);
+    writes = 0;
+    const entries = Array.from({ length: 500 }, (_, i) => [`k${i}`, i] as const);
+    cache.setMany(entries);
+    expect(writes).toBeLessThanOrEqual(SHARDS);
+    const fresh = createSourceCache(files);
+    expect(fresh.get("k499")).toEqual({ value: 499 });
+    expect(fresh.get("old")).toEqual({ value: 0 });
+  });
+});

@@ -31,3 +31,18 @@ describe("OpenedMemory", () => {
     expect(memory.get("1")).toBe(1);
   });
 });
+
+describe("OpenedMemory: answers across a write", () => {
+  it("are not kept when a write was sent after the open began", () => {
+    const memory = new OpenedMemory<string>();
+    const open = memory.begin();
+    memory.clear(); // a write was sent
+    expect(memory.current(open)).toBe(false);
+    memory.set("a", "before the write", open);
+    expect(memory.get("a")).toBeUndefined();
+    const later = memory.begin();
+    expect(memory.current(later)).toBe(true);
+    memory.set("a", "after", later);
+    expect(memory.get("a")).toBe("after");
+  });
+});

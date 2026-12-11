@@ -7,6 +7,7 @@
  * counts only by its ISRC, or by its artist and title.
  */
 
+import { withFreshSongs } from "../services/read-context.js";
 import { SourceError, STOPS_EVERY_QUESTION } from "../sources/errors.js";
 import { ServiceError } from "../services/errors.js";
 import { serviceOf, type ServiceName, type TrackId } from "../services/ids.js";
@@ -151,7 +152,8 @@ function missing(source: Track, reason: string): SongMatch {
 /** A remembered match, unless it is gone or no longer plays. */
 async function stillPlays(client: MatchClient, id: TrackId): Promise<Track | undefined> {
   try {
-    const track = await client.getTrack(id);
+    // Asked of the service, never the cache: a song gone must be looked for again.
+    const track = await withFreshSongs(() => client.getTrack(id));
     return track.streamable === false ? undefined : track;
   } catch (error) {
     if (error instanceof ServiceError && (error.kind === "not-found" || /HTTP 404/.test(error.message))) {

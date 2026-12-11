@@ -12,17 +12,22 @@ const DAY = 86_400_000;
 const PL = "qobuz:1" as PlaylistId;
 const song = (n: number): Track => ({ id: `qobuz:${n}` as TrackId, title: `Song ${n}`, artist: "A", playlistTrackId: `e${n}` } as Track);
 
-function memoryStore(): ServiceCacheStore & { saved: Map<string, unknown> } {
+function memoryStore(): ServiceCacheStore & { saved: Map<string, unknown>; writes(): number } {
   const shards = new Map<string, string>();
+  let writes = 0;
   const files: CacheFiles = {
     read: (s) => shards.get(s),
     stamp: (s) => shards.get(s),
-    write: (s, t) => void shards.set(s, t),
+    write: (s, t) => {
+      writes++;
+      shards.set(s, t);
+    },
     removeAll: () => shards.clear(),
   };
   const saved = new Map<string, unknown>();
   return {
     saved,
+    writes: () => writes,
     entries: (keptFor, now) => createSourceCache(files, { keptFor, now }),
     playlists: {
       read: (id) => saved.get(id) as SavedPlaylist | undefined,
@@ -43,6 +48,7 @@ function setup(options: { service?: "qobuz" | "spotify"; settings?: CacheSetting
     getTrack: vi.fn(async (id: TrackId) => ({ ...song(1), id })),
     findByIsrc: vi.fn(async (isrcs: readonly string[]) => new Map(isrcs.filter((i) => i.startsWith("GB")).map((i) => [i, [song(9)]]))),
     getFavoriteTracks: vi.fn(async () => [song(5)]),
+    searchTracks: vi.fn(async () => [song(6)]),
     addTracksToPlaylist: vi.fn(async () => {}),
     removeTracksFromPlaylist: vi.fn(async () => {
       throw new Error("refused");
@@ -189,5 +195,28 @@ describe("what is never kept", () => {
     expect(fake.getPlaylist).toHaveBeenCalledTimes(2);
     expect(fake.getFavoriteTracks).toHaveBeenCalledTimes(2);
     expect(service.name).toBe("qobuz");
+  });
+});
+
+describe("withFreshSongs", () => {
+  it("reads every kind fresh, searches too", async () => {
+    const { fake, service } = setup();
+    await service.searchTracks("x", 5);
+    await service.searchTracks("x", 5);
+    expect(fake.searchTracks).toHaveBeenCalledTimes(1);
+    await withFreshSongs(() => service.searchTracks("x", 5));
+    expect(fake.searchTracks).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("many ISRCs not kept", () => {
+  it("are written with one write per shard", async () => {
+    const { fake, service, store } = setup();
+    const isrcs = Array.from({ length: 300 }, (_, i) => `GBAAA${String(i).padStart(7, "0")}`);
+    fake.findByIsrc.mockClear();
+    await service.findByIsrc(isrcs);
+    expect(store.writes()).toBeLessThanOrEqual(256);
+    expect((await service.findByIsrc(isrcs)).size).toBe(300);
+    expect(fake.findByIsrc).toHaveBeenCalledTimes(1);
   });
 });

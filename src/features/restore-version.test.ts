@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ListKey } from "../snapshots/model.js";
+import { wantsFreshSongs } from "../services/read-context.js";
 import { memoryStore } from "../snapshots/capture.test-support.js";
 import { tagId, type PlaylistId, type TrackId } from "../services/ids.js";
 import { QobuzService } from "../services/qobuz/service.js";
@@ -565,5 +566,22 @@ describe("samePlan", () => {
 
   it("is not fooled by a plan that is not an object", () => {
     expect(samePlan(plan, null as unknown as RestorePlan)).toBe(false);
+  });
+});
+
+describe("resolveRestore: whether a song is still there", () => {
+  it("is asked of the service, never of the cache", async () => {
+    const { service } = await world({ p1: "abc" });
+    const store = memoryStore();
+    keep(store, playlistKey("p1"), [{ letters: "cax" }, { letters: "abc" }]);
+    const fresh: boolean[] = [];
+    const getTrack = service.getTrack.bind(service);
+    service.getTrack = async (id) => {
+      fresh.push(wantsFreshSongs());
+      return getTrack(id);
+    };
+    await resolveRestore(service, store, playlistKey("p1"), "2026-03-01T05:00:00.000Z");
+    expect(fresh.length).toBeGreaterThan(0);
+    expect(fresh.every(Boolean)).toBe(true);
   });
 });

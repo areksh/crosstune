@@ -24,6 +24,8 @@ export interface SourceCacheOptions {
    * by default 30 days, and 7 for a not-known answer.
    */
   keptFor?: (key: string, value: unknown) => number;
+  /** How many shards (default {@link SHARDS}); more keeps each write small in a large cache. */
+  shards?: number;
 }
 
 /** null: Last.fm said it does not know this. */
@@ -32,6 +34,8 @@ export type Cached<T> = { value: T | null };
 export interface SourceCache {
   get<T>(key: string): Cached<T> | undefined;
   set<T>(key: string, value: T | null): void;
+  /** Several at once, each shard written once. */
+  setMany(entries: ReadonlyArray<readonly [string, unknown]>): void;
   /** Takes out every entry `matches` picks (the Settings page's Clear for one kind). */
   removeWhere(matches: (key: string, value: unknown) => boolean): void;
   clear(): void;
@@ -60,9 +64,14 @@ export function cacheKey(method: string, ...parts: string[]): string {
   return [method, ...parts].map((p) => p.trim().toLowerCase()).join("\u0000");
 }
 
-function shardOf(key: string): string {
-  const first = createHash("sha1").update(key).digest()[0] ?? 0;
-  return (first % SHARDS).toString(16).padStart(2, "0");
+function shardOf(key: string, shards: number = SHARDS): string {
+  const digest = createHash("sha1").update(key).digest();
+  const n = shards <= 256 ? (digest[0] ?? 0) : digest.readUInt16BE(0);
+  return (n % shards).toString(16).padStart(shards <= 256 ? 2 : 4, "0");
+}
+
+function shardName(n: number, shards: number): string {
+  return n.toString(16).padStart(shards <= 256 ? 2 : 4, "0");
 }
 
 function defaultKeptFor(_key: string, value: unknown): number {
@@ -93,7 +102,7 @@ function parseShard(files: CacheFiles, name: string): Record<string, Entry> {
  * process, changes the stamp and the shard is read again.
  */
 export function createSourceCache(files: CacheFiles, options: SourceCacheOptions | (() => number) = {}): SourceCache {
-  const { now = Date.now, keptFor = defaultKeptFor } = typeof options === "function" ? { now: options } : options;
+  const { now = Date.now, keptFor = defaultKeptFor, shards = SHARDS } = typeof options === "function" ? { now: options } : options;
   const isLive = (key: string, entry: Entry | undefined, t: number): entry is Entry =>
     entry !== undefined && entry !== null && typeof entry.at === "number" && t - entry.at < keptFor(key, entry.value);
   const parsed = new Map<string, { stamp: string; entries: Record<string, Entry> }>();
@@ -117,22 +126,22 @@ export function createSourceCache(files: CacheFiles, options: SourceCacheOptions
     return entries;
   }
 
-  return {
-    get<T>(key: string): Cached<T> | undefined {
-      const shard = readShard(shardOf(key));
-      const entry = Object.hasOwn(shard, key) ? shard[key] : undefined;
-      if (!isLive(key, entry, now())) return undefined;
-      return { value: entry.value as T | null };
-    },
-    set<T>(key: string, value: T | null): void {
-      const name = shardOf(key);
+  function setMany(added: ReadonlyArray<readonly [string, unknown]>): void {
+    const byShard = new Map<string, Array<readonly [string, unknown]>>();
+    for (const pair of added) {
+      const name = shardOf(pair[0], shards);
+      byShard.set(name, [...(byShard.get(name) ?? []), pair]);
+    }
+    for (const [name, pairs] of byShard) {
       const write = (): void => {
         const t = now();
         const entries: Record<string, Entry> = {};
         for (const [k, e] of Object.entries(readShard(name))) {
           if (isLive(k, e, t)) entries[k] = e;
         }
-        entries[key] = { at: t, value };
+        for (const [key, value] of pairs) {
+          entries[key] = { at: t, value: value ?? null };
+        }
         parsed.delete(name);
         files.write(name, JSON.stringify({ version: 1, entries } satisfies Shard));
       };
@@ -146,10 +155,23 @@ export function createSourceCache(files: CacheFiles, options: SourceCacheOptions
       } catch {
         parsed.delete(name);
       }
+    }
+  }
+
+  return {
+    get<T>(key: string): Cached<T> | undefined {
+      const shard = readShard(shardOf(key, shards));
+      const entry = Object.hasOwn(shard, key) ? shard[key] : undefined;
+      if (!isLive(key, entry, now())) return undefined;
+      return { value: entry.value as T | null };
     },
+    set<T>(key: string, value: T | null): void {
+      setMany([[key, value]]);
+    },
+    setMany,
     removeWhere(matches: (key: string, value: unknown) => boolean): void {
-      for (let n = 0; n < SHARDS; n++) {
-        const name = n.toString(16).padStart(2, "0");
+      for (let n = 0; n < shards; n++) {
+        const name = shardName(n, shards);
         const rewrite = (): void => {
           const entries = readShard(name);
           const kept = Object.fromEntries(Object.entries(entries).filter(([key, entry]) => !matches(key, entry?.value)));

@@ -18,6 +18,9 @@ import { createSourceCache } from "../sources/cache.js";
 import { cacheDir } from "./config-dir.js";
 import { fileCacheFiles, folderCacheFiles } from "./source-store.js";
 
+/** More than the fact sources' 64: a full cache (200 MB) keeps each shard write under a megabyte. */
+export const SERVICE_SHARDS = 256;
+
 const hash = (text: string, length: number): string => createHash("sha256").update(text).digest("hex").slice(0, length);
 
 export function serviceCacheStore(root: string = cacheDir(), service: ServiceName, accountId: string): ServiceCacheStore {
@@ -26,7 +29,7 @@ export function serviceCacheStore(root: string = cacheDir(), service: ServiceNam
   const pathOf = (playlistId: string): string => join(playlists, `${hash(playlistId, 40)}.json`);
   const files = folderCacheFiles(dir);
   return {
-    entries: (keptFor, now) => createSourceCache(files, { keptFor, now }),
+    entries: (keptFor, now) => createSourceCache(files, { keptFor, now, shards: SERVICE_SHARDS }),
     playlists: {
       read: (playlistId) => {
         try {
@@ -92,6 +95,6 @@ export function clearCache(root: string = cacheDir(), kind?: CacheKind | "playli
     return;
   }
   for (const account of accounts) {
-    createSourceCache(folderCacheFiles(account)).removeWhere((key, value) => kindOf(key, value) === kind);
+    createSourceCache(folderCacheFiles(account), { shards: SERVICE_SHARDS }).removeWhere((key, value) => kindOf(key, value) === kind);
   }
 }

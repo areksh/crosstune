@@ -216,10 +216,12 @@ export async function openEditor(id: PlaylistId, known?: ManagerPlaylist): Promi
       : known?.trackCount === undefined
         ? "Reading its songs..."
         : `Reading ${songCount(known.trackCount)}...`;
+  // A write sent while this open is under way makes its answer stale.
+  const mark = openedBefore.begin();
   try {
     const opened = await api<Opened>("POST", "/api/manager/open", { playlistId: id }, serviceOf(id));
-    if (mine === request) {
-      openedBefore.set(id, opened);
+    if (mine === request && (remembered === undefined || openedBefore.current(mark))) {
+      openedBefore.set(id, opened, mark);
       if (remembered === undefined) {
         show(opened);
       } else if (JSON.stringify(opened) !== JSON.stringify(remembered)) {

@@ -31,19 +31,26 @@ and changeable, and set one rule: a playlist itself stays fresh.
   read reports it, moves only on a rename, so Spotify's playlists are always
   read whole (`STAMP_TRUSTED`). Qobuz's mark is in whole seconds: an edit
   elsewhere in the same second as our read would be missed until the next
-  change; crosstune's own writes drop the copy, so only outside edits in that
-  second are exposed.
+  change. Writes through the connected services (the web UI, jobs, linked
+  playlists, the multi-service commands) drop the copy; the older Qobuz-only
+  commands do not go through the layer and rely on the mark like an outside
+  edit.
 - **Fresh by default.** A saved copy is used only inside `withSavedPlaylists`
   (an `AsyncLocalStorage` context that passes through every wrapper), which
   only views that show a playlist enter: opening it and Compare's resolve.
   Every other read, and so every read that leads to a write, reads the
   playlist whole; a tool added later is fresh without doing anything.
   Spotify's entry ids are positional (ADR-0016), so a write must never act on
-  a copy. Upgrade & repair and Library health run in `withFreshSongs` and
-  read song details and ISRC lookups fresh, as they judge whether songs play.
+  a copy. Whatever judges whether songs play runs in `withFreshSongs`, which
+  reads every kind fresh (songs come from searches and albums too): Upgrade &
+  repair, Library health, and the checks inside matching (a remembered match),
+  linked-playlist sync (a song gone from one copy) and snapshot restore. The
+  page bundle, which imports some of these modules without running them, maps
+  `node:async_hooks` to a stand-in (`src/web/shims/`).
 - **Per account, disposable.** Kept under
   `$XDG_CACHE_HOME/crosstune/services/<service>/<sha256 of the account id>/`
-  (shards as the fact sources' are, each saved playlist a file of its own);
+  (256 shards, written per shard in one go for a batch of ISRCs; each saved
+  playlist a file of its own);
   signing out or forgetting a service removes its folders, so one account's
   private playlists are never served to another. A cache file that cannot be
   read is a miss; one that cannot be written only makes crosstune slower.

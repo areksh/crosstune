@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { wantsFreshSongs } from "../services/read-context.js";
 import { MemoryMatches } from "../features/match.js";
 import { ServiceError } from "../services/errors.js";
 import type { PlaylistId, ServiceName } from "../services/ids.js";
@@ -321,6 +322,21 @@ describe("what is not a removal", () => {
     await w.sync();
     expect(w.songs("qobuz")).toEqual([1, 2, 3]);
     expect(w.state.questions).toEqual([]);
+  });
+
+  it("a song gone from one copy is checked with the service, never the cache", async () => {
+    const w = await linked([1, 2, 3]);
+    w.edit("tidal", without(2));
+    const account = w.at("tidal").account;
+    const getTrack = account.getTrack.bind(account);
+    const fresh: boolean[] = [];
+    account.getTrack = async (...args: Parameters<typeof getTrack>) => {
+      fresh.push(wantsFreshSongs());
+      return getTrack(...args);
+    };
+    await w.sync();
+    expect(fresh.length).toBeGreaterThan(0);
+    expect(fresh.every(Boolean)).toBe(true);
   });
 
   it("a song that could not be checked waits too", async () => {

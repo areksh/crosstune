@@ -103,8 +103,10 @@ Layers, dependencies pointing downwards only:
   a playlist's songs kept while its change mark (`playlist-stamp.ts`, probed
   live: Qobuz and TIDAL yes, Spotify no) is unchanged. Playlists are read whole
   unless the caller runs in `withSavedPlaylists` (`read-context.ts`; only the
-  open and Compare resolve routes do); `withFreshSongs` (Upgrade, Library
-  health) skips cached song details. Nothing that writes may run in
+  open and Compare resolve routes do); `withFreshSongs` reads every kind fresh,
+  for whatever judges whether songs play (Upgrade, Library health, and
+  `getTrack` checks in match, sync and restore). The page maps
+  `node:async_hooks` to `src/web/shims/async-hooks.ts`. Nothing that writes may run in
   `withSavedPlaylists`. Folders: `$XDG_CACHE_HOME/crosstune/services/<service>/<account hash>/`
   (`src/cli/service-cache-store.ts`), removed on sign-out.
 - `src/accounts/` -- signing in and out, one account per service (ADR-0011).

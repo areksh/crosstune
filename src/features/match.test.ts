@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { wantsFreshSongs } from "../services/read-context.js";
 import { ServiceError } from "../services/errors.js";
 import { tagId, type TrackId } from "../services/ids.js";
 import type { Track } from "../services/model.js";
@@ -208,6 +209,20 @@ describe("remembered matches", () => {
       }),
     });
     expect(await one(source(), client, matches)).toMatchObject({ grade: "missing", failed: "HTTP 500" });
+  });
+
+  it("are checked with the service, never the cache", async () => {
+    const matches = new MemoryMatches();
+    matches.remember(q(1), "tidal", t(9));
+    const fresh: boolean[] = [];
+    const client = tidal([found(5)], {
+      getTrack: vi.fn(async (id: TrackId) => {
+        fresh.push(wantsFreshSongs());
+        return found(9, { id });
+      }),
+    });
+    await one(source(), client, matches);
+    expect(fresh).toEqual([true]);
   });
 
   it("say when the user wants none", async () => {

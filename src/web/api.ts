@@ -127,6 +127,10 @@ export async function api<T>(
   const writing = isWriteRequest(method, path, body);
   if (writing) {
     inFlight += 1;
+    // Sent: what was read before it may be stale from now on.
+    for (const listener of writeListeners) {
+      listener();
+    }
   }
   let response: Response;
   try {

@@ -18,6 +18,8 @@ await build({
   format: "esm",
   target: "es2020",
   minify: true,
+  // Server code the page imports but never runs (src/services/read-context.ts).
+  alias: { "node:async_hooks": "./src/web/shims/async-hooks.ts" },
   outfile: `${outDir}/main.js`,
 });
 
