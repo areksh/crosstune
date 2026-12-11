@@ -127,6 +127,8 @@
  *   crosstune settings default public on|off
  *   crosstune settings default fit <minutes>|none
  *   crosstune settings default service qobuz|tidal|spotify|none
+ *   crosstune settings default similar-from service|qobuz|tidal|lastfm|listenbrainz
+ *   crosstune settings default suggest-from lastfm|listenbrainz
  *   crosstune settings lastfm [<username> <api-key> | check | off | clear-cache]
  *   crosstune settings listenbrainz [on | <token> | check | off | clear-cache]
  *   crosstune settings musicbrainz [on | off | clear-cache]
@@ -200,7 +202,7 @@
  *       similar one takes its place; seeds are used regardless.
  *       --skip-favourite-artists treats your favourite artists like the
  *       playlist's own; --order, --skip-favourites, --one-copy and --fit work
- *       as for playlist-from-artists. --similar-from lastfm|qobuz|tidal|service
+ *       as for playlist-from-artists. --similar-from lastfm|listenbrainz|qobuz|tidal|service
  *       takes similar artists from that source this time; without it the saved
  *       default applies. The command runs on Qobuz alone: TIDAL is refused here
  *       (use the web page), and Last.fm needs `settings lastfm`.
@@ -1091,11 +1093,6 @@ interface Connections {
   hub: ServiceHub;
   accounts: Accounts;
   listener: SignInListener;
-}
-
-/** The process's one Last.fm getter (the registry's: one limiter and cache, a client rebuilt only when the config changes). */
-function lastfmOfProcess(): () => LastfmClient | undefined {
-  return () => processSources().lastfm();
 }
 
 function openConnections(journal: Journal): Connections {
@@ -4125,7 +4122,7 @@ function printUsage(): void {
       "  crosstune settings never clear",
       "  crosstune settings offer-never on|off",
       "  crosstune settings never-in-managed on|off",
-      "  crosstune settings default keep <strategy>[,<strategy>]|none | public on|off | fit <minutes>|none | service <service>|none | similar-from service|qobuz|tidal|lastfm",
+      "  crosstune settings default keep <strategy>[,<strategy>]|none | public on|off | fit <minutes>|none | service <service>|none | similar-from service|qobuz|tidal|lastfm|listenbrainz | suggest-from lastfm|listenbrainz",
       "  crosstune settings lastfm [<username> <api-key> | check | off | clear-cache]",
       "  crosstune settings listenbrainz [on | <token> | check | off | clear-cache]",
       "  crosstune settings musicbrainz [on | off | clear-cache]",
@@ -4137,8 +4134,8 @@ function printUsage(): void {
       '  crosstune playlist-from-artists --name "<name>" [--tracks N] [--public | --private] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] "Artist" ... [--no-never-list]',
       '  crosstune playlist-from-albums --name "<name>" [--prefer <preference>] [--public | --private] [--discs <list>] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] "Artist - Album" ... [--no-never-list]',
       '  crosstune playlist-from-albums --name "<name>" --discography "<artist>" [--include albums,eps,live,compilations] [--all-versions] [--prefer <preference>] [--public | --private] [--discs <list>] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] [--no-never-list]',
-      '  crosstune similar-artists --name "<name>" [--similar N] [--depth D] [--tracks M] [--max-artists A] [--seed-tracks K] [--public | --private] [--yes] [--replace-repeats] [--skip-favourite-artists] [--similar-from service|qobuz|tidal|lastfm] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] "Artist" ... [--no-never-list]',
-      "  crosstune similar-artists --playlist <id> [--seeds S] [--similar N] [--depth D] [--tracks M] [--max-artists A] [--yes] [--replace-repeats] [--skip-favourite-artists] [--similar-from service|qobuz|tidal|lastfm] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] [--apply] [--no-never-list]",
+      '  crosstune similar-artists --name "<name>" [--similar N] [--depth D] [--tracks M] [--max-artists A] [--seed-tracks K] [--public | --private] [--yes] [--replace-repeats] [--skip-favourite-artists] [--similar-from service|qobuz|tidal|lastfm|listenbrainz] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] "Artist" ... [--no-never-list]',
+      "  crosstune similar-artists --playlist <id> [--seeds S] [--similar N] [--depth D] [--tracks M] [--max-artists A] [--yes] [--replace-repeats] [--skip-favourite-artists] [--similar-from service|qobuz|tidal|lastfm|listenbrainz] [--exclude-track <term>]... [--exclude-album <term>]... [--exclude-artist <name>]... [plan options] [--apply] [--no-never-list]",
       "  crosstune deduplicate (--playlist <id> | --favourites | --all-playlists) [--keep <strategy>[,<strategy>...]] [--include-versions] [--apply]",
       '  crosstune new-releases [--since YYYY-MM-DD | --days N] [--playlist <id>] [--include albums,eps,live,compilations] [--exclude-artist <name>]... [--exclude-album <term>]... [--exclude-track <term>]... [--name "<name>" [--public | --private] --apply | --favourite-albums --apply] [--no-never-list]',
       "  crosstune remove-artists (--playlist <id>... | --all-playlists) [--include-guests] [--never] [--apply] <artist>...",

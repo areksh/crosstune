@@ -132,8 +132,15 @@ export function createMusicbrainzClient(options: MusicbrainzClientOptions): Musi
       return same.length === 1 ? [same[0]!.id] : undefined;
     },
     async check() {
-      const found = await byIsrc(CHECK_ISRC);
-      if (found === undefined) throw sourceError("musicbrainz", "unavailable");
+      // A real request every time: a check that a cache answers proves nothing about MusicBrainz.
+      let found: MbRecording[];
+      try {
+        found = parseRecordings(await request(`isrc/${CHECK_ISRC}`, { inc: "artist-credits" }));
+      } catch (e) {
+        if (e instanceof SourceError && e.kind === "not-found") throw sourceError("musicbrainz", "unavailable");
+        throw e;
+      }
+      if (found.length === 0) throw sourceError("musicbrainz", "unavailable");
     },
   };
 }

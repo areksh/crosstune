@@ -35,6 +35,11 @@ export async function listenbrainzRoutes(req: ApiRequest, deps: SourceDeps): Pro
         const { user } = await deps.registry.listenbrainzFor(config).check();
         config = { token: config.token, ...(user !== undefined && { user }) };
       }
+      if (config.token === undefined) {
+        // No token in the request: a stored one stays (as `settings listenbrainz on` keeps it).
+        const stored = store.read();
+        if (stored !== undefined) return { status: 200, body: publicListenbrainz(stored) };
+      }
       store.write(config);
       return { status: 200, body: publicListenbrainz(config) };
     } catch (error) {

@@ -57,6 +57,14 @@ describe("listenbrainz routes", () => {
     expect(listenbrainzFor).not.toHaveBeenCalled();
   });
 
+  it("PUT {} with a stored token and user leaves them", async () => {
+    const { call, write, client } = setup({ token: TOKEN, user: "rj" }, async () => ({}));
+    const res = await call("PUT", "/api/listenbrainz", {});
+    expect(write).not.toHaveBeenCalled();
+    expect(res?.body).toEqual({ on: true, user: "rj", tokenEnds: "cdef" });
+    expect(client.check).not.toHaveBeenCalled();
+  });
+
   it("a malformed token is 400 and never quoted", async () => {
     const { call, write } = setup(undefined, async () => ({}));
     const res = await call("PUT", "/api/listenbrainz", { token: "nope-nope" });

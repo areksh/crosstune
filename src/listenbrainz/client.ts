@@ -85,25 +85,31 @@ export function createListenbrainzClient(options: ListenbrainzClientOptions): Li
    * Looks the pair up by name (a token is needed). It is only a shortcut: a refused token is the
    * error, but a lookup that is not known, slow or down just means no match, and the caller goes on to MusicBrainz.
    */
-  async function lookupByName(artist: string, title: string): Promise<string | undefined> {
+  async function lookupByName(artist: string, title: string, doubt: { unsettled: boolean }): Promise<string | undefined> {
     if (!token) return undefined;
     let found;
     try {
       found = parseLookup(await get(API, "metadata/lookup/", { artist_name: artist, recording_name: title }));
     } catch (e) {
-      if (e instanceof SourceError && e.kind !== "bad-credentials") return undefined;
+      if (e instanceof SourceError && e.kind !== "bad-credentials") {
+        if (e.kind !== "not-found") doubt.unsettled = true; // a blip is not an answer
+        return undefined;
+      }
       throw e;
     }
     return found && sameName(found.artist, artist) && sameName(found.title, title) ? found.mbid : undefined;
   }
 
   /** ListenBrainz's own name lookup (labs, no token): the canonical recording, when the names match. */
-  async function acrLookup(artist: string, title: string): Promise<string | undefined> {
+  async function acrLookup(artist: string, title: string, doubt: { unsettled: boolean }): Promise<string | undefined> {
     let found;
     try {
       found = parseAcrLookup(labsList(await get(LABS, "acr-lookup/json", { artist_credit_name: artist, recording_name: title })));
     } catch (e) {
-      if (e instanceof SourceError && e.kind !== "bad-credentials") return undefined;
+      if (e instanceof SourceError && e.kind !== "bad-credentials") {
+        if (e.kind !== "not-found") doubt.unsettled = true;
+        return undefined;
+      }
       throw e;
     }
     return found && sameName(found.artist, artist) && sameName(found.title, title) ? found.mbid : undefined;
@@ -120,24 +126,46 @@ export function createListenbrainzClient(options: ListenbrainzClientOptions): Li
     }
   }
 
-  async function recordingId(artist: string, title: string, hint: SongHint | undefined): Promise<string | undefined> {
+  /** MusicBrainz is a shortcut here too: any failure but a refused token means "no id from it", and leaves the answer unsettled. */
+  async function mbFirst(query: { artist: string; title: string; isrc?: string }, doubt: { unsettled: boolean }): Promise<string | undefined> {
+    try {
+      return (await musicbrainz.recordingIds(query))?.[0];
+    } catch (e) {
+      if (e instanceof SourceError && e.kind !== "bad-credentials") {
+        doubt.unsettled = true;
+        return undefined;
+      }
+      throw e;
+    }
+  }
+
+  /** The recording id, and whether the answer is settled (a blip on the way makes it unsettled: neither it nor a miss is kept). */
+  async function recordingId(artist: string, title: string, hint: SongHint | undefined): Promise<{ id: string | undefined; unsettled: boolean }> {
     const key = cacheKey("lb.recording-id.v2", artist, title);
     const hit = cached<string>(key);
-    if (hit) return hit.value?.[0];
+    if (hit) return { id: hit.value?.[0], unsettled: false };
+    const doubt = { unsettled: false };
     let id: string | undefined;
-    let settled = true;
     if (hint?.isrc) {
-      const first = (await musicbrainz.recordingIds({ artist, title, isrc: hint.isrc }))?.[0];
-      if (first !== undefined) ({ id, settled } = await canonical(first));
+      const first = await mbFirst({ artist, title, isrc: hint.isrc }, doubt);
+      if (first !== undefined) {
+        const c = await canonical(first);
+        id = c.id;
+        if (!c.settled) doubt.unsettled = true;
+      }
     }
-    id ??= await lookupByName(artist, title);
-    id ??= await acrLookup(artist, title);
+    id ??= await lookupByName(artist, title, doubt);
+    id ??= await acrLookup(artist, title, doubt);
     if (id === undefined) {
-      const first = (await musicbrainz.recordingIds({ artist, title }))?.[0];
-      if (first !== undefined) ({ id, settled } = await canonical(first));
+      const first = await mbFirst({ artist, title }, doubt);
+      if (first !== undefined) {
+        const c = await canonical(first);
+        id = c.id;
+        if (!c.settled) doubt.unsettled = true;
+      }
     }
-    if (settled) remember(key, id === undefined ? null : [id]);
-    return id;
+    if (!doubt.unsettled) remember(key, id === undefined ? null : [id]);
+    return { id, unsettled: doubt.unsettled };
   }
 
   async function artistId(name: string): Promise<string | undefined> {
@@ -157,9 +185,10 @@ export function createListenbrainzClient(options: ListenbrainzClientOptions): Li
       const key = tracksKey(artist, title);
       const hit = cached<SimilarTrack>(key);
       if (hit) return hit.value === null ? undefined : hit.value.slice(0, limit);
-      const id = await recordingId(artist, title, hint);
+      const { id, unsettled } = await recordingId(artist, title, hint);
       const all = id === undefined ? undefined : await labs("similar-recordings/json", "recording_mbids", id, RECORDING_ALGORITHM, parseSimilarRecordings);
-      remember(key, all ?? null);
+      // A real answer is kept; a miss after a blip is not "not known".
+      if (all !== undefined || !unsettled) remember(key, all ?? null);
       return all?.slice(0, limit);
     },
     hasTracks(artist, title) {

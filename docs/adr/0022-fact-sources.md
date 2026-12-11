@@ -17,11 +17,11 @@ and be handed the source the user chose, rather than know sources by name.
 
 This generalises ADR-0021 to every fact source; its rules stand for each.
 
-- **One layer, `src/sources/`.** Neutral capability interfaces (similar songs,
+- **One layer, `src/sources/`, and a registry in `src/cli/source-store.ts`.** Neutral capability interfaces (similar songs,
   similar artists, recording and artist ids), a table of what each source
   offers, one error type (`SourceError`, replacing `LastfmError`), the request
-  helper, the limiter, the cache and a registry that hands out the client for a
-  source, or nothing when it is off. Each source keeps its own folder
+  helper, the limiter and the cache. The registry that hands out the client for
+  a source, or nothing when it is off, is `src/cli/source-store.ts`. Each source keeps its own folder
   (`src/lastfm/`, `src/listenbrainz/`, `src/musicbrainz/`). None is a
   `MusicService` (ADR-0010).
 - **Off unless turned on, read-only.** A source with no section in
@@ -40,9 +40,12 @@ This generalises ADR-0021 to every fact source; its rules stand for each.
   return arbitrary recordings, such as a live take, for which labs knows
   nothing). It is found, in order, by the song's ISRC through MusicBrainz, then
   (with a token) by ListenBrainz's metadata lookup, then by labs' own
-  `acr-lookup` on the names (no token needed), then by an exact, single, case-
-  and accent-insensitive name match in MusicBrainz's search; ids from
-  MusicBrainz are turned canonical with labs' `recording-mbid-lookup`.
+  `acr-lookup` on the names (no token needed), then by a case- and accent-insensitive exact name match
+  in MusicBrainz's search (for a recording, the first of the exact matches; for
+  an artist, only when exactly one name is exact); ids from MusicBrainz are
+  turned canonical with labs' `recording-mbid-lookup`. A MusicBrainz or lookup
+  failure other than a refused token only skips that step, and an answer that
+  came after such a blip is neither remembered as an id nor as "not known".
   Otherwise the answer is "not known" (ADR-0012's caution). Turning ListenBrainz
   on is the user's say for those MusicBrainz requests, whether or not
   MusicBrainz is turned on as a source; Settings says so. Artists always use the

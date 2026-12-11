@@ -178,4 +178,22 @@ describe("createMusicbrainzClient", () => {
     const { client } = setup([{ status: 500, body: {} }]);
     expect(((await client.check().catch((e: unknown) => e)) as SourceError).kind).toBe("unavailable");
   });
+  it("check always makes a real request, even after the ISRC was cached", async () => {
+    const { client, calls } = setup([{ body: { recordings: [rec("r1", "Creep", "Radiohead")] } }]);
+    await client.check();
+    await client.check();
+    expect(calls).toHaveLength(2);
+  });
+  it("check does not use a cached answer for the known ISRC", async () => {
+    const { client, calls, store } = setup([{ body: { recordings: [rec("r1", "Creep", "Radiohead")] } }]);
+    store.set(cacheKey("mb.isrc", "GBAYE9200070"), [{ id: "r1", title: "Creep", artist: "Radiohead" }]);
+    await client.check();
+    expect(calls).toHaveLength(1);
+  });
+  it("a check after a failing fetch rejects", async () => {
+    const { client, calls } = setup([{ body: { recordings: [rec("r1", "Creep", "Radiohead")] } }, { status: 500, body: {} }]);
+    await client.check();
+    expect(((await client.check().catch((e: unknown) => e)) as SourceError).kind).toBe("unavailable");
+    expect(calls.length).toBeGreaterThan(1);
+  });
 });

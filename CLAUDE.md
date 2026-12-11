@@ -68,7 +68,7 @@ Layers, dependencies pointing downwards only:
   (Spotify's top tracks and similar artists) and to find another service's
   artist or album here. `similar-source.ts` (beside it) wraps a service to take
   its similar artists from the one chosen (`defaults.similarFrom`: service,
-  Qobuz, TIDAL or Last.fm), found again here by exact name; the chosen source
+  Qobuz, TIDAL, Last.fm or ListenBrainz), found again here by exact name; the chosen source
   answers alone, never falling back. Adapters: `qobuz/` (the scraped-bundle client, batching
   and 400-backoff; import from `qobuz/index.js`), `tidal/` and `spotify/` (each
   a client, model parsers and the service; probed live 2026-11-23, results at

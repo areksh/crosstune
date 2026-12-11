@@ -2159,8 +2159,11 @@ export type SettingsArgs =
 /**
  * Parse the arguments for the `settings` command: nothing (show), `never add
  * | remove [--artist | --track | --album] <term>...` (artists by default),
- * `never clear`, `offer-never on|off`, `never-in-managed on|off` or `lastfm`
- * (show), `lastfm <username> <api-key>`, `lastfm check|off|clear-cache`. Terms are
+ * `never clear`, `offer-never on|off`, `never-in-managed on|off`,
+ * `default <keep|public|fit|service|similar-from|suggest-from> <value>`,
+ * `lastfm` (show), `lastfm <username> <api-key>`, `lastfm check|off|clear-cache`,
+ * `listenbrainz` (show), `listenbrainz on|<token>`, `listenbrainz check|off|clear-cache`,
+ * `musicbrainz` (show), `musicbrainz on|off|clear-cache`. Terms are
  * checked here so a typo fails before anything is read.
  *
  * @throws {Error} on an unknown action, a missing or invalid term or value.

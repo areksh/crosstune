@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { SourceCache } from "../sources/cache.js";
 import type { RecordingIds } from "../sources/capabilities.js";
-import type { SourceError } from "../sources/errors.js";
+import { sourceError, type SourceError } from "../sources/errors.js";
 import { ARTIST_ALGORITHM, RECORDING_ALGORITHM, createListenbrainzClient } from "./client.js";
 
 interface Call { url: string; headers: Record<string, string> }
@@ -104,6 +104,59 @@ describe("similarTracks", () => {
     await client.similarTracks("A", "T", 5, { isrc: "I" }); // similar songs are cached, but the id must not be
     expect(calls).toHaveLength(before);
     expect(client.hasTracks("A", "T")).toBe(true);
+  });
+
+  it("a stayed-unavailable acr-lookup and an unknown MusicBrainz make no 'not known' answer: the next call asks again", async () => {
+    const { client, calls, store } = setup([{ status: 503 }, { status: 503 }, { status: 503 }, { status: 503 }, { body: [rec("r1", "One", "X", 1)] }]);
+    expect(await client.similarTracks("A", "T", 5)).toBeUndefined();
+    expect(client.hasTracks("A", "T")).toBe(false);
+    expect([...store.keys()].some((k) => k.includes("lb.recording-id"))).toBe(false);
+    const before = calls.length;
+    store.clear();
+    expect(await client.similarTracks("A", "T", 5)).toBeUndefined();
+    expect(calls.length).toBeGreaterThan(before);
+  });
+
+  it("after an unsettled miss, a recovered second call makes requests and returns songs", async () => {
+    const { client, calls } = setup([
+      { status: 503 }, { status: 503 }, { status: 503 }, { status: 503 }, // acr-lookup down
+      { body: [{ recording_mbid: "canon", recording_name: "T", artist_credit_name: "A" }] }, // recovered
+      { body: [rec("r1", "One", "X", 1)] },
+    ]);
+    expect(await client.similarTracks("A", "T", 5)).toBeUndefined();
+    expect(client.hasTracks("A", "T")).toBe(false);
+    const before = calls.length;
+    expect(await client.similarTracks("A", "T", 5)).toHaveLength(1);
+    expect(calls.length).toBeGreaterThan(before);
+  });
+
+  it("a MusicBrainz failure on the ISRC falls through to names and is not cached as not known", async () => {
+    const recordingIds = vi.fn(async (q: { isrc?: string }) => {
+      if (q.isrc) throw sourceError("musicbrainz", "unavailable");
+      return undefined;
+    });
+    const { client, store } = setup([{ body: [{ recording_mbid: "canon", recording_name: "T", artist_credit_name: "A" }] }, { body: [rec("r1", "One", "X", 1)] }], { mb: { recordingIds } });
+    expect(await client.similarTracks("A", "T", 5, { isrc: "GBAYE9200070" })).toHaveLength(1);
+    expect(recordingIds).toHaveBeenCalledTimes(1);
+    expect([...store.keys()].some((k) => k.includes("lb.recording-id"))).toBe(false);
+  });
+
+  it("a MusicBrainz failure on the ISRC with nothing else known is not kept as not known", async () => {
+    const recordingIds = vi.fn(async (q: { isrc?: string }) => {
+      if (q.isrc) throw sourceError("musicbrainz", "rate-limited");
+      return undefined;
+    });
+    const { client } = setup([{ body: [] }], { mb: { recordingIds } });
+    expect(await client.similarTracks("A", "T", 5, { isrc: "GBAYE9200070" })).toBeUndefined();
+    expect(client.hasTracks("A", "T")).toBe(false);
+  });
+
+  it("a refused MusicBrainz on the ISRC still stops", async () => {
+    const recordingIds = vi.fn(async () => {
+      throw sourceError("musicbrainz", "bad-credentials");
+    });
+    const { client } = setup([{ body: [] }], { mb: { recordingIds } });
+    expect((await rejection(client.similarTracks("A", "T", 5, { isrc: "GBAYE9200070" }))).kind).toBe("bad-credentials");
   });
 
   it("a transient canonical failure leaves the id uncached", async () => {
