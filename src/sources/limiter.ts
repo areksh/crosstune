@@ -1,6 +1,8 @@
 /** Hands out turns so that at most `perSecond` requests start in any second. */
 export interface Limiter {
   take(): Promise<void>;
+  /** Told the headers of every reply, so a source that says "none left" is left alone until it resets. */
+  observe?(headers: Headers): void;
 }
 
 export interface LimiterClock {
@@ -24,8 +26,11 @@ const realClock: LimiterClock = {
 export function createLimiter(perSecond: number, clock: LimiterClock = realClock): Limiter {
   const recent: number[] = []; // times of the last `perSecond` turns, oldest first
   let tail: Promise<void> = Promise.resolve();
+  let heldUntil = 0; // no turn before this time: the source said none remain
 
   async function turn(): Promise<void> {
+    const held = heldUntil - clock.now();
+    if (held > 0) await clock.sleep(held);
     const oldest = recent.length >= perSecond ? recent[0] : undefined;
     if (oldest !== undefined) {
       const wait = oldest + 1000 - clock.now();
@@ -40,6 +45,12 @@ export function createLimiter(perSecond: number, clock: LimiterClock = realClock
       const mine = tail.then(turn);
       tail = mine;
       return mine;
+    },
+    observe(headers: Headers): void {
+      const remaining = headers.get("x-ratelimit-remaining");
+      const resetIn = Number(headers.get("x-ratelimit-reset-in"));
+      if (remaining === null || Number(remaining) > 0 || !Number.isFinite(resetIn) || resetIn <= 0) return;
+      heldUntil = Math.max(heldUntil, clock.now() + resetIn * 1000);
     },
   };
 }

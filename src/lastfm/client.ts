@@ -2,6 +2,7 @@ import type { SourceCache } from "../sources/cache.js";
 import { cacheKey } from "../sources/cache.js";
 import type { SimilarArtists, SimilarSongs } from "../sources/capabilities.js";
 import { SourceError, sourceError } from "../sources/errors.js";
+import { sourceRequest, type SourceHttp } from "../sources/http.js";
 import type { Limiter } from "../sources/limiter.js";
 import {
   checkReply,
@@ -20,55 +21,29 @@ export interface LastfmClientOptions {
   limiter: Limiter;
   cache?: SourceCache;
   sleep?: (ms: number) => Promise<void>;
-  /** How long one request may take; {@link REQUEST_TIMEOUT_MS} unless a test says otherwise. */
+  /** How long one request may take; the shared default unless a test says otherwise. */
   timeoutMs?: number;
 }
 
 const ENDPOINT = "https://ws.audioscrobbler.com/2.0/";
-const RETRY_WAITS_MS = [1000, 2000, 4000];
-/** A request that has not answered by then is given up as unavailable (and retried). */
-export const REQUEST_TIMEOUT_MS = 10_000;
 /** A stored answer is the full list; callers ask for this many and slice. */
 const FULL = 30;
 
-const realSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
 export function createLastfmClient(options: LastfmClientOptions): LastfmClient {
   const { apiKey, username, limiter, cache } = options;
-  const sleep = options.sleep ?? realSleep;
-  const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
 
-  async function requestOnce(params: Record<string, string>): Promise<Record<string, unknown>> {
-    await limiter.take();
+  const http: SourceHttp = {
+    fetch: options.fetch,
+    limiter,
+    source: "lastfm",
+    ...(options.sleep ? { sleep: options.sleep } : {}),
+    ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+  };
+
+  function request(params: Record<string, string>): Promise<Record<string, unknown>> {
     const url = new URL(ENDPOINT);
     for (const [k, v] of Object.entries({ ...params, api_key: apiKey, format: "json" })) url.searchParams.set(k, v);
-    let status: number;
-    let body: unknown;
-    try {
-      const res = await options.fetch(url.toString(), {
-        headers: { "User-Agent": "crosstune" },
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      status = res.status;
-      body = await res.json().catch(() => undefined);
-    } catch {
-      // Node's own message can carry the URL, and the URL carries the key.
-      throw sourceError("lastfm", "unavailable");
-    }
-    return checkReply(status, body);
-  }
-
-  async function request(params: Record<string, string>): Promise<Record<string, unknown>> {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await requestOnce(params);
-      } catch (e) {
-        const retryable = e instanceof SourceError && (e.kind === "rate-limited" || e.kind === "unavailable");
-        const wait = RETRY_WAITS_MS[attempt];
-        if (!retryable || wait === undefined) throw e;
-        await sleep(wait);
-      }
-    }
+    return sourceRequest(http, { url: url.toString() }, ({ status, body }) => checkReply(status, body));
   }
 
   /** A stored list, or null for "Last.fm does not know it"; anything else is a miss. */

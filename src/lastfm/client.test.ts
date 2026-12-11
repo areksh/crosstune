@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { cacheKey, type SourceCache } from "../sources/cache.js";
 import { createLastfmClient, type LastfmClientOptions } from "./client.js";
+import { USER_AGENT } from "../sources/version.js";
 import type { SourceError } from "../sources/errors.js";
 
 interface Call { url: string; headers: Record<string, string> }
@@ -41,7 +42,7 @@ describe("createLastfmClient", () => {
     const url = new URL(calls[0]!.url);
     expect(url.origin + url.pathname).toBe("https://ws.audioscrobbler.com/2.0/");
     expect(Object.fromEntries(url.searchParams)).toMatchObject({ method: "track.getsimilar", artist: "Massive Attack", track: "Teardrop", limit: "30", autocorrect: "1", format: "json", api_key: "KEY" });
-    expect(calls[0]!.headers["user-agent"]).toBe("crosstune");
+    expect(calls[0]!.headers["user-agent"]).toBe(USER_AGENT);
   });
   it("asks artist.getSimilar", async () => {
     const { client, calls } = setup([{ body: { similarartists: { artist: [{ name: "Portishead", match: "1" }] } } }]);
