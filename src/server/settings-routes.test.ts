@@ -36,7 +36,7 @@ describe("settings routes", () => {
       never: { artists: ["A"], tracks: [], albums: [] },
       offerNeverAfterRemove: false,
       neverInManaged: false,
-      defaults: { keep: [], publicPlaylists: false, fitMinutes: null, service: null, similarFrom: "service", suggestFrom: "lastfm" },
+      defaults: { keep: [], publicPlaylists: false, fitMinutes: null, service: null, similarFrom: "service", suggestFrom: "lastfm", tracksPerArtist: null, suggestCount: null, suggestSeeds: null, newReleasesDays: null, newReleasesInclude: null, discoveryArtists: null, discoveryTracksPerArtist: null },
     });
   });
 
@@ -44,7 +44,7 @@ describe("settings routes", () => {
     const store = neverArtists("A");
     const res = await settingsRoutes(put({ defaults: { keep: ["first-added", "highest-quality"], fitMinutes: 60 } }), store);
     expect(res.status).toBe(200);
-    const want = { keep: ["first-added", "highest-quality"], publicPlaylists: false, fitMinutes: 60, service: null, similarFrom: "service", suggestFrom: "lastfm" };
+    const want = { keep: ["first-added", "highest-quality"], publicPlaylists: false, fitMinutes: 60, service: null, similarFrom: "service", suggestFrom: "lastfm", tracksPerArtist: null, suggestCount: null, suggestSeeds: null, newReleasesDays: null, newReleasesInclude: null, discoveryArtists: null, discoveryTracksPerArtist: null };
     expect(res.body).toMatchObject({ settings: { defaults: want }, problems: [] });
     expect(store.read().settings.defaults).toEqual(want);
     expect(store.read().settings.never.artists).toEqual(["A"]);

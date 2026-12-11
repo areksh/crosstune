@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import type { Defaults } from "../settings/model.js";
+import { NO_DEFAULTS } from "../settings/model.js";
 import {
   fallbackService,
+  discoverySizes,
   fieldValues,
   fitOptions,
   FIT_FIELDS,
@@ -11,15 +12,19 @@ import {
   keepToSave,
   mayFill,
   PUBLIC_FIELDS,
+  RELEASES_INCLUDE_FIELDS,
+  RELEASES_SINCE_FIELD,
   serviceToRemember,
+  VALUE_FIELDS,
 } from "./defaults.js";
 
 const page = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
-const none: Defaults = { keep: [], publicPlaylists: false, fitMinutes: null, service: null };
+const none = NO_DEFAULTS;
 
 describe("the fields the defaults fill", () => {
   it("each exists exactly once in the page", () => {
-    for (const id of [...PUBLIC_FIELDS, ...FIT_FIELDS, KEEP_FIELDS.first, KEEP_FIELDS.then]) {
+    const ids = [...PUBLIC_FIELDS, ...FIT_FIELDS, KEEP_FIELDS.first, KEEP_FIELDS.then, ...Object.values(VALUE_FIELDS), RELEASES_SINCE_FIELD, ...Object.values(RELEASES_INCLUDE_FIELDS)];
+    for (const id of ids) {
       expect(page.split(`id="${id}"`).length - 1, id).toBe(1);
     }
   });
@@ -164,5 +169,44 @@ describe("keepToSave", () => {
   });
   it("saves both when they differ", () => {
     expect(keepToSave("highest-quality", "oldest")).toEqual(["highest-quality", "oldest"]);
+  });
+});
+
+describe("the tool defaults", () => {
+  const today = new Date("2026-12-11T10:00:00Z");
+  it("fill nothing when none is saved", () => {
+    expect(fieldValues(none, today).values).toEqual({});
+    expect(fieldValues(none, today).choices).toEqual({});
+  });
+  it("fill the matching fields", () => {
+    const { values } = fieldValues(
+      { ...none, tracksPerArtist: 4, suggestCount: 40, suggestSeeds: "all", discoveryArtists: 20, discoveryTracksPerArtist: 6, newReleasesDays: 14 },
+      today,
+    );
+    expect(values).toEqual({
+      "per-artist": "4",
+      "suggest-count": "40",
+      "suggest-cap": "all",
+      "managed-discovery-artists": "20",
+      "managed-discovery-tracks": "6",
+      "releases-since": "2026-11-27",
+    });
+  });
+  it("tick exactly the saved release kinds", () => {
+    expect(fieldValues({ ...none, newReleasesInclude: ["album", "live"] }, today).choices).toEqual({
+      "releases-include-album": true,
+      "releases-include-ep-single": false,
+      "releases-include-live": true,
+      "releases-include-compilation": false,
+    });
+  });
+  it("leave a form that sets its own fields to that form", () => {
+    expect(mayFill(VALUE_FIELDS.discoveryArtists, false)).toBe(false);
+    expect(mayFill(VALUE_FIELDS.tracksPerArtist, false)).toBe(true);
+  });
+  it("give a new discovery job the saved sizes, else the built-in ones", () => {
+    expect(discoverySizes(none)).toEqual({ artists: 10, tracks: 3 });
+    expect(discoverySizes({ ...none, discoveryArtists: 20 })).toEqual({ artists: 20, tracks: 3 });
+    expect(discoverySizes({ ...none, discoveryTracksPerArtist: 6 })).toEqual({ artists: 10, tracks: 6 });
   });
 });

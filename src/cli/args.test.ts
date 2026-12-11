@@ -35,6 +35,7 @@ import {
   parseUpgradeArgs,
   parseWordPlayArgs,
 } from "./args.js";
+import { NO_DEFAULTS } from "../settings/model.js";
 
 describe("extractLogLevel", () => {
   it("defaults to info and leaves the arguments untouched", () => {
@@ -1595,6 +1596,17 @@ describe("parseSettingsArgs", () => {
     [["default", "service", "none"], { action: "default", change: { service: null } }],
     [["default", "similar-from", "lastfm"], { action: "default", change: { similarFrom: "lastfm" } }],
     [["default", "suggest-from", "listenbrainz"], { action: "default", change: { suggestFrom: "listenbrainz" } }],
+    [["default", "tracks-per-artist", "5"], { action: "default", change: { tracksPerArtist: 5 } }],
+    [["default", "tracks-per-artist", "none"], { action: "default", change: { tracksPerArtist: null } }],
+    [["default", "suggest-count", "40"], { action: "default", change: { suggestCount: 40 } }],
+    [["default", "suggest-seeds", "all"], { action: "default", change: { suggestSeeds: "all" } }],
+    [["default", "suggest-seeds", "250"], { action: "default", change: { suggestSeeds: 250 } }],
+    [["default", "suggest-seeds", "none"], { action: "default", change: { suggestSeeds: null } }],
+    [["default", "new-releases-days", "14"], { action: "default", change: { newReleasesDays: 14 } }],
+    [["default", "new-releases-include", "albums,live"], { action: "default", change: { newReleasesInclude: ["album", "live"] } }],
+    [["default", "new-releases-include", "none"], { action: "default", change: { newReleasesInclude: null } }],
+    [["default", "discovery-artists", "20"], { action: "default", change: { discoveryArtists: 20 } }],
+    [["default", "discovery-tracks", "none"], { action: "default", change: { discoveryTracksPerArtist: null } }],
     [["lastfm"], { action: "lastfm-show" }],
     [["lastfm", "rj", "a".repeat(32)], { action: "lastfm-set", username: "rj", apiKey: "a".repeat(32) }],
     [["lastfm", "off"], { action: "lastfm-off" }],
@@ -1638,6 +1650,15 @@ describe("parseSettingsArgs", () => {
     [["default", "similar-from", "deezer"], /settings default similar-from needs one of: service, qobuz, tidal, lastfm, listenbrainz/],
     [["default", "suggest-from", "x"], /settings default suggest-from needs one of: lastfm, listenbrainz/],
     [["default", "fit", "60", "extra"], /from 1 to 1440, or none/],
+    [["default", "tracks-per-artist", "0"], /settings default tracks-per-artist needs a whole number from 1 to 100, or none/],
+    [["default", "suggest-count", "101"], /settings default suggest-count needs a whole number from 1 to 100, or none/],
+    [["default", "new-releases-days", "366"], /from 1 to 365, or none/],
+    [["default", "discovery-artists", "51"], /from 1 to 50, or none/],
+    [["default", "discovery-tracks", "11"], /from 1 to 10, or none/],
+    [["default", "discovery-tracks"], /from 1 to 10, or none/],
+    [["default", "suggest-seeds", "75"], /settings default suggest-seeds needs one of: 50, 100, 250, 500, all, or none/],
+    [["default", "new-releases-include", "movies"], /Unknown release kind/],
+    [["default", "new-releases-include"], /needs a list of kinds/],
   ])("parseSettingsArgs(%j) throws", (argv, message) => expect(() => parseSettingsArgs(argv)).toThrow(message));
 });
 
@@ -2021,5 +2042,43 @@ describe("parseSettingsArgs: cache", () => {
     expect(() => parseSettingsArgs(["cache", "track", "week"])).toThrow("settings cache track needs a whole number of days");
     expect(() => parseSettingsArgs(["cache", "clear", "nope"])).toThrow(/Unknown cache kind: nope/);
     expect(() => parseSettingsArgs(["cache", "playlists", "maybe"])).toThrow("settings cache playlists needs on or off");
+  });
+});
+
+describe("saved tool defaults in the parsers", () => {
+  const saved = {
+    ...NO_DEFAULTS,
+    tracksPerArtist: 4,
+    suggestCount: 40,
+    suggestSeeds: 250 as const,
+    newReleasesDays: 14,
+    newReleasesInclude: ["album", "live"] as ("album" | "live")[],
+    discoveryArtists: 20,
+    discoveryTracksPerArtist: 6,
+  };
+  it("playlist-from-artists takes the saved count without --tracks, and --tracks wins", () => {
+    expect(parsePlaylistArgs(["--name", "x", "A"], saved).tracksPerArtist).toBe(4);
+    expect(parsePlaylistArgs(["--name", "x", "A", "--tracks", "7"], saved).tracksPerArtist).toBe(7);
+    expect(parsePlaylistArgs(["--name", "x", "A"]).tracksPerArtist).toBeUndefined();
+  });
+  it("suggest-songs takes the saved count and seeds, and each flag wins", () => {
+    expect(parseSuggestSongsArgs(["123"], saved)).toMatchObject({ count: 40, cap: 250 });
+    expect(parseSuggestSongsArgs(["123", "--count", "10", "--from-songs", "all"], saved)).toMatchObject({ count: 10, cap: "all" });
+    expect(parseSuggestSongsArgs(["123"])).toMatchObject({ count: 25, cap: 100 });
+  });
+  it("new-releases takes the saved window and kinds, and --days, --since and --include win", () => {
+    expect(parseNewReleasesArgs([], saved)).toMatchObject({ days: 14, include: ["album", "live"] });
+    expect(parseNewReleasesArgs(["--days", "3", "--include", "eps"], saved)).toMatchObject({ days: 3, include: ["ep-single"] });
+    const since = parseNewReleasesArgs(["--since", "2026-01-01"], saved);
+    expect(since.since).toBe("2026-01-01");
+    expect(since.days).toBeUndefined();
+    expect(parseNewReleasesArgs([]).days).toBeUndefined();
+  });
+  it("a new discovery job takes the saved sizes; a flag wins; other jobs are unchanged", () => {
+    const source = (args: string[], defaults = saved) => (parseJobsArgs(["create", ...args, "--name", "Radio"], defaults) as { definition: { source: Record<string, unknown> } }).definition.source;
+    expect(source(["discovery", "Air"])).toMatchObject({ artistsPerRotation: 20, tracksPerArtist: 6 });
+    expect(source(["discovery", "Air", "--artists-per-rotation", "8", "--tracks-per-artist", "2"])).toMatchObject({ artistsPerRotation: 8, tracksPerArtist: 2 });
+    expect(source(["discovery", "Air"], NO_DEFAULTS)).not.toHaveProperty("artistsPerRotation");
+    expect(source(["new-releases", "Air"])).not.toHaveProperty("artistsPerRotation");
   });
 });

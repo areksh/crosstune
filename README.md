@@ -1504,11 +1504,22 @@ npm run dev -- settings default fit 60                        # minutes, 1 to 14
 npm run dev -- settings default service tidal                 # `none` clears
 npm run dev -- settings default similar-from lastfm           # where similar artists come from: service (default), qobuz, tidal, lastfm, listenbrainz
 npm run dev -- settings default suggest-from listenbrainz     # where Suggest songs asks: lastfm (default) or listenbrainz
+npm run dev -- settings default tracks-per-artist 5            # top tracks per artist, 1 to 100 (built in: 10); `none` clears
+npm run dev -- settings default suggest-count 40              # songs Suggest songs looks for, 1 to 100 (built in: 25)
+npm run dev -- settings default suggest-seeds 250             # songs it asks about: 50, 100, 250, 500 or all (built in: 100)
+npm run dev -- settings default new-releases-days 14          # the window of New releases, 1 to 365 days (built in: 30)
+npm run dev -- settings default new-releases-include albums,live  # kinds: albums, eps, live, compilations (built in: albums,eps)
+npm run dev -- settings default discovery-artists 20          # a new discovery job's artists per rotation, 1 to 50 (built in: 10)
+npm run dev -- settings default discovery-tracks 5            # and its tracks per artist, 1 to 10 (built in: 3)
 
 # Say "not this time" for one run
 npm run dev -- playlist-from-artists --name "Mix" --private --no-fit "Air"
 ```
 
+- The tool defaults above (**tracks-per-artist** to **discovery-tracks**) fill
+  what a command's flag, or a request that leaves the value out, would
+  otherwise take from the built-in value; a flag or a value sent always wins,
+  and a discovery job already saved keeps its own sizes.
 - **keep** is the Deduplicator's chain: `deduplicate` takes it as `--keep`, and
   the web page's two *Keep the* boxes start with it. It is not used by
   `combine`, `backup` or `jobs create` (their `--keep` means something else),

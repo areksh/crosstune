@@ -39,6 +39,7 @@ import {
   type CombineSource,
 } from "../features/combine.js";
 import { KEEP_STRATEGIES, type KeepStrategy } from "../features/deduplicate.js";
+import { DISCOVERY_LIMITS } from "../features/tool-limits.js";
 import {
   DEFAULT_NEW_RELEASE_INCLUDE,
   isIsoDate,
@@ -925,13 +926,14 @@ function smartSource(value: Raw): SmartSource {
   );
 }
 
+
 function discoverySource(value: Raw): DiscoverySource {
   const def: DiscoverySource = {
     type: "discovery",
     seeds: feedArtists(value["seeds"], "source.seeds"),
     similar: similarSpec(value["similar"], "similar", 10),
-    artistsPerRotation: optionalInteger(value["artistsPerRotation"], "artistsPerRotation", 1, 50, 10),
-    tracksPerArtist: optionalInteger(value["tracksPerArtist"], "tracksPerArtist", 1, 10, 3),
+    artistsPerRotation: optionalInteger(value["artistsPerRotation"], "artistsPerRotation", DISCOVERY_LIMITS.artistsPerRotation.min, DISCOVERY_LIMITS.artistsPerRotation.max, DISCOVERY_LIMITS.artistsPerRotation.fallback),
+    tracksPerArtist: optionalInteger(value["tracksPerArtist"], "tracksPerArtist", DISCOVERY_LIMITS.tracksPerArtist.min, DISCOVERY_LIMITS.tracksPerArtist.max, DISCOVERY_LIMITS.tracksPerArtist.fallback),
     rotation: oneOf(value["rotation"], "source.rotation", ["day", "week"] as const, "week"),
     avoidRepeatsFor: optionalInteger(value["avoidRepeatsFor"], "avoidRepeatsFor", 0, 52, 8),
     skipFavouriteTracks: optionalBoolean(value["skipFavouriteTracks"], "skipFavouriteTracks", true),

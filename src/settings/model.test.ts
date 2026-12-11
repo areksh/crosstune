@@ -192,10 +192,10 @@ describe("defaults", () => {
   it("an old file reads as NO_DEFAULTS with no problem", () => {
     expect(readSettings({ version: 1, never: {}, offerNeverAfterRemove: true }).settings.defaults).toEqual(NO_DEFAULTS);
     expect(readSettings({ version: 1 }).problems).toEqual([]);
-    expect(NO_DEFAULTS).toEqual({ keep: [], publicPlaylists: false, fitMinutes: null, service: null, similarFrom: "service", suggestFrom: "lastfm" });
+    expect(NO_DEFAULTS).toEqual({ keep: [], publicPlaylists: false, fitMinutes: null, service: null, similarFrom: "service", suggestFrom: "lastfm", tracksPerArtist: null, suggestCount: null, suggestSeeds: null, newReleasesDays: null, newReleasesInclude: null, discoveryArtists: null, discoveryTracksPerArtist: null });
   });
   it("reads good stored defaults", () => {
-    const stored = { keep: ["first-added", "highest-quality"], publicPlaylists: true, fitMinutes: 60, service: "tidal", similarFrom: "lastfm", suggestFrom: "listenbrainz" };
+    const stored = { keep: ["first-added", "highest-quality"], publicPlaylists: true, fitMinutes: 60, service: "tidal", similarFrom: "lastfm", suggestFrom: "listenbrainz", tracksPerArtist: null, suggestCount: null, suggestSeeds: null, newReleasesDays: null, newReleasesInclude: null, discoveryArtists: null, discoveryTracksPerArtist: null };
     expect(readSettings({ defaults: stored })).toEqual({ settings: { ...DEFAULT_SETTINGS, defaults: stored }, problems: [] });
   });
   it("drops each invalid value with a problem and keeps the others", () => {
@@ -206,7 +206,7 @@ describe("defaults", () => {
     expect(problems).toHaveLength(4);
     expect(problems[0]).toMatch(/^defaults\.keep: /);
     const mixed = readSettings({ defaults: { keep: ["newest"], publicPlaylists: true, fitMinutes: 1.5, service: "spotify" } });
-    expect(mixed.settings.defaults).toEqual({ keep: ["newest"], publicPlaylists: true, fitMinutes: null, service: "spotify", similarFrom: "service", suggestFrom: "lastfm" });
+    expect(mixed.settings.defaults).toEqual({ keep: ["newest"], publicPlaylists: true, fitMinutes: null, service: "spotify", similarFrom: "service", suggestFrom: "lastfm", tracksPerArtist: null, suggestCount: null, suggestSeeds: null, newReleasesDays: null, newReleasesInclude: null, discoveryArtists: null, discoveryTracksPerArtist: null });
     expect(mixed.problems).toHaveLength(1);
   });
   it("drops a keep of three or a repeat, and a defaults that is not an object", () => {
@@ -232,18 +232,18 @@ describe("defaults", () => {
   const current: Settings = {
     ...DEFAULT_SETTINGS,
     never: { artists: ["A"], tracks: [], albums: [] },
-    defaults: { keep: ["newest"], publicPlaylists: true, fitMinutes: 60, service: "qobuz", similarFrom: "service", suggestFrom: "lastfm" },
+    defaults: { keep: ["newest"], publicPlaylists: true, fitMinutes: 60, service: "qobuz", similarFrom: "service", suggestFrom: "lastfm", tracksPerArtist: null, suggestCount: null, suggestSeeds: null, newReleasesDays: null, newReleasesInclude: null, discoveryArtists: null, discoveryTracksPerArtist: null },
   };
   it("merges only the keys given, leaving the never-list and the other defaults", () => {
     const next = changeSettings(current, { defaults: { fitMinutes: 90 } });
-    expect(next.defaults).toEqual({ keep: ["newest"], publicPlaylists: true, fitMinutes: 90, service: "qobuz", similarFrom: "service", suggestFrom: "lastfm" });
+    expect(next.defaults).toEqual({ keep: ["newest"], publicPlaylists: true, fitMinutes: 90, service: "qobuz", similarFrom: "service", suggestFrom: "lastfm", tracksPerArtist: null, suggestCount: null, suggestSeeds: null, newReleasesDays: null, newReleasesInclude: null, discoveryArtists: null, discoveryTracksPerArtist: null });
     expect(next.never).toEqual(current.never);
     expect(changeSettings(current, { defaults: { keep: ["oldest", "last-added"], publicPlaylists: false, service: "spotify" } }).defaults)
-      .toEqual({ keep: ["oldest", "last-added"], publicPlaylists: false, fitMinutes: 60, service: "spotify", similarFrom: "service", suggestFrom: "lastfm" });
+      .toEqual({ keep: ["oldest", "last-added"], publicPlaylists: false, fitMinutes: 60, service: "spotify", similarFrom: "service", suggestFrom: "lastfm", tracksPerArtist: null, suggestCount: null, suggestSeeds: null, newReleasesDays: null, newReleasesInclude: null, discoveryArtists: null, discoveryTracksPerArtist: null });
   });
   it("clears keep with [] and fit and service with null", () => {
     expect(changeSettings(current, { defaults: { keep: [], fitMinutes: null, service: null } }).defaults)
-      .toEqual({ keep: [], publicPlaylists: true, fitMinutes: null, service: null, similarFrom: "service", suggestFrom: "lastfm" });
+      .toEqual({ keep: [], publicPlaylists: true, fitMinutes: null, service: null, similarFrom: "service", suggestFrom: "lastfm", tracksPerArtist: null, suggestCount: null, suggestSeeds: null, newReleasesDays: null, newReleasesInclude: null, discoveryArtists: null, discoveryTracksPerArtist: null });
   });
   it("reads a missing similarFrom as service", () => expect(readSettings({}).settings.defaults.similarFrom).toBe("service"));
   it("reports a bad similarFrom", () => {
@@ -291,5 +291,58 @@ describe("defaults", () => {
     const next = changeSettings(current, { never: { artists: ["A", "B"] }, defaults: { fitMinutes: null } });
     expect(next.never.artists).toEqual(["A", "B"]);
     expect(next.defaults.fitMinutes).toBeNull();
+  });
+});
+
+describe("tool defaults", () => {
+  const good = {
+    tracksPerArtist: 5,
+    suggestCount: 40,
+    suggestSeeds: "all",
+    newReleasesDays: 14,
+    newReleasesInclude: ["album", "live"],
+    discoveryArtists: 20,
+    discoveryTracksPerArtist: 4,
+  };
+  it("are null (the built-in value) by default and in an old file", () => {
+    expect(NO_DEFAULTS).toMatchObject({ tracksPerArtist: null, suggestCount: null, suggestSeeds: null, newReleasesDays: null, newReleasesInclude: null, discoveryArtists: null, discoveryTracksPerArtist: null });
+    expect(readSettings({ defaults: { fitMinutes: 30 } }).settings.defaults.suggestSeeds).toBeNull();
+  });
+  it("are read when good, without a problem", () => {
+    const read = readSettings({ defaults: good });
+    expect(read.settings.defaults).toMatchObject(good);
+    expect(read.problems).toEqual([]);
+  });
+  it.each([
+    ["tracksPerArtist", 0], ["tracksPerArtist", 101], ["tracksPerArtist", 2.5],
+    ["suggestCount", 0], ["suggestCount", 101],
+    ["suggestSeeds", 75], ["suggestSeeds", "100"],
+    ["newReleasesDays", 0], ["newReleasesDays", 366],
+    ["newReleasesInclude", []], ["newReleasesInclude", ["albums"]], ["newReleasesInclude", ["album", "album"]], ["newReleasesInclude", "album"],
+    ["discoveryArtists", 51], ["discoveryArtists", 0],
+    ["discoveryTracksPerArtist", 11], ["discoveryTracksPerArtist", "3"],
+  ])("a stored %s of %j is dropped with a problem, and a change refuses it", (key, value) => {
+    const read = readSettings({ defaults: { [key]: value } });
+    expect(read.settings.defaults[key as keyof typeof good]).toBeNull();
+    expect(read.problems).toHaveLength(1);
+    expect(read.problems[0]).toMatch(new RegExp(`^defaults\\.${key}: `));
+    expect(() => changeSettings(DEFAULT_SETTINGS, { defaults: { [key]: value } })).toThrow(new RegExp(`^defaults\\.${key} must be `));
+  });
+  it("take the edges of their ranges", () => {
+    const edges = { tracksPerArtist: 100, suggestCount: 1, newReleasesDays: 365, discoveryArtists: 50, discoveryTracksPerArtist: 10 };
+    expect(changeSettings(DEFAULT_SETTINGS, { defaults: edges }).defaults).toMatchObject(edges);
+    expect(changeSettings(DEFAULT_SETTINGS, { defaults: { tracksPerArtist: 1, discoveryArtists: 1 } }).defaults).toMatchObject({ tracksPerArtist: 1, discoveryArtists: 1 });
+  });
+  it("change one at a time and clear with null", () => {
+    const set = changeSettings(DEFAULT_SETTINGS, { defaults: good });
+    expect(set.defaults).toMatchObject(good);
+    const cleared = changeSettings(set, { defaults: { suggestSeeds: null, newReleasesInclude: null, newReleasesDays: null } });
+    expect(cleared.defaults).toMatchObject({ ...good, suggestSeeds: null, newReleasesInclude: null, newReleasesDays: null });
+  });
+  it("never alias the include list of another copy", () => {
+    const set = changeSettings(DEFAULT_SETTINGS, { defaults: { newReleasesInclude: ["album"] } });
+    const next = changeSettings(set, { offerNeverAfterRemove: false });
+    next.defaults.newReleasesInclude!.push("live");
+    expect(set.defaults.newReleasesInclude).toEqual(["album"]);
   });
 });

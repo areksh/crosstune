@@ -22,7 +22,7 @@ import type { AcceptOutcome, RunSummary } from "../jobs/run-due.js";
 import type { RunRecord } from "../jobs/stores.js";
 import type { LinksService } from "../sync/service.js";
 import { jobsService } from "../jobs/service.js";
-import { SettingsFileError } from "../settings/model.js";
+import { DEFAULT_SETTINGS, SettingsFileError, type Settings } from "../settings/model.js";
 import { MemorySettings, neverArtists } from "./settings-store.test-support.js";
 import { MemoryNotify } from "./notify-store.test-support.js";
 import { ServiceHub } from "../services/hub.js";
@@ -2156,6 +2156,62 @@ describe("POST /api/resolve-discography", () => {
       const res = await handleApi(request("POST", "/api/resolve-discography", body), deps());
       expect(res.status).toBe(400);
     }
+  });
+});
+
+describe("saved tool defaults in the routes", () => {
+  const withDefaults = (defaults: Partial<Settings["defaults"]>): MemorySettings =>
+    new MemorySettings({ ...DEFAULT_SETTINGS, defaults: { ...DEFAULT_SETTINGS.defaults, ...defaults } });
+  const top = (n: number) => Array.from({ length: n }, (_, i) => ({ id: qid(100 + i), title: `T${i}`, artist: "Portishead" }));
+  const resolveSvc = () =>
+    service({
+      searchArtists: vi.fn(async (q: string) => [{ id: qid(5), name: q }]),
+      getArtistTopTracks: vi.fn(async () => top(30)),
+    });
+  const resolved = async (body: Record<string, unknown>, settings?: MemorySettings) => {
+    const res = await handleApi(
+      request("POST", "/api/resolve", { artists: ["Portishead"], ...body }),
+      deps({ service: resolveSvc(), ...(settings !== undefined && { settings }) }),
+    );
+    return (res.body as { resolvedArtists: { tracks: unknown[] }[] }).resolvedArtists[0]!.tracks.length;
+  };
+
+  it("resolve uses the saved tracks per artist when the request leaves it out, else the built-in count", async () => {
+    expect(await resolved({}, withDefaults({ tracksPerArtist: 4 }))).toBe(4);
+    expect(await resolved({})).toBe(10);
+    expect(await resolved({}, withDefaults({}))).toBe(10);
+  });
+  it("resolve takes the request's count over the saved one", async () => {
+    expect(await resolved({ tracksPerArtist: 6 }, withDefaults({ tracksPerArtist: 4 }))).toBe(6);
+  });
+
+  const releasesSvc = () => {
+    const days = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+    return service({
+      getFavoriteArtists: vi.fn(async () => [{ id: qid(1), name: "Tricky" }]),
+      getArtistReleases: vi.fn(async () => ({
+        releases: [
+          { id: "new", title: "New", artist: "Tricky", artistId: qid(1), releaseType: "album", releaseDate: days(3) },
+          { id: "mid", title: "Mid", artist: "Tricky", artistId: qid(1), releaseType: "album", releaseDate: days(20) },
+          { id: "live", title: "Live", artist: "Tricky", artistId: qid(1), releaseType: "live", releaseDate: days(3) },
+        ] as Release[],
+        truncated: false,
+      })),
+    });
+  };
+  const found = async (body: Record<string, unknown>, settings: MemorySettings) =>
+    ((await handleApi(request("POST", "/api/new-releases", { source: { type: "favourites" }, ...body }), deps({ service: releasesSvc(), settings }))).body as {
+      releases: { id: string }[];
+    }).releases.map((r) => r.id).sort();
+
+  it("new releases use the saved window and kinds when the request leaves them out", async () => {
+    expect(await found({}, withDefaults({ newReleasesDays: 7, newReleasesInclude: ["album", "live"] }))).toEqual(["live", "new"]);
+    expect(await found({}, withDefaults({ newReleasesDays: 30 }))).toEqual(["mid", "new"]);
+    expect(await found({}, withDefaults({}))).toEqual(["mid", "new"]);
+  });
+  it("new releases take the request's date and kinds over the saved ones", async () => {
+    const saved = withDefaults({ newReleasesDays: 7, newReleasesInclude: ["live"] });
+    expect(await found({ since: new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10), include: ["album"] }, saved)).toEqual(["mid", "new"]);
   });
 });
 

@@ -129,6 +129,9 @@
  *   crosstune settings default service qobuz|tidal|spotify|none
  *   crosstune settings default similar-from service|qobuz|tidal|lastfm|listenbrainz
  *   crosstune settings default suggest-from lastfm|listenbrainz
+ *   crosstune settings default tracks-per-artist|suggest-count|new-releases-days|discovery-artists|discovery-tracks <number>|none
+ *   crosstune settings default suggest-seeds 50|100|250|500|all|none
+ *   crosstune settings default new-releases-include albums,eps,live,compilations|none
  *   crosstune settings lastfm [<username> <api-key> | check | off | clear-cache]
  *   crosstune settings listenbrainz [on | <token> | check | off | clear-cache]
  *   crosstune settings musicbrainz [on | off | clear-cache]
@@ -646,6 +649,21 @@ let logger: Logger = createLogger(DEFAULT_LOG_LEVEL);
  */
 let output: CommandOutput = createOutput(false, "");
 
+let warnedUnreadableDefaults = false;
+
+/** The saved defaults; an unreadable settings file means none, said once. */
+function savedDefaults(): Defaults {
+  try {
+    return fileSettings().read().settings.defaults;
+  } catch {
+    if (!warnedUnreadableDefaults) {
+      warnedUnreadableDefaults = true;
+      logger.warn("settings.json could not be read; saved defaults were not applied.");
+    }
+    return NO_DEFAULTS;
+  }
+}
+
 /**
  * The command's arguments with the person's saved defaults added (see
  * `default-flags.ts`). Settings are read only where a default could apply to
@@ -655,14 +673,7 @@ function withSavedDefaults(command: string, args: string[], json: boolean): stri
   if (!takesDefaultFlags(command)) {
     return args;
   }
-  let defaults: Defaults = NO_DEFAULTS;
-  if (needsDefaults(command, args.slice(1))) {
-    try {
-      defaults = fileSettings().read().settings.defaults;
-    } catch {
-      logger.warn("settings.json could not be read; saved defaults were not applied.");
-    }
-  }
+  const defaults = needsDefaults(command, args.slice(1)) ? savedDefaults() : NO_DEFAULTS;
   const { argv, used } = withDefaultFlags(command, args.slice(1), defaults);
   const line = usedLine(used);
   if (line !== undefined && !json) {
@@ -849,7 +860,7 @@ async function main(): Promise<void> {
   // Most `jobs` actions only touch the local job files.
   let jobsArgs: JobsArgs | undefined;
   if (command === "jobs") {
-    jobsArgs = parseJobsArgs(args.slice(1));
+    jobsArgs = parseJobsArgs(args.slice(1), args[1] === "create" && args[2] === "discovery" ? savedDefaults() : NO_DEFAULTS);
     if (jobsArgs.action === "create" && jobsArgs.rulesFile !== undefined && jobsArgs.definition.source !== undefined) {
       // Read and check the rules before any sign-in.
       const rules = readRulesFile(jobsArgs.rulesFile, (file) => readFileSync(file, "utf8"));
@@ -2629,6 +2640,14 @@ function showDefaults(defaults: Defaults): void {
   logger.info(`  Service: ${defaults.service === null ? "(not saved)" : SERVICE_LABELS[defaults.service]}`);
   logger.info(`  Similar artists from: ${defaults.similarFrom === "service" ? "the service the tool runs on" : SIMILAR_LABELS[defaults.similarFrom]}`);
   logger.info(`  Similar songs from: ${SOURCE_LABELS[defaults.suggestFrom]}`);
+  const saved = (value: unknown, unit = ""): string => (value === null ? "(not saved)" : `${Array.isArray(value) ? value.join(", ") : String(value)}${unit}`);
+  logger.info(`  Tracks per artist: ${saved(defaults.tracksPerArtist)}`);
+  logger.info(`  Suggested songs: ${saved(defaults.suggestCount)}`);
+  logger.info(`  Songs suggestions are based on: ${saved(defaults.suggestSeeds)}`);
+  logger.info(`  New releases window: ${saved(defaults.newReleasesDays, " days")}`);
+  logger.info(`  New releases kinds: ${saved(defaults.newReleasesInclude)}`);
+  logger.info(`  Discovery artists per rotation: ${saved(defaults.discoveryArtists)}`);
+  logger.info(`  Discovery tracks per artist: ${saved(defaults.discoveryTracksPerArtist)}`);
 }
 
 /** `settings lastfm ...`: the public view only; the key is never printed. */
@@ -2910,7 +2929,7 @@ async function runCheck(client: QobuzClient): Promise<void> {
 function planPlaylistFromArtists(
   argv: string[],
 ): (client: MusicService) => Promise<void> {
-  const parsed = parsePlaylistArgs(argv);
+  const parsed = parsePlaylistArgs(argv, savedDefaults());
   const artists =
     parsed.artists.length > 0 ? parsed.artists : readLinesFromStdin();
   if (artists.length === 0) {
@@ -3902,7 +3921,7 @@ function planCombine(argv: string[]): (client: MusicService) => Promise<void> {
  * and, with `--apply`, adds the exact matches (one history entry).
  */
 function planSuggestSongs(argv: string[]): (client: MusicService) => Promise<void> {
-  const args = parseSuggestSongsArgs(argv);
+  const args = parseSuggestSongsArgs(argv, savedDefaults());
   const filter = toolFilter(undefined, args.ignoreNever) ?? compileTrackFilter({});
   return async (client: MusicService): Promise<void> => {
     const from: SuggestFrom =
@@ -4101,7 +4120,7 @@ function planHealth(argv: string[]): (client: MusicService) => Promise<void> {
  * executor that reports the new releases and, with --apply, writes them.
  */
 function planNewReleases(argv: string[]): (client: MusicService) => Promise<void> {
-  const parsed = parseNewReleasesArgs(argv);
+  const parsed = parseNewReleasesArgs(argv, savedDefaults());
   const filter = toolFilter(parsed.filter, parsed.ignoreNever);
 
   return async (client: MusicService): Promise<void> => {
@@ -4331,7 +4350,7 @@ function printUsage(): void {
       "  crosstune settings never clear",
       "  crosstune settings offer-never on|off",
       "  crosstune settings never-in-managed on|off",
-      "  crosstune settings default keep <strategy>[,<strategy>]|none | public on|off | fit <minutes>|none | service <service>|none | similar-from service|qobuz|tidal|lastfm|listenbrainz | suggest-from lastfm|listenbrainz",
+      "  crosstune settings default keep <strategy>[,<strategy>]|none | public on|off | fit <minutes>|none | service <service>|none | similar-from service|qobuz|tidal|lastfm|listenbrainz | suggest-from lastfm|listenbrainz | tracks-per-artist|suggest-count|new-releases-days|discovery-artists|discovery-tracks <number>|none | suggest-seeds 50|100|250|500|all|none | new-releases-include <kinds>|none",
       "  crosstune settings lastfm [<username> <api-key> | check | off | clear-cache]",
       "  crosstune settings listenbrainz [on | <token> | check | off | clear-cache]",
       "  crosstune settings musicbrainz [on | off | clear-cache]",

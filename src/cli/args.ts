@@ -5,7 +5,7 @@
 import { CACHE_KINDS, type CacheKind } from "../settings/cache.js";
 import type { BackupChange } from "../backup/change.js";
 import { isServiceName, SERVICES, type ServiceName } from "../services/names.js";
-import { isSimilarFrom, isSuggestFrom, MAX_FIT_MINUTES, SIMILAR_SOURCES, SUGGEST_SOURCES, type Defaults, type SimilarFrom, type SuggestFrom } from "../settings/model.js";
+import { isSimilarFrom, isSuggestFrom, MAX_FIT_MINUTES, NO_DEFAULTS, NUMBER_DEFAULTS, SIMILAR_SOURCES, SUGGEST_SOURCES, type Defaults, type NumberDefault, type SimilarFrom, type SuggestFrom } from "../settings/model.js";
 import { serviceOf, type PlaylistId } from "../services/ids.js";
 import {
   COMBINE_KEEPS,
@@ -72,6 +72,7 @@ import {
 } from "../features/word-play.js";
 import type { ReleaseType } from "../services/model.js";
 import type { EventName } from "../notify/model.js";
+import { DISCOVERY_LIMITS } from "../features/tool-limits.js";
 import { JOB_NOTIFY, NEVER_CHOICES, SMART_ORDERS, type JobNotify, type NeverChoice, type Schedule, type Shape } from "../jobs/model.js";
 import type { ScheduleTarget } from "../jobs/schedule-print.js";
 import { DEFAULT_LOG_LEVEL, parseLogLevel, type LogLevel } from "./logger.js";
@@ -474,16 +475,17 @@ function positionalArg(arg: string): string {
  *
  * Recognised options: `--name <name>` (required), `--tracks <n>` (positive
  * integer), `--public`, and the repeatable `--exclude-track <term>`,
- * `--exclude-album <term>` and `--exclude-artist <name>`. All remaining
+ * `--exclude-album <term>` and `--exclude-artist <name>`. Without `--tracks`
+ * the saved default count is used. All remaining
  * positional arguments are artist names. The plan flags (`--order`,
  * `--skip-favourites`, `--one-copy`, `--fit <minutes>`) are {@link PlanFlags}.
  *
  * @throws {Error} if `--name` is missing, `--tracks` is not a positive integer,
  *   or an exclude term is missing or an invalid `/regex/`.
  */
-export function parsePlaylistArgs(argv: readonly string[]): PlaylistArgs {
+export function parsePlaylistArgs(argv: readonly string[], defaults: Defaults = NO_DEFAULTS): PlaylistArgs {
   let playlistName: string | undefined;
-  let tracksPerArtist: number | undefined;
+  let tracksPerArtist: number | undefined = defaults.tracksPerArtist ?? undefined;
   let isPublic = false;
   const artists: string[] = [];
   const filter = new FilterFlags(false);
@@ -1922,7 +1924,7 @@ export interface NewReleasesArgs {
  * @throws {Error} on an invalid or conflicting option, or `--apply` without a
  *   destination.
  */
-export function parseNewReleasesArgs(argv: readonly string[]): NewReleasesArgs {
+export function parseNewReleasesArgs(argv: readonly string[], defaults: Defaults = NO_DEFAULTS): NewReleasesArgs {
   let since: string | undefined;
   let days: number | undefined;
   let playlistId: PlaylistId | undefined;
@@ -2013,12 +2015,14 @@ export function parseNewReleasesArgs(argv: readonly string[]): NewReleasesArgs {
         ? { type: "favourite-albums" }
         : undefined;
   const spec = filter.spec();
+  // The saved window stands in only when neither --days nor --since was given.
+  const windowDays = days ?? (since === undefined ? defaults.newReleasesDays ?? undefined : undefined);
   return {
     source: playlistId === undefined ? { type: "favourites" } : { type: "playlist", playlistId },
-    include: include ?? [...DEFAULT_NEW_RELEASE_INCLUDE],
+    include: include ?? [...(defaults.newReleasesInclude ?? DEFAULT_NEW_RELEASE_INCLUDE)],
     apply,
     ...(since !== undefined && { since }),
-    ...(days !== undefined && { days }),
+    ...(windowDays !== undefined && { days: windowDays }),
     ...(target !== undefined && { target }),
     ignoreNever: filter.ignoreNever(),
     ...(spec !== undefined && { filter: spec }),
@@ -2174,6 +2178,15 @@ export function parseRemoveArtistsArgs(argv: readonly string[]): RemoveArtistsAr
   };
 }
 
+/** The names `settings default` gives the saved defaults that are whole numbers. */
+const NUMBER_FLAGS: Record<string, NumberDefault | undefined> = {
+  "tracks-per-artist": "tracksPerArtist",
+  "suggest-count": "suggestCount",
+  "new-releases-days": "newReleasesDays",
+  "discovery-artists": "discoveryArtists",
+  "discovery-tracks": "discoveryTracksPerArtist",
+};
+
 /** `default <name> <value>`: the one default to change, checked before anything is read. */
 function parseDefaultChange(argv: readonly string[]): Partial<Defaults> {
   const [name, value, ...extra] = argv;
@@ -2222,8 +2235,40 @@ function parseDefaultChange(argv: readonly string[]): Partial<Defaults> {
         throw new Error(`settings default suggest-from needs one of: ${SUGGEST_SOURCES.join(", ")}`);
       }
       return { suggestFrom: value };
-    default:
-      throw new Error("settings default needs one of: keep, public, fit, service, similar-from, suggest-from");
+    case "suggest-seeds": {
+      if (none && extra.length === 0) {
+        return { suggestSeeds: null };
+      }
+      const cap = SEED_CAPS.find((allowed) => String(allowed) === value);
+      if (cap === undefined || extra.length > 0) {
+        throw new Error(`settings default suggest-seeds needs one of: ${SEED_CAPS.join(", ")}, or none`);
+      }
+      return { suggestSeeds: cap };
+    }
+    case "new-releases-include": {
+      if (none && extra.length === 0) {
+        return { newReleasesInclude: null };
+      }
+      if (value === undefined || extra.length > 0) {
+        throw new Error("settings default new-releases-include needs a list of kinds (albums,eps,live,compilations), or none");
+      }
+      return { newReleasesInclude: parseIncludeList(value) };
+    }
+    default: {
+      const key = NUMBER_FLAGS[name ?? ""];
+      if (key === undefined) {
+        throw new Error(`settings default needs one of: keep, public, fit, service, similar-from, suggest-from, ${[...Object.keys(NUMBER_FLAGS), "suggest-seeds", "new-releases-include"].join(", ")}`);
+      }
+      if (none && extra.length === 0) {
+        return { [key]: null };
+      }
+      const { min, max } = NUMBER_DEFAULTS[key];
+      const number = value !== undefined && /^\d+$/.test(value) ? Number(value) : NaN;
+      if (extra.length > 0 || !(number >= min && number <= max)) {
+        throw new Error(`settings default ${name} needs a whole number from ${min} to ${max}, or none`);
+      }
+      return { [key]: number };
+    }
   }
 }
 
@@ -2291,7 +2336,9 @@ export type SettingsArgs =
  * Parse the arguments for the `settings` command: nothing (show), `never add
  * | remove [--artist | --track | --album] <term>...` (artists by default),
  * `never clear`, `offer-never on|off`, `never-in-managed on|off`,
- * `default <keep|public|fit|service|similar-from|suggest-from> <value>`,
+ * `default <keep|public|fit|service|similar-from|suggest-from|tracks-per-artist|
+ * suggest-count|suggest-seeds|new-releases-days|new-releases-include|
+ * discovery-artists|discovery-tracks> <value>`,
  * `lastfm` (show), `lastfm <username> <api-key>`, `lastfm check|off|clear-cache`,
  * `listenbrainz` (show), `listenbrainz on|<token>`, `listenbrainz check|off|clear-cache`,
  * `musicbrainz` (show), `musicbrainz on|off|clear-cache`, `cache` (show),
@@ -2738,7 +2785,7 @@ function jobId(raw: string | undefined): string {
  *
  * @throws {Error} on an unknown action or flag, or invalid input.
  */
-export function parseJobsArgs(argv: readonly string[]): JobsArgs {
+export function parseJobsArgs(argv: readonly string[], defaults: Defaults = NO_DEFAULTS): JobsArgs {
   const [action = "list", ...rest] = argv;
   switch (action) {
     case "list":
@@ -2809,7 +2856,7 @@ export function parseJobsArgs(argv: readonly string[]): JobsArgs {
       return { action, id, deletePlaylist };
     }
     case "create":
-      return parseJobCreate(rest);
+      return parseJobCreate(rest, defaults);
     default:
       throw new Error(
         `Unknown jobs action: ${action} (list, digest, show, create, pause, resume, run, remove, suggestions, accept, ignore)`,
@@ -2889,7 +2936,7 @@ const KIND_FLAGS: Record<JobKind, readonly string[]> = {
  * `--never-list apply|ignore` (new-releases, smart and discovery), and
  * `--apply`.
  */
-export function parseJobCreate(argv: readonly string[]): JobCreateArgs {
+export function parseJobCreate(argv: readonly string[], defaults: Defaults = NO_DEFAULTS): JobCreateArgs {
   const [rawKind, ...rest] = argv;
   if (rawKind === undefined || !(JOB_KINDS as readonly string[]).includes(rawKind)) {
     throw new Error(`jobs create takes a kind of job: ${JOB_KINDS.join(", ")}`);
@@ -3141,10 +3188,10 @@ export function parseJobCreate(argv: readonly string[]): JobCreateArgs {
         maxLength = lengthSeconds(arg, takesValue());
         break;
       case "--artists-per-rotation":
-        discovery["artistsPerRotation"] = positiveInteger(arg, takesValue(), 50);
+        discovery["artistsPerRotation"] = positiveInteger(arg, takesValue(), DISCOVERY_LIMITS.artistsPerRotation.max);
         break;
       case "--tracks-per-artist":
-        discovery["tracksPerArtist"] = positiveInteger(arg, takesValue(), 10);
+        discovery["tracksPerArtist"] = positiveInteger(arg, takesValue(), DISCOVERY_LIMITS.tracksPerArtist.max);
         break;
       case "--rotation":
         discovery["rotation"] = oneOfFlag("--rotation", takesValue(), ["day", "week"] as const);
@@ -3237,6 +3284,9 @@ export function parseJobCreate(argv: readonly string[]): JobCreateArgs {
         type: "discovery",
         seeds: artistsOf(),
         ...(similar !== undefined && { similar: { perArtist: similar, refreshDays: 30 } }),
+        // A size the flags left out is the saved one, else the job's own.
+        ...(defaults.discoveryArtists !== null && { artistsPerRotation: defaults.discoveryArtists }),
+        ...(defaults.discoveryTracksPerArtist !== null && { tracksPerArtist: defaults.discoveryTracksPerArtist }),
         ...discovery,
       }));
       break;
@@ -3690,10 +3740,10 @@ export interface SuggestSongsArgs {
  *
  * @throws {Error} on a missing playlist, a value out of range or an unknown argument.
  */
-export function parseSuggestSongsArgs(argv: readonly string[]): SuggestSongsArgs {
+export function parseSuggestSongsArgs(argv: readonly string[], defaults: Defaults = NO_DEFAULTS): SuggestSongsArgs {
   let playlistId: PlaylistId | undefined;
-  let count: number = SUGGEST_COUNT.fallback;
-  let cap: SeedCap = DEFAULT_SEED_CAP;
+  let count: number = defaults.suggestCount ?? SUGGEST_COUNT.fallback;
+  let cap: SeedCap = defaults.suggestSeeds ?? DEFAULT_SEED_CAP;
   let apply = false;
   let ignoreNever = false;
   let from: SuggestFrom | undefined;

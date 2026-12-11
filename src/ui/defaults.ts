@@ -10,7 +10,9 @@
 
 import type { ServiceName } from "../services/names.js";
 import type { KeepStrategy } from "../features/deduplicate.js";
+import { DISCOVERY_LIMITS } from "../features/tool-limits.js";
 import type { Defaults } from "../settings/model.js";
+import type { ReleaseType } from "../services/releases.js";
 
 /** The "public" tick boxes of the tools that make a new playlist, by id. */
 export const PUBLIC_FIELDS: readonly string[] = [
@@ -36,19 +38,46 @@ export const FIT_FIELDS: readonly string[] = ["playlist-fit", "album-fit", "simi
 /** The Deduplicator's two selects. */
 export const KEEP_FIELDS = { first: "dedup-keep", then: "dedup-keep-then" } as const;
 
+/** The number and select fields the tool defaults fill, by the default that fills each. */
+export const VALUE_FIELDS = {
+  tracksPerArtist: "per-artist",
+  suggestCount: "suggest-count",
+  suggestSeeds: "suggest-cap",
+  discoveryArtists: "managed-discovery-artists",
+  discoveryTracksPerArtist: "managed-discovery-tracks",
+} as const;
+
+/** New releases' "Released since" date, filled from the saved window in days. */
+export const RELEASES_SINCE_FIELD = "releases-since";
+
+/** New releases' "Include" tick boxes, by kind (the page offers no box for "other"). */
+export const RELEASES_INCLUDE_FIELDS: Partial<Record<ReleaseType, string>> = {
+  album: "releases-include-album",
+  "ep-single": "releases-include-ep-single",
+  live: "releases-include-live",
+  compilation: "releases-include-compilation",
+};
+
 /** Fields a form sets itself each time it opens (a new job takes the default, an existing one its own value). */
-const FORM_OWNED: readonly string[] = ["managed-public"];
+const FORM_OWNED: readonly string[] = ["managed-public", VALUE_FIELDS.discoveryArtists, VALUE_FIELDS.discoveryTracksPerArtist];
+
+/** The sizes a new discovery job's form opens with: the saved ones, else the built-in ones. */
+export function discoverySizes(defaults: Defaults): { artists: number; tracks: number } {
+  return { artists: defaults.discoveryArtists ?? DISCOVERY_LIMITS.artistsPerRotation.fallback, tracks: defaults.discoveryTracksPerArtist ?? DISCOVERY_LIMITS.tracksPerArtist.fallback };
+}
 
 export interface FieldValues {
   checked: Record<string, boolean>;
   values: Record<string, string>;
+  /** Tick boxes a saved default decides outright, ticked or not (only present when it is saved). */
+  choices: Record<string, boolean>;
 }
 
 /**
  * What the defaults say each field holds. A tick box is on or off with the
  * public default; a select appears only when its default is set.
  */
-export function fieldValues(defaults: Defaults): FieldValues {
+export function fieldValues(defaults: Defaults, today: Date = new Date()): FieldValues {
   const checked: Record<string, boolean> = {};
   for (const id of [...PUBLIC_FIELDS, CREATED_PUBLIC_FIELD]) {
     checked[id] = defaults.publicPlaylists;
@@ -65,7 +94,22 @@ export function fieldValues(defaults: Defaults): FieldValues {
     // "first-added" as a tie-break is what the "then" select's empty option means (it offers no other).
     values[KEEP_FIELDS.then] = then === undefined || then === "first-added" ? "" : then;
   }
-  return { checked, values };
+  for (const [key, id] of Object.entries(VALUE_FIELDS) as [keyof typeof VALUE_FIELDS, string][]) {
+    const saved = defaults[key];
+    if (saved !== null) {
+      values[id] = String(saved);
+    }
+  }
+  if (defaults.newReleasesDays !== null) {
+    values[RELEASES_SINCE_FIELD] = new Date(today.getTime() - defaults.newReleasesDays * 86_400_000).toISOString().slice(0, 10);
+  }
+  const choices: Record<string, boolean> = {};
+  if (defaults.newReleasesInclude !== null) {
+    for (const [kind, id] of Object.entries(RELEASES_INCLUDE_FIELDS) as [ReleaseType, string][]) {
+      choices[id] = defaults.newReleasesInclude.includes(kind);
+    }
+  }
+  return { checked, values, choices };
 }
 
 /**

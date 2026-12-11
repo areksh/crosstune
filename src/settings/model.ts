@@ -12,6 +12,15 @@ import {
   type NeverKind,
   type NeverList,
 } from "../features/never-list.js";
+import {
+  DISCOVERY_LIMITS,
+  MAX_WINDOW_DAYS,
+  SEED_CAPS,
+  SUGGEST_COUNT,
+  TRACKS_PER_ARTIST,
+  type SeedCap,
+} from "../features/tool-limits.js";
+import { RELEASE_TYPES, type ReleaseType } from "../services/releases.js";
 import { isServiceName, SERVICES, type ServiceName } from "../services/names.js";
 
 /** What a person has saved as the answer to a question a tool would otherwise ask. */
@@ -26,7 +35,33 @@ export interface Defaults {
   similarFrom: SimilarFrom;
   /** Where suggest-songs gets similar songs. */
   suggestFrom: SuggestFrom;
+  /** Top tracks per artist for a playlist from artists; null = the built-in count. */
+  tracksPerArtist: number | null;
+  /** How many songs suggest-songs looks for; null = the built-in count. */
+  suggestCount: number | null;
+  /** How many of the playlist's songs suggest-songs asks about; null = the built-in cap. */
+  suggestSeeds: SeedCap | null;
+  /** The window of new releases, in days; null = the built-in window. */
+  newReleasesDays: number | null;
+  /** The kinds of release new releases lists (never empty); null = the built-in kinds. */
+  newReleasesInclude: ReleaseType[] | null;
+  /** Artists a new discovery job picks each rotation; null = the built-in size. */
+  discoveryArtists: number | null;
+  /** Tracks a new discovery job takes per artist; null = the built-in size. */
+  discoveryTracksPerArtist: number | null;
 }
+
+/** Saved defaults that are whole numbers in a range (`null` = the built-in value). */
+export const NUMBER_DEFAULTS = {
+  tracksPerArtist: { min: TRACKS_PER_ARTIST.min, max: TRACKS_PER_ARTIST.max },
+  suggestCount: { min: SUGGEST_COUNT.min, max: SUGGEST_COUNT.max },
+  newReleasesDays: { min: 1, max: MAX_WINDOW_DAYS },
+  discoveryArtists: { min: DISCOVERY_LIMITS.artistsPerRotation.min, max: DISCOVERY_LIMITS.artistsPerRotation.max },
+  discoveryTracksPerArtist: { min: DISCOVERY_LIMITS.tracksPerArtist.min, max: DISCOVERY_LIMITS.tracksPerArtist.max },
+} as const;
+export type NumberDefault = keyof typeof NUMBER_DEFAULTS;
+const NUMBER_KEYS = Object.keys(NUMBER_DEFAULTS) as NumberDefault[];
+
 
 export const SIMILAR_SOURCES = ["service", "qobuz", "tidal", "lastfm", "listenbrainz"] as const;
 export type SimilarFrom = (typeof SIMILAR_SOURCES)[number];
@@ -49,6 +84,13 @@ export const NO_DEFAULTS: Defaults = {
   service: null,
   similarFrom: "service",
   suggestFrom: "lastfm",
+  tracksPerArtist: null,
+  suggestCount: null,
+  suggestSeeds: null,
+  newReleasesDays: null,
+  newReleasesInclude: null,
+  discoveryArtists: null,
+  discoveryTracksPerArtist: null,
 };
 export const MAX_FIT_MINUTES = 1440;
 
@@ -106,7 +148,11 @@ function freshSettings(): Settings {
 
 /** A copy a caller may change. */
 export function cloneDefaults(defaults: Defaults): Defaults {
-  return { ...defaults, keep: [...defaults.keep] };
+  return {
+    ...defaults,
+    keep: [...defaults.keep],
+    newReleasesInclude: defaults.newReleasesInclude === null ? null : [...defaults.newReleasesInclude],
+  };
 }
 
 const KEEP_MESSAGE = `defaults.keep must be one or two of: ${KEEP_STRATEGIES.join(", ")}`;
@@ -114,6 +160,10 @@ const FIT_MESSAGE = `defaults.fitMinutes must be a whole number from 1 to ${MAX_
 const SERVICE_MESSAGE = `defaults.service must be one of: ${SERVICES.join(", ")}, or null`;
 const SIMILAR_MESSAGE = `defaults.similarFrom must be one of: ${SIMILAR_SOURCES.join(", ")}`;
 const SUGGEST_MESSAGE = `defaults.suggestFrom must be one of: ${SUGGEST_SOURCES.join(", ")}`;
+const SEEDS_MESSAGE = `defaults.suggestSeeds must be one of: ${SEED_CAPS.join(", ")}, or null`;
+const INCLUDE_MESSAGE = `defaults.newReleasesInclude must be a non-empty list of different kinds from: ${RELEASE_TYPES.join(", ")}, or null`;
+const numberMessage = (key: NumberDefault): string =>
+  `defaults.${key} must be a whole number from ${NUMBER_DEFAULTS[key].min} to ${NUMBER_DEFAULTS[key].max}, or null`;
 const PUBLIC_MESSAGE = "defaults.publicPlaylists must be true or false";
 
 const isKeep = (value: unknown): value is KeepStrategy[] =>
@@ -123,6 +173,15 @@ const isKeep = (value: unknown): value is KeepStrategy[] =>
   new Set(value).size === value.length;
 const isFit = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MAX_FIT_MINUTES;
+
+const isNumberDefault = (key: NumberDefault, value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= NUMBER_DEFAULTS[key].min && value <= NUMBER_DEFAULTS[key].max;
+const isSeedCap = (value: unknown): value is SeedCap => SEED_CAPS.some((cap) => cap === value);
+const isInclude = (value: unknown): value is ReleaseType[] =>
+  Array.isArray(value) &&
+  value.length > 0 &&
+  value.every((kind) => RELEASE_TYPES.some((known) => known === kind)) &&
+  new Set(value).size === value.length;
 
 /**
  * Settings from a file's content, leniently: a bad value is dropped and
@@ -232,6 +291,26 @@ export function readSettings(raw: unknown): SettingsRead {
       target.suggestFrom = suggestFrom;
     } else if (suggestFrom !== undefined) {
       problems.push(`defaults.suggestFrom: ${JSON.stringify(suggestFrom)} is not one of: ${SUGGEST_SOURCES.join(", ")}`);
+    }
+    for (const key of NUMBER_KEYS) {
+      const value = storedDefaults[key];
+      if (isNumberDefault(key, value)) {
+        target[key] = value;
+      } else if (value !== undefined && value !== null) {
+        problems.push(`defaults.${key}: ${JSON.stringify(value)} is not a whole number from ${NUMBER_DEFAULTS[key].min} to ${NUMBER_DEFAULTS[key].max}`);
+      }
+    }
+    const seeds = storedDefaults["suggestSeeds"];
+    if (isSeedCap(seeds)) {
+      target.suggestSeeds = seeds;
+    } else if (seeds !== undefined && seeds !== null) {
+      problems.push(`defaults.suggestSeeds: ${JSON.stringify(seeds)} is not one of: ${SEED_CAPS.join(", ")}`);
+    }
+    const include = storedDefaults["newReleasesInclude"];
+    if (isInclude(include)) {
+      target.newReleasesInclude = [...include];
+    } else if (include !== undefined && include !== null) {
+      problems.push(`defaults.newReleasesInclude: ${JSON.stringify(include)} is not a non-empty list of different kinds from: ${RELEASE_TYPES.join(", ")}`);
     }
   }
   return { settings, problems };
@@ -375,8 +454,28 @@ function changeDefaults(current: Defaults, change: unknown): Defaults {
         }
         next.suggestFrom = value;
         break;
-      default:
-        throw new SettingsError(`unknown default: ${key}`);
+      case "suggestSeeds":
+        if (value !== null && !isSeedCap(value)) {
+          throw new SettingsError(SEEDS_MESSAGE);
+        }
+        next.suggestSeeds = value;
+        break;
+      case "newReleasesInclude":
+        if (value !== null && !isInclude(value)) {
+          throw new SettingsError(INCLUDE_MESSAGE);
+        }
+        next.newReleasesInclude = value === null ? null : [...value];
+        break;
+      default: {
+        const named = NUMBER_KEYS.find((name) => name === key);
+        if (named === undefined) {
+          throw new SettingsError(`unknown default: ${key}`);
+        }
+        if (value !== null && !isNumberDefault(named, value)) {
+          throw new SettingsError(numberMessage(named));
+        }
+        next[named] = value;
+      }
     }
   }
   return next;

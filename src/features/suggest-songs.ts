@@ -16,11 +16,9 @@ import { normalise, trackSignature } from "./deduplicate.js";
 import { sameArtist } from "./match.js";
 import { baseTitle, takeWords, withoutFeaturing } from "./song-text.js";
 import { labelled, nameExclusion, trackExclusion, type TrackFilter } from "./track-filter.js";
+import { DEFAULT_SEED_CAP, SEED_CAPS, SUGGEST_COUNT, type SeedCap } from "./tool-limits.js";
 
-export const SEED_CAPS = [50, 100, 250, 500, "all"] as const;
-export type SeedCap = (typeof SEED_CAPS)[number];
-export const DEFAULT_SEED_CAP: SeedCap = 100;
-export const SUGGEST_COUNT = { min: 1, max: 100, fallback: 25 } as const;
+export { DEFAULT_SEED_CAP, SEED_CAPS, SUGGEST_COUNT, type SeedCap };
 /** How many similar songs one seed asks Last.fm for. */
 export const SIMILAR_PER_SEED = 30;
 

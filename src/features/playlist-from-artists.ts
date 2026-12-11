@@ -48,6 +48,7 @@ import {
   type FilteredTrack,
   type TrackFilter,
 } from "./track-filter.js";
+import { TRACKS_PER_ARTIST } from "./tool-limits.js";
 
 /** The client surface needed to resolve artists to their top tracks. */
 export interface ArtistResolverClient extends ArtistLookupClient {
@@ -216,7 +217,7 @@ const ARTIST_SEARCH_LIMIT = 5;
  * ones can be replaced. Qobuz's artist page lists at most this many.
  */
 export const TOP_TRACKS_POOL = 30;
-const DEFAULT_TRACKS_PER_ARTIST = 10;
+export { TRACKS_PER_ARTIST };
 
 /**
  * Resolve each artist name to its top tracks (phase 1).
@@ -228,7 +229,7 @@ export async function resolveArtistTracks(
   client: ArtistResolverClient,
   options: ResolveArtistsOptions,
 ): Promise<ResolveArtistsResult> {
-  const tracksPerArtist = options.tracksPerArtist ?? DEFAULT_TRACKS_PER_ARTIST;
+  const tracksPerArtist = options.tracksPerArtist ?? TRACKS_PER_ARTIST.fallback;
   const filter = options.filter ?? NO_FILTER;
   const deep = isFilterActive(filter) || options.picker?.active === true;
 

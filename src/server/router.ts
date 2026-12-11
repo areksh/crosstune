@@ -73,6 +73,7 @@ import {
   createPlaylistWithTracks,
   resolveArtistTracks,
   lookUpArtist,
+  TRACKS_PER_ARTIST,
 } from "../features/playlist-from-artists.js";
 import {
   fetchAlbumTracks,
@@ -83,7 +84,7 @@ import {
 } from "../features/playlist-from-albums.js";
 import { type TrackFilter } from "../features/track-filter.js";
 import { neverOf, NO_NEVER, parseFilterInput, type NeverSource, type Parsed } from "./filter-input.js";
-import { isSimilarFrom, SettingsFileError, SIMILAR_SOURCES, type SettingsStore, type SimilarFrom } from "../settings/model.js";
+import { isSimilarFrom, NO_DEFAULTS, SettingsFileError, SIMILAR_SOURCES, type Defaults, type SettingsStore, type SimilarFrom } from "../settings/model.js";
 import type { MusicService } from "../services/service.js";
 import {
   buildBackup,
@@ -172,6 +173,7 @@ import { resolveDiscography } from "../features/discography.js";
 import {
   commitNewReleases,
   DEFAULT_NEW_RELEASE_INCLUDE,
+  daysBefore,
   findNewReleases,
   isIsoDate,
   type ArtistSource,
@@ -355,9 +357,8 @@ export interface DownloadFile {
 }
 
 /** Bounds for how many top tracks may be requested per artist. */
-const MIN_TRACKS_PER_ARTIST = 1;
-const MAX_TRACKS_PER_ARTIST = 100;
-const DEFAULT_TRACKS_PER_ARTIST = 10;
+const MIN_TRACKS_PER_ARTIST = TRACKS_PER_ARTIST.min;
+const MAX_TRACKS_PER_ARTIST = TRACKS_PER_ARTIST.max;
 
 /**
  * The refusal for a request whose headers do not authorise it, or undefined
@@ -777,7 +778,7 @@ async function historyUndo(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
 }
 
 async function resolve(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
-  const input = parseResolveInput(body, neverOf(deps));
+  const input = parseResolveInput(body, neverOf(deps), () => savedDefaults(deps).tracksPerArtist);
   if (!input.ok) {
     return { status: 400, body: { error: input.error } };
   }
@@ -1371,7 +1372,17 @@ interface ResolveInput {
   filter: TrackFilter;
 }
 
-function parseResolveInput(body: unknown, never: NeverSource): Parsed<ResolveInput> {
+/**
+ * The saved defaults, read when a request leaves a value out (the page normally
+ * sends it): none without a settings store.
+ *
+ * @throws {SettingsFileError} if the file cannot be used (answered by `handleApi`).
+ */
+function savedDefaults(deps: ApiDeps): Defaults {
+  return deps.settings?.read().settings.defaults ?? NO_DEFAULTS;
+}
+
+function parseResolveInput(body: unknown, never: NeverSource, savedTracks: () => number | null): Parsed<ResolveInput> {
   if (!isRecord(body)) {
     return { ok: false, error: "expected a JSON object" };
   }
@@ -1386,7 +1397,7 @@ function parseResolveInput(body: unknown, never: NeverSource): Parsed<ResolveInp
     return { ok: false, error: "at least one artist is required" };
   }
 
-  let tracksPerArtist = DEFAULT_TRACKS_PER_ARTIST;
+  let tracksPerArtist: number = TRACKS_PER_ARTIST.fallback;
   const raw = body["tracksPerArtist"];
   if (raw !== undefined) {
     if (
@@ -1401,6 +1412,8 @@ function parseResolveInput(body: unknown, never: NeverSource): Parsed<ResolveInp
       };
     }
     tracksPerArtist = raw;
+  } else {
+    tracksPerArtist = savedTracks() ?? tracksPerArtist;
   }
   const filter = parseFilterInput(body["filter"], never);
   if (!filter.ok) {
@@ -2498,10 +2511,10 @@ function parseMatchOptions(value: unknown): Parsed<MatchOptions> {
 /** Parse an optional, non-empty list of release types, defaulting when absent. */
 function parseReleaseTypes(
   raw: unknown,
-  fallback: readonly ReleaseType[],
+  fallback: readonly ReleaseType[] | (() => readonly ReleaseType[]),
 ): Parsed<ReleaseType[]> {
   if (raw === undefined) {
-    return { ok: true, value: [...fallback] };
+    return { ok: true, value: [...(typeof fallback === "function" ? fallback() : fallback)] };
   }
   const known = RELEASE_TYPES as readonly unknown[];
   if (!Array.isArray(raw) || raw.length === 0 || !raw.every((type) => known.includes(type))) {
@@ -2535,7 +2548,7 @@ async function newReleases(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
   if (since !== undefined && (typeof since !== "string" || !isIsoDate(since))) {
     return { status: 400, body: { error: "since must be a date as YYYY-MM-DD" } };
   }
-  const include = parseReleaseTypes(body["include"], DEFAULT_NEW_RELEASE_INCLUDE);
+  const include = parseReleaseTypes(body["include"], () => savedDefaults(deps).newReleasesInclude ?? DEFAULT_NEW_RELEASE_INCLUDE);
   if (!include.ok) {
     return { status: 400, body: { error: include.error } };
   }
@@ -2543,11 +2556,15 @@ async function newReleases(body: unknown, deps: ApiDeps): Promise<ApiResponse> {
   if (!filter.ok) {
     return { status: 400, body: { error: filter.error } };
   }
+  const now = new Date();
+  const savedDays = since === undefined ? savedDefaults(deps).newReleasesDays : null;
   const plan = await findNewReleases(deps.service, {
     source: source.value,
     include: include.value,
     filter: filter.value,
+    now,
     ...(since !== undefined && { since }),
+    ...(savedDays !== null && { since: daysBefore(now, savedDays) }),
   });
   return { status: 200, body: plan };
 }

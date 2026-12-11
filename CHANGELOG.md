@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Saved defaults for more tools.** Tracks per artist, how many songs Suggest
+  songs looks for and asks about, the window and kinds of New releases, and a
+  new discovery job's sizes can be saved (`settings default tracks-per-artist`,
+  `suggest-count`, `suggest-seeds`, `new-releases-days`, `new-releases-include`,
+  `discovery-artists`, `discovery-tracks`; `none` clears). The commands and the
+  server use them where you give no value yourself, and a settings file that
+  cannot be read leaves the built-in values.
+
 - **A cache of what the services answer, with times you can change.** Opening
   a large playlist again takes a fraction of a second instead of several
   (1,393 songs on Qobuz: 4.9 s, then 0.3 s): its songs are kept while the

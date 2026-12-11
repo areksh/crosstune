@@ -39,6 +39,7 @@ import {
   normaliseArtistName,
   type TrackFilter,
 } from "./track-filter.js";
+import { DEFAULT_NEW_RELEASE_INCLUDE, DEFAULT_WINDOW_DAYS } from "./tool-limits.js";
 
 /** The client surface needed to find new releases. */
 export interface NewReleasesClient extends ArtistReleasesClient {
@@ -62,11 +63,7 @@ export type ReleaseWindow =
   | { type: "since"; date: string }
   | { type: "latest-per-artist"; count: number };
 
-/** By default: albums, and EPs and singles (live albums and compilations off). */
-export const DEFAULT_NEW_RELEASE_INCLUDE: readonly ReleaseType[] = ["album", "ep-single"];
-
-/** The default window: releases from the last 30 days. */
-export const DEFAULT_WINDOW_DAYS = 30;
+export { DEFAULT_NEW_RELEASE_INCLUDE, DEFAULT_WINDOW_DAYS };
 
 /** The most artists checked in one run; more are reported as capped. */
 export const MAX_ARTISTS = 200;
