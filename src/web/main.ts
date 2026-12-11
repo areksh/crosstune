@@ -50,6 +50,7 @@ import { initMusicbrainzSettings } from "./views/musicbrainz-settings.js";
 import { loadSettings } from "./never.js";
 import { initAlbumsView } from "./views/albums.js";
 import { initCombineView } from "./views/combine.js";
+import { initCompareView } from "./views/compare.js";
 import { initDeduplicateView } from "./views/deduplicate.js";
 import { initHealthView } from "./views/health.js";
 import { initHistoryView, initLastChange } from "./views/history.js";
@@ -77,6 +78,7 @@ const VIEWS = [
   "playlists",
   "deduplicate",
   "combine",
+  "compare",
   "upgrade",
   "stats",
   "health",
@@ -181,7 +183,7 @@ async function readAccounts(settingsRead: Promise<unknown>): Promise<void> {
 }
 
 /** The views that can show every service at once; the others work on one. */
-const ALL_VIEWS: readonly View[] = ["home", "playlists", "favourites", "stats", "combine", "history", "accounts", "managed", "import-export"];
+const ALL_VIEWS: readonly View[] = ["home", "playlists", "favourites", "stats", "combine", "compare", "history", "accounts", "managed", "import-export"];
 let notices: Notice[] = [];
 /** What the linked playlists need, on every page until it is settled. */
 let linksNeed: Notice[] = [];
@@ -248,6 +250,7 @@ initWordPlayView();
 initPlaylistsView();
 initDeduplicateView();
 initCombineView();
+initCompareView();
 initStatsView();
 initHealthView();
 initSplitView();

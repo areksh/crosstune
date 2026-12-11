@@ -4181,3 +4181,72 @@ ul.result .is-failed {
 #suggest-progress {
   width: 100%;
 }
+
+/* ---- Compare playlists ---------------------------------------------------- */
+
+.compare-pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: end;
+  gap: 12px;
+}
+
+.compare-pick select {
+  width: 100%;
+  min-width: 0;
+}
+
+.compare-tab {
+  margin-top: 16px;
+}
+
+.compare-lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.compare-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.compare-col h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.compare-col ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 420px;
+  overflow: auto;
+  padding-right: 12px;
+}
+
+.compare-col li label {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 3px 0;
+}
+
+.compare-col .count {
+  margin-left: auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.compare-col .flag {
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.compare-col .actions {
+  flex-wrap: wrap;
+}

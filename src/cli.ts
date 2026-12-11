@@ -207,11 +207,12 @@
  *       default applies. The command runs on Qobuz alone: TIDAL is refused here
  *       (use the web page), and Last.fm needs `settings lastfm`.
  *
- *   crosstune compare <a> <b> [--include-guests] [--remove-extra-artists a|b] \
+ *   crosstune compare <a> <b> [--include-credits] [--remove-extra-artists a|b] \
  *       [--copy-missing-to a|b] [--apply]
  *       Put two playlists (ids or links, on any services), or a playlist and
  *       `favourites`, side by side: songs, artists and albums only in each and
- *       in both, artists out of step, other versions. --remove-extra-artists
+ *       in both, artists out of step, other versions. Artists are main
+ *       artists unless --include-credits counts joint and featured ones too. --remove-extra-artists
  *       takes out of that side the artists the other lacks; --copy-missing-to
  *       adds to that side the songs it lacks (same service only). Reports
  *       unless --apply is given.
@@ -2414,7 +2415,7 @@ async function runCompare(hub: ServiceHub, journal: Journal, args: CompareArgs):
   }
   const client = services.length > 1 ? hub.all(first) : hub.scoped(first);
   logger.info("Reading both sides...");
-  const plan = await resolveCompare(client, args.a, args.b, { includeGuests: args.includeGuests });
+  const plan = await resolveCompare(client, args.a, args.b, { includeCredits: args.includeCredits });
   logger.info(formatCompare(plan));
   output.assign({ plan, applied: false });
 
@@ -4282,7 +4283,7 @@ function printUsage(): void {
       "  crosstune export (--favourites | --favourite-albums | --favourite-artists | --playlist <id> | --account) [--format <json|csv|text|m3u>] [--out <file>]",
       "  crosstune export --all-playlists --out-dir <dir> [--format <json|csv|text|m3u>]",
       "  crosstune import (--favourites | --favourite-albums | --favourite-artists | --playlist <id> | --new-playlist <name> | --account) [--format <json|csv|text|m3u|spotify|apple-xml|apple-text|shazam|tunemymusic|soundiiz>] [--list <name>] [--public | --private] [--apply] [--accept-likely] <file>",
-      "  crosstune compare <a> <b> [--include-guests] [--remove-extra-artists a|b] [--copy-missing-to a|b] [--apply]",
+      "  crosstune compare <a> <b> [--include-credits] [--remove-extra-artists a|b] [--copy-missing-to a|b] [--apply]",
       "  crosstune combine --playlist <id> --playlist <id> [...] [--favourites] [--mode merge|only-first|common] [--order sequential|interleave|shuffle|spread] [--keep highest-quality|first] [--exact-ids-only] [--name <name>] [--public | --private] [--apply]",
       "  crosstune split (--favourites | --playlist <id or link>) --by <decade|genre|artist|year-added|quality|length|count> [--top N] [--no-rest] [--minutes N] [--tracks N] [--name-template <t>] [--public | --private] [--yes] [--apply]",
       "  crosstune suggest-songs <playlist id or link> [--count N] [--from-songs 50|100|250|500|all] [--ignore-never] [--from lastfm|listenbrainz] [--apply]",

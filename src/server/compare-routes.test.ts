@@ -69,7 +69,7 @@ describe("POST /api/compare/resolve", () => {
     const a = account.seedPlaylist("A", []);
     expect((await call("resolve", { a: side(a), b: side(a) })).status).toBe(400);
     expect((await call("resolve", { a: side(a) })).status).toBe(400);
-    expect((await call("resolve", { a: side(a), b: side(a + 1), includeGuests: "yes" })).status).toBe(400);
+    expect((await call("resolve", { a: side(a), b: side(a + 1), includeCredits: "yes" })).status).toBe(400);
   });
 
   it("names the side it could not read", async () => {

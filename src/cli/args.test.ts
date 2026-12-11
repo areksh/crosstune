@@ -1969,7 +1969,7 @@ describe("parseCompareArgs", () => {
     expect(parseCompareArgs(["12", "34"])).toEqual({
       a: { type: "playlist", playlistId: qid(12) },
       b: { type: "playlist", playlistId: qid(34) },
-      includeGuests: false,
+      includeCredits: false,
       apply: false,
     });
   });
@@ -1981,8 +1981,8 @@ describe("parseCompareArgs", () => {
 
   it("takes the options and the actions", () => {
     expect(
-      parseCompareArgs(["12", "34", "--include-guests", "--remove-extra-artists", "b", "--copy-missing-to", "a", "--apply"]),
-    ).toMatchObject({ includeGuests: true, removeExtraArtists: "b", copyMissingTo: "a", apply: true });
+      parseCompareArgs(["12", "34", "--include-credits", "--remove-extra-artists", "b", "--copy-missing-to", "a", "--apply"]),
+    ).toMatchObject({ includeCredits: true, removeExtraArtists: "b", copyMissingTo: "a", apply: true });
   });
 
   it("refuses a side that is neither a or b", () => {

@@ -21,6 +21,7 @@ import { rememberService, rememberTab } from "./service.js";
 import { reloadHere } from "./hosting.js";
 import { wireRangeTick } from "./range-tick.js";
 import { useSources } from "./views/combine.js";
+import { useCompareSides } from "./views/compare.js";
 import { startRemoveArtists } from "./views/playlists.js";
 import { knownLinks, LINKS_CHANGED } from "./views/links.js";
 
@@ -225,6 +226,9 @@ function renderGroup(): void {
   if (actions.combine) {
     buttons.push(groupButton("Combine", () => combineTicked(chosen)));
   }
+  if (actions.compare) {
+    buttons.push(groupButton("Compare", () => compareOn(chosen.map((playlist) => playlist.id))));
+  }
   const removeFrom = actions.removeArtists;
   if (removeFrom !== undefined) {
     buttons.push(
@@ -279,6 +283,19 @@ export function combineOn(ids: readonly PlaylistId[]): void {
     rememberTab(on);
     rememberService(on);
     history.pushState(null, "", routeHash({ kind: "new", tool: "combine" }));
+  });
+}
+
+/** Open Compare on these two playlists (on their service, or "all" across two). */
+export function compareOn(ids: readonly PlaylistId[]): void {
+  const services = new Set(ids.map((id) => serviceOf(id)));
+  const [only] = services;
+  const on = services.size === 1 && only !== undefined ? only : "all";
+  void reloadHere(() => {
+    useCompareSides(ids);
+    rememberTab(on);
+    rememberService(on);
+    history.pushState(null, "", routeHash({ kind: "new", tool: "compare" }));
   });
 }
 

@@ -1387,6 +1387,76 @@
           </section>
         </section>
 
+        <!-- Compare playlists -->
+        <section id="view-compare" class="view" hidden>
+          <header class="view-header">
+            <div class="view-title">
+              <h1>Compare playlists</h1>
+              <p class="lede">Two playlists side by side: the songs, artists and albums each has, and what to do about the differences.</p>
+            </div>
+          </header>
+
+          <section class="panel">
+            <div class="compare-pick">
+              <label class="field">
+                <span>A</span>
+                <select id="compare-a"><option value="">Loading...</option></select>
+              </label>
+              <button id="compare-swap" type="button" class="secondary small" aria-label="Swap A and B">⇄ Swap</button>
+              <label class="field">
+                <span>B</span>
+                <select id="compare-b"><option value="">Loading...</option></select>
+              </label>
+            </div>
+            <label class="checkbox">
+              <input id="compare-credits" type="checkbox" />
+              Count featured and joint artists too (services also list producers and publishers there)
+            </label>
+            <div class="actions">
+              <button id="compare-resolve" type="button">Compare</button>
+            </div>
+            <p id="compare-resolve-error" class="error" hidden></p>
+          </section>
+
+          <section id="compare-review" class="review" hidden>
+            <section class="panel overlap" aria-label="Overlap">
+              <div class="overlap-head">
+                <span id="compare-summary" class="overlap-total"></span>
+              </div>
+              <div id="compare-overlap-bar" class="overlap-bar" role="img"></div>
+              <div id="compare-overlap-legend" class="overlap-legend"></div>
+              <p id="compare-facts" class="hint"></p>
+              <div class="actions">
+                <button id="compare-like-b" type="button" class="secondary" hidden></button>
+                <button id="compare-like-a" type="button" class="secondary" hidden></button>
+              </div>
+            </section>
+
+            <div class="tabs" role="group" aria-label="Show">
+              <button type="button" class="tab" data-compare-tab="artists" aria-pressed="true">Artists</button>
+              <button type="button" class="tab" data-compare-tab="songs" aria-pressed="false">Songs</button>
+              <button type="button" class="tab" data-compare-tab="versions" aria-pressed="false">Versions</button>
+            </div>
+
+            <div id="compare-tab-artists" class="compare-tab">
+              <label class="checkbox">
+                <input id="compare-out-of-step" type="checkbox" />
+                In both, show only artists out of step (a share of songs far from the rest)
+              </label>
+              <div id="compare-artist-lists" class="compare-lists"></div>
+            </div>
+            <div id="compare-tab-songs" class="compare-tab" hidden>
+              <div id="compare-song-lists" class="compare-lists"></div>
+            </div>
+            <div id="compare-tab-versions" class="compare-tab" hidden>
+              <div id="compare-versions"></div>
+            </div>
+
+            <p id="compare-error" class="error" hidden></p>
+            <p id="compare-result" class="result" hidden></p>
+          </section>
+        </section>
+
         <!-- Upgrade & repair -->
         <section id="view-upgrade" class="view" hidden>
           <header class="view-header">

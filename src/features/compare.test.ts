@@ -119,12 +119,19 @@ describe("compareTracks: artists", () => {
     expect(plan.artists[0]).toMatchObject({ name: "Nova", a: 1, b: 1 });
   });
 
-  it("joint artists count; guests only with includeGuests", () => {
+  it("counts main artists only; joint and guest credits with includeCredits", () => {
     const song = track("Song (feat. Cee)", "Ay", { jointArtists: ["Bee"] });
     const without = compareTracks(side("A", song), side("B"));
-    expect(without.artists.map((r) => r.name).sort()).toEqual(["Ay", "Bee"]);
-    const withGuests = compareTracks(side("A", song), side("B"), { includeGuests: true });
-    expect(withGuests.artists.map((r) => r.name).sort()).toEqual(["Ay", "Bee", "Cee"]);
+    expect(without.artists.map((r) => r.name)).toEqual(["Ay"]);
+    const withCredits = compareTracks(side("A", song), side("B"), { includeCredits: true });
+    expect(withCredits.artists.map((r) => r.name).sort()).toEqual(["Ay", "Bee", "Cee"]);
+  });
+
+  it("a co-credit on a song both have is not an artist only in one", () => {
+    const shared = track("Spacegrass", "Clutch", { isrc: "USAAA0000001", jointArtists: ["Greg Calbi"] });
+    const bare = track("Spacegrass", "Clutch", { isrc: "USAAA0000001" });
+    const plan = compareTracks(side("A", shared), side("B", bare));
+    expect(plan.artists.map((r) => [r.name, r.a, r.b])).toEqual([["Clutch", 1, 1]]);
   });
 
   it("orders rows: only A, only B, then both, each by count then name", () => {

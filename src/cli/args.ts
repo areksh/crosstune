@@ -1170,7 +1170,7 @@ export function parseSimilarArgs(argv: readonly string[]): SimilarArgs {
 export interface CompareArgs {
   a: CompareSide;
   b: CompareSide;
-  includeGuests: boolean;
+  includeCredits: boolean;
   /** Remove from this side the artists the other lacks. */
   removeExtraArtists?: Which;
   /** Copy to this side the songs it lacks. */
@@ -1180,7 +1180,7 @@ export interface CompareArgs {
 }
 
 /**
- * Parse `compare <a> <b> [--include-guests] [--remove-extra-artists a|b]
+ * Parse `compare <a> <b> [--include-credits] [--remove-extra-artists a|b]
  * [--copy-missing-to a|b] [--apply]`, where each side is a playlist id or link,
  * or `favourites`.
  *
@@ -1189,7 +1189,7 @@ export interface CompareArgs {
  */
 export function parseCompareArgs(argv: readonly string[]): CompareArgs {
   const sides: CompareSide[] = [];
-  let includeGuests = false;
+  let includeCredits = false;
   let removeExtraArtists: Which | undefined;
   let copyMissingTo: Which | undefined;
   let apply = false;
@@ -1202,8 +1202,8 @@ export function parseCompareArgs(argv: readonly string[]): CompareArgs {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!;
     switch (arg) {
-      case "--include-guests":
-        includeGuests = true;
+      case "--include-credits":
+        includeCredits = true;
         break;
       case "--remove-extra-artists":
         removeExtraArtists = which(arg, argv[i + 1]);
@@ -1243,7 +1243,7 @@ export function parseCompareArgs(argv: readonly string[]): CompareArgs {
   return {
     a,
     b,
-    includeGuests,
+    includeCredits,
     ...(removeExtraArtists !== undefined && { removeExtraArtists }),
     ...(copyMissingTo !== undefined && { copyMissingTo }),
     apply,

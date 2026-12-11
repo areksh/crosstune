@@ -8,8 +8,11 @@
  * counts once on a side however many copies it has there, and every copy is
  * kept so a removal takes them all.
  *
- * Artists are who a song is by as Remove artists sees it (`artist-match.ts`):
- * its main artist, its joint artists, and with `includeGuests` its guests.
+ * Artists are who a song is by: its main artist, and with `includeCredits` its
+ * joint artists and guests as Remove artists finds them (`artist-match.ts`).
+ * Co-credits are off by default: services list collaborators, engineers and
+ * publishers there, and a co-credit on a song both sides have is not an
+ * artist only one has. A song's credits are those of all its copies.
  * Within one service a main artist is matched by its id; across services,
  * where ids never match, artists match by normalised name.
  *
@@ -40,8 +43,11 @@ export interface CompareInput {
 }
 
 export interface CompareOptions {
-  /** Count a song for its guests too (credited, or "feat." in the title). Default off. */
-  includeGuests?: boolean;
+  /**
+   * Count a song for its co-credits too: joint artists and guests (credited, or
+   * "feat." in the title). Default off: a song is its main artist's.
+   */
+  includeCredits?: boolean;
 }
 
 /** One song: every copy of it on each side, in playlist order. */
@@ -146,7 +152,7 @@ export function compareTracks(a: CompareInput, b: CompareInput, options: Compare
   );
   // The favourites are compared only on one service (the route refuses them on all).
   const oneService = services.size <= 1;
-  const artists = artistRows(songs, options.includeGuests ?? false, oneService);
+  const artists = artistRows(songs, options.includeCredits ?? false, oneService);
   const albums = albumCounts(songs, oneService);
   const onlyA = songs.filter((s) => s.b.length === 0).length;
   const onlyB = songs.filter((s) => s.a.length === 0).length;
@@ -230,12 +236,12 @@ class Keyer {
 }
 
 /** Who a track is by, as `[normalised name, id?, spelling]`. */
-function creditsOf(track: Track, includeGuests: boolean): Array<[string, unknown, string]> {
+function creditsOf(track: Track, includeCredits: boolean): Array<[string, unknown, string]> {
   const credits: Array<[string, unknown, string]> = [];
   if (hasArtist(track)) {
     credits.push([normaliseArtistName(track.artist), track.artistId, track.artist]);
   }
-  const others = [...(track.jointArtists ?? []), ...(includeGuests ? guestNamesOf(track) : [])];
+  const others = includeCredits ? [...(track.jointArtists ?? []), ...guestNamesOf(track)] : [];
   for (const name of others) {
     if (name.trim().length > 0) {
       credits.push([normaliseArtistName(name), undefined, name.trim()]);
@@ -244,30 +250,36 @@ function creditsOf(track: Track, includeGuests: boolean): Array<[string, unknown
   return credits;
 }
 
-function artistRows(songs: readonly ComparedSong[], includeGuests: boolean, oneService: boolean): ArtistRow[] {
+function artistRows(songs: readonly ComparedSong[], includeCredits: boolean, oneService: boolean): ArtistRow[] {
   const keyer = new Keyer(oneService);
-  const sides = (song: ComparedSong): Array<[0 | 1, Track]> => [
-    ...(song.a[0] === undefined ? [] : [[0, song.a[0]] as [0, Track]]),
-    ...(song.b[0] === undefined ? [] : [[1, song.b[0]] as [1, Track]]),
-  ];
+  const copiesOf = (song: ComparedSong): Track[] => [...song.a, ...song.b];
   for (const song of songs) {
-    for (const [, track] of sides(song)) {
-      for (const [name, id] of creditsOf(track, includeGuests)) {
+    for (const track of copiesOf(song)) {
+      for (const [name, id] of creditsOf(track, includeCredits)) {
         keyer.see(name, id);
       }
     }
   }
   const rows = new Map<string, ArtistRow>();
   songs.forEach((song, index) => {
-    for (const [side, track] of sides(song)) {
-      for (const [name, id, spelling] of creditsOf(track, includeGuests)) {
+    // Who the song is by, from every copy of it: one copy may credit more.
+    const credits = new Map<string, string>();
+    for (const track of copiesOf(song)) {
+      for (const [name, id, spelling] of creditsOf(track, includeCredits)) {
         const key = keyer.key(name, id);
-        const row = rows.get(key) ?? { key, name: spelling, a: 0, b: 0, songsA: [], songsB: [], outOfStep: false };
-        rows.set(key, row);
-        const list = side === 0 ? row.songsA : row.songsB;
-        if (!list.includes(index)) {
-          list.push(index);
+        if (!credits.has(key)) {
+          credits.set(key, spelling);
         }
+      }
+    }
+    for (const [key, spelling] of credits) {
+      const row = rows.get(key) ?? { key, name: spelling, a: 0, b: 0, songsA: [], songsB: [], outOfStep: false };
+      rows.set(key, row);
+      if (song.a.length > 0) {
+        row.songsA.push(index);
+      }
+      if (song.b.length > 0) {
+        row.songsB.push(index);
       }
     }
   });

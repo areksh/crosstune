@@ -37,15 +37,15 @@ async function resolve(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
   const body = record(req.body);
   const a = sideOf(body["a"], "a");
   const b = sideOf(body["b"], "b");
-  const includeGuests = body["includeGuests"] ?? false;
-  if (typeof includeGuests !== "boolean") {
-    throw new RouteError(400, "includeGuests must be true or false");
+  const includeCredits = body["includeCredits"] ?? false;
+  if (typeof includeCredits !== "boolean") {
+    throw new RouteError(400, "includeCredits must be true or false");
   }
   if (req.headers.service === "all" && (a.type === "favourites" || b.type === "favourites")) {
     throw new RouteError(400, "Favourites can be compared only with a playlist on the same service.");
   }
   try {
-    return { status: 200, body: await resolveCompare(deps.service, a, b, { includeGuests }) };
+    return { status: 200, body: await resolveCompare(deps.service, a, b, { includeCredits }) };
   } catch (error) {
     if (error instanceof CompareReadError) {
       const cause = error.cause;

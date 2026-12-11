@@ -469,6 +469,27 @@ function updateRemoveButton(): void {
  * the removal's message stays.
  */
 async function offerNever(offer: RemovedArtists): Promise<void> {
+  await offerNeverList(
+    offer,
+    (added) => say(`${el("pl-result").textContent ?? ""} Added ${added} to your never-list.`.trim()),
+    (message) => {
+      const shown = el("pl-error");
+      const before = shown.hidden ? "" : (shown.textContent ?? "");
+      showError(shown, `${before} ${message}`.trim());
+    },
+  );
+}
+
+/**
+ * Offer to put the artists whose songs were just removed on the never-list
+ * (when there are any and the offer is on: see `neverOffer`); `added` hears
+ * how many went on it, `failed` why that or saving "Don't ask again" failed.
+ */
+export async function offerNeverList(
+  offer: RemovedArtists,
+  added: (count: number) => void,
+  failed: (message: string) => void,
+): Promise<void> {
   const count = offer.names.length + offer.patterns.length;
   if (count === 0) {
     return;
@@ -499,13 +520,10 @@ async function offerNever(offer: RemovedArtists): Promise<void> {
       await saveSettings({ offerNeverAfterRemove: false });
     }
     if (yes) {
-      const added = await addArtistsToNever(offer);
-      say(`${el("pl-result").textContent ?? ""} Added ${added.length} to your never-list.`.trim());
+      added((await addArtistsToNever(offer)).length);
     }
   } catch (error) {
-    const shown = el("pl-error");
-    const before = shown.hidden ? "" : (shown.textContent ?? "");
-    showError(shown, `${before} ${(error as Error).message}`.trim());
+    failed((error as Error).message);
   }
 }
 
