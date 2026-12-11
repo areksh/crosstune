@@ -295,3 +295,25 @@ describe("Accounts: the cache", () => {
     expect(onSignOut).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("Accounts sign-in warning window", () => {
+  it("warns 30 days ahead when set so", async () => {
+    const DAY = 86_400_000;
+    const ends = 1000 + 20 * DAY;
+    const make = (signInWarnMs?: () => number) =>
+      new Accounts({
+        hub: new ServiceHub(),
+        store: store(),
+        connectors: [connector("qobuz", { endsAt: () => ends })],
+        wrap: (s) => s,
+        onChange: () => {},
+        now: () => 1000,
+        ...(signInWarnMs !== undefined && { signInWarnMs }),
+      });
+    for (const [accounts, soon] of [[make(() => 30 * DAY), true], [make(), false]] as const) {
+      const started = new URL((await accounts.start("qobuz")).url).searchParams.get("state");
+      await accounts.complete(`/q/${started}?code_autorisation=c`);
+      expect(accounts.view()[0]).toMatchObject({ endsSoon: soon });
+    }
+  });
+});

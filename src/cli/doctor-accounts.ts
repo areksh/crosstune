@@ -45,6 +45,7 @@ export function doctorAccounts(deps: {
   tokens: TokenStore;
   vault: ConnectorParts["vault"];
   connectors(parts: ConnectorParts): Connector[];
+  signInWarnMs?: () => number;
 }): Accounts {
   return new Accounts({
     hub: new ServiceHub(),
@@ -58,5 +59,6 @@ export function doctorAccounts(deps: {
     }),
     wrap: (service) => service,
     onChange: () => {},
+    ...(deps.signInWarnMs !== undefined && { signInWarnMs: deps.signInWarnMs }),
   });
 }

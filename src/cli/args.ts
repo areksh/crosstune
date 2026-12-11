@@ -2785,7 +2785,7 @@ function jobId(raw: string | undefined): string {
  *
  * @throws {Error} on an unknown action or flag, or invalid input.
  */
-export function parseJobsArgs(argv: readonly string[], defaults: Defaults = NO_DEFAULTS): JobsArgs {
+export function parseJobsArgs(argv: readonly string[], defaults: Defaults = NO_DEFAULTS, schedule?: { at: string; weekday: number }): JobsArgs {
   const [action = "list", ...rest] = argv;
   switch (action) {
     case "list":
@@ -2856,7 +2856,7 @@ export function parseJobsArgs(argv: readonly string[], defaults: Defaults = NO_D
       return { action, id, deletePlaylist };
     }
     case "create":
-      return parseJobCreate(rest, defaults);
+      return parseJobCreate(rest, defaults, schedule);
     default:
       throw new Error(
         `Unknown jobs action: ${action} (list, digest, show, create, pause, resume, run, remove, suggestions, accept, ignore)`,
@@ -2936,7 +2936,11 @@ const KIND_FLAGS: Record<JobKind, readonly string[]> = {
  * `--never-list apply|ignore` (new-releases, smart and discovery), and
  * `--apply`.
  */
-export function parseJobCreate(argv: readonly string[], defaults: Defaults = NO_DEFAULTS): JobCreateArgs {
+export function parseJobCreate(
+  argv: readonly string[],
+  defaults: Defaults = NO_DEFAULTS,
+  scheduleDefaults: { at: string; weekday: number } = { at: "06:00", weekday: 1 },
+): JobCreateArgs {
   const [rawKind, ...rest] = argv;
   if (rawKind === undefined || !(JOB_KINDS as readonly string[]).includes(rawKind)) {
     throw new Error(`jobs create takes a kind of job: ${JOB_KINDS.join(", ")}`);
@@ -2954,8 +2958,8 @@ export function parseJobCreate(argv: readonly string[], defaults: Defaults = NO_
   let include: ReleaseType[] = [...DEFAULT_NEW_RELEASE_INCLUDE];
   let edits: "respect" | "mirror" = "respect";
   let every: Schedule["every"] = "day";
-  let at = "06:00";
-  let weekday = 1;
+  let at = scheduleDefaults.at;
+  let weekday = scheduleDefaults.weekday;
   const shape: Shape = {};
   let isPublic = false;
   let hideFavourites = false;

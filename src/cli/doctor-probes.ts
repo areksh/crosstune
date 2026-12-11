@@ -156,6 +156,8 @@ export interface ProbeDeps {
   /** The sign-in port (default: the sign-in listener's). */
   port?: number;
   now?: () => Date;
+  /** What the Playlists check takes from the saved schedule choices (see `standingAttention`). */
+  attention?: { signInWarnMs?: number; failuresBeforeTelling?: number };
   /** The user to compare owners with (default: the process's own, where the platform has one). */
   uid?: number;
   /** How long each service's resume may take (default {@link SERVICE_LIMIT_MS}). */
@@ -375,7 +377,7 @@ export function realProbes(deps: ProbeDeps): DoctorProbes {
     attention: async () => {
       let lines: string[];
       try {
-        lines = standingAttention(dir, deps.accounts, linksOnDisk(dir));
+        lines = standingAttention(dir, deps.accounts, linksOnDisk(dir), deps.attention);
       } catch {
         return { state: "unreadable" as const };
       }

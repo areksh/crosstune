@@ -30,6 +30,7 @@ export function toSend(
   now: Date,
   ranOk: ReadonlySet<string>,
   known: ReadonlySet<string>,
+  remindMs: number = REMIND_MS,
 ): Outbox {
   const send: Notice[] = [];
   const sent: NotifyState["sent"] = {};
@@ -47,7 +48,7 @@ export function toSend(
     const before = state.sent[notice.key];
     // A time that cannot be read, or one in the future, counts as due and is replaced.
     const age = before === undefined ? NaN : now.getTime() - Date.parse(before.at);
-    const due = !(age >= 0 && age < REMIND_MS);
+    const due = !(age >= 0 && age < remindMs);
     const name = notice.subject?.name ?? before?.name;
     if (due) {
       send.push(notice);
@@ -92,9 +93,9 @@ export function toSend(
  * failing job or link of a "working again" it tried is kept as it was, so that
  * is told later rather than lost. Its "changes" lines are not kept. Pure.
  */
-export function afterFailure(before: NotifyState, outbox: Outbox, now: Date): NotifyState {
+export function afterFailure(before: NotifyState, outbox: Outbox, now: Date, remindMs: number = REMIND_MS): NotifyState {
   const sent: NotifyState["sent"] = { ...outbox.state.sent };
-  const retry = new Date(now.getTime() - REMIND_MS + RETRY_MS).toISOString();
+  const retry = new Date(now.getTime() - remindMs + RETRY_MS).toISOString();
   for (const notice of outbox.send) {
     if (notice.standing) {
       sent[notice.key] = { ...sent[notice.key], at: retry };

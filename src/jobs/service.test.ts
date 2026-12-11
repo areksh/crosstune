@@ -20,7 +20,7 @@ const input = {
   },
 };
 
-function setup() {
+function setup(scheduleDefaults?: () => { at: string; weekday: number }) {
   let file: JobsFile = { version: 2, jobs: [] };
   const states = new Map<string, JobState>();
   const runs: RunRecord[] = [];
@@ -49,6 +49,7 @@ function setup() {
     },
     global: { load: () => flags, save: (f) => void (flags = f) },
     newId: () => `0000000${++n}`,
+    ...(scheduleDefaults !== undefined && { scheduleDefaults }),
   });
   return { service, states, file: () => file, runs, reads };
 }
@@ -60,6 +61,15 @@ describe("jobsService", () => {
     expect(job).toMatchObject({ id: "00000001", createdAt: NOW.toISOString(), edits: "respect", enabled: true });
     expect(file().jobs).toEqual([job]);
     expect(() => service.create({ ...input, schedule: { every: "fortnight" } }, NOW)).toThrow(/every/);
+  });
+
+  it("creates a job without a time at the saved one, and stores it so a later change does not move it", () => {
+    let saved = { at: "21:00", weekday: 5 };
+    const { service, file } = setup(() => saved);
+    const job = service.create(input, NOW);
+    expect(job.schedule).toEqual({ every: "day", at: "21:00" });
+    saved = { at: "03:00", weekday: 2 };
+    expect(file().jobs[0]?.schedule).toEqual({ every: "day", at: "21:00" });
   });
 
   it("ignores an id or creation time in the input", () => {

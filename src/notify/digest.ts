@@ -15,11 +15,19 @@ export const DIGEST_HOUR = 8;
 export const MAX_DIGEST_ROWS = 15;
 export const MAX_DIGEST_ATTENTION = 5;
 
-/** The latest Monday 08:00 local time at or before `now` (it follows daylight saving). */
-export function digestSlot(now: Date): Date {
-  const back = (now.getDay() - DIGEST_WEEKDAY + 7) % 7;
-  const slot = new Date(now.getFullYear(), now.getMonth(), now.getDate() - back, DIGEST_HOUR, 0, 0, 0);
-  return slot.getTime() > now.getTime() ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - back - 7, DIGEST_HOUR, 0, 0, 0) : slot;
+/** When the weekly summary goes: a weekday (0 is Sunday) and an hour, local time. */
+export interface DigestWhen {
+  weekday: number;
+  hour: number;
+}
+
+const DIGEST_WHEN: DigestWhen = { weekday: DIGEST_WEEKDAY, hour: DIGEST_HOUR };
+
+/** The latest Monday 08:00 local time (or the weekday and hour given) at or before `now` (it follows daylight saving). */
+export function digestSlot(now: Date, when: DigestWhen = DIGEST_WHEN): Date {
+  const back = (now.getDay() - when.weekday + 7) % 7;
+  const slot = new Date(now.getFullYear(), now.getMonth(), now.getDate() - back, when.hour, 0, 0, 0);
+  return slot.getTime() > now.getTime() ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - back - 7, when.hour, 0, 0, 0) : slot;
 }
 
 /**
@@ -27,12 +35,12 @@ export function digestSlot(now: Date): Date {
  * nothing usable is recorded yet (record now, send nothing); else "wait" (a
  * record in the future, from a clock set back, waits too).
  */
-export function digestDue(now: Date, state: { digestAt?: string }): "send" | "note" | "wait" {
+export function digestDue(now: Date, state: { digestAt?: string }, when: DigestWhen = DIGEST_WHEN): "send" | "note" | "wait" {
   const at = state.digestAt === undefined ? NaN : Date.parse(state.digestAt);
   if (Number.isNaN(at)) {
     return "note";
   }
-  return digestSlot(now).getTime() > at ? "send" : "wait";
+  return digestSlot(now, when).getTime() > at ? "send" : "wait";
 }
 
 /**

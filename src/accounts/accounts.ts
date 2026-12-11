@@ -86,6 +86,8 @@ export interface AccountsOptions {
   /** Called when a service is signed out or forgotten: what was kept for its account goes. */
   onSignOut?(service: ServiceName): void;
   now?: () => number;
+  /** How long before a sign-in ends the user is warned (read at each view); {@link SIGN_IN_WARN_MS} when absent. */
+  signInWarnMs?: () => number;
 }
 
 /** How long before a sign-in ends that the user is warned. */
@@ -227,7 +229,7 @@ export class Accounts {
       label: labelOf(service),
       status,
       needsClientId,
-      endsSoon: endsAt !== undefined && endsAt - this.#now() < SIGN_IN_WARN_MS,
+      endsSoon: endsAt !== undefined && endsAt - this.#now() < (this.#options.signInWarnMs?.() ?? SIGN_IN_WARN_MS),
       ...(account !== undefined && { displayName: account.displayName }),
       ...(account?.plan !== undefined && account.plan.length > 0 && { plan: account.plan }),
       ...(account === undefined && known !== undefined && { knownAs: known.displayName }),

@@ -95,11 +95,11 @@ function plural(n: number, word: string): string {
 }
 
 /** The facts about the saved sign-ins that end, at `now` (ms). */
-export function signInFacts(ends: readonly { service: ServiceName; endsAt: number }[], now: number): PassFacts["accounts"] {
+export function signInFacts(ends: readonly { service: ServiceName; endsAt: number }[], now: number, warnMs: number = SIGN_IN_WARN_MS): PassFacts["accounts"] {
   return ends.map(({ service, endsAt }) => ({
     service,
     endsAt,
-    endsSoon: endsAt - now < SIGN_IN_WARN_MS,
+    endsSoon: endsAt - now < warnMs,
     ...(endsAt <= now && { ended: true }),
   }));
 }
@@ -145,7 +145,8 @@ function outsideNotice(snapshots: NonNullable<PassFacts["snapshots"]>): Notice |
   return { key: `outside:${snapshots.at}`, kind: "outside", event: "outside", standing: false, urgent: false, text };
 }
 
-export function noticesOf(facts: PassFacts): Notice[] {
+export function noticesOf(facts: PassFacts, options: { failuresBeforeTelling?: number } = {}): Notice[] {
+  const failuresBeforeTelling = options.failuresBeforeTelling ?? FAILURES_BEFORE_TELLING;
   const notices: Notice[] = [];
 
   // Changes: a managed playlist's (unless it asked for less), then a link's.
@@ -200,7 +201,7 @@ export function noticesOf(facts: PassFacts): Notice[] {
     });
   };
   for (const [id, info] of facts.jobInfo) {
-    if (info.failures >= FAILURES_BEFORE_TELLING && info.notify !== "off") {
+    if (info.failures >= failuresBeforeTelling && info.notify !== "off") {
       failing(id, info.name, info.failures);
     }
   }
@@ -233,7 +234,7 @@ export function noticesOf(facts: PassFacts): Notice[] {
     }
   }
   for (const link of facts.links.all) {
-    if (link.failures >= FAILURES_BEFORE_TELLING) {
+    if (link.failures >= failuresBeforeTelling) {
       failing(link.id, link.name, link.failures);
     }
   }

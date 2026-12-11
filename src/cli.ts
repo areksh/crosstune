@@ -398,7 +398,7 @@ import { formatDoctor, runDoctor, type DoctorReport } from "./cli/doctor.js";
 import { buildConnectors } from "./cli/connectors.js";
 import { doctorAccounts as doctorAccountsOf } from "./cli/doctor-accounts.js";
 import { realProbes } from "./cli/doctor-probes.js";
-import { filePreferences } from "./cli/preferences-store.js";
+import { filePreferences, preferencesReader } from "./cli/preferences-store.js";
 import { serveStart, fellBackLine } from "./cli/serve-options.js";
 import { PREFERENCE_DEFAULTS, type Preferences } from "./settings/preferences.js";
 import { shared } from "./server/shared.js";
@@ -864,7 +864,7 @@ async function main(): Promise<void> {
   // Most `jobs` actions only touch the local job files.
   let jobsArgs: JobsArgs | undefined;
   if (command === "jobs") {
-    jobsArgs = parseJobsArgs(args.slice(1), args[1] === "create" && args[2] === "discovery" ? savedDefaults() : NO_DEFAULTS);
+    jobsArgs = parseJobsArgs(args.slice(1), args[1] === "create" && args[2] === "discovery" ? savedDefaults() : NO_DEFAULTS, args[1] === "create" ? savedScheduleDefaults() : undefined);
     if (jobsArgs.action === "create" && jobsArgs.rulesFile !== undefined && jobsArgs.definition.source !== undefined) {
       // Read and check the rules before any sign-in.
       const rules = readRulesFile(jobsArgs.rulesFile, (file) => readFileSync(file, "utf8"));
@@ -1120,13 +1120,24 @@ function doctorAccounts(): Accounts {
     tokens: fileTokenStore(),
     vault: (service) => fileTokenVault(service),
     connectors: (parts) => buildConnectors(parts, { logger }),
+    signInWarnMs: () => livePreferences().schedule.signInWarnDays * DAY_MS,
   });
 }
 
 /** `crosstune doctor`'s checks, over the real probes. */
 function doctorReport(offline: boolean, ownsSignInPort: boolean): Promise<DoctorReport> {
   return runDoctor(
-    realProbes({ dir: configDir(), cacheRoot: cacheDir(), offline, accounts: doctorAccounts(), fetch, ownsSignInPort, sources: processSources() }),
+    realProbes({
+      dir: configDir(),
+      cacheRoot: cacheDir(),
+      offline,
+      accounts: doctorAccounts(),
+      fetch,
+      ownsSignInPort,
+      sources: processSources(),
+      attention: savedAttentionOptions(),
+    }),
+    { endsSoonDays: livePreferences().schedule.signInWarnDays },
   );
 }
 
@@ -1186,6 +1197,7 @@ function openConnections(journal: Journal): Connections {
     // what a service cannot say is asked of the others; every write is recorded.
     wrap: (service) => recordingClient<MusicService>(layers.wrap(withCache(service)), journal),
     onSignOut: (service) => removeServiceCache(cacheDir(), service),
+    signInWarnMs: () => livePreferences().schedule.signInWarnDays * DAY_MS,
     onChange: (service) => {
       // A service that works again lets the jobs it stopped run.
       if (hub.connected().includes(service)) {
@@ -1442,6 +1454,7 @@ function openJobsService(): JobsService {
     state: fileJobStateStore(dir),
     runs: fileRunLog(dir),
     global: fileGlobalStore(dir),
+    scheduleDefaults: savedScheduleDefaults,
   });
 }
 
@@ -1543,7 +1556,7 @@ function runJobsOffline(args: JobsArgs): boolean {
         linked: new Set(links.list().links.map(({ link }) => link.id)),
       });
       output.assign({ ...digest });
-      logger.info(formatDigest(digest, standingAttention(configDir(), openConnections(journal).accounts, links)));
+      logger.info(formatDigest(digest, standingAttention(configDir(), openConnections(journal).accounts, links, savedAttentionOptions())));
       return true;
     }
     case "show": {
@@ -1704,6 +1717,23 @@ function jobsApi(deps: RunDueDeps, hub: ServiceHub): NonNullable<ApiDeps["jobs"]
     },
     accept: (id, keys) => acceptNow(deps, id, keys, new Date()),
   };
+}
+
+/** The saved preferences, read again at most every few seconds (the defaults when the file cannot be read). */
+const livePreferences = preferencesReader();
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The time and weekday a new job takes where it names none. */
+function savedScheduleDefaults(): { at: string; weekday: number } {
+  const { jobAt, jobWeekday } = livePreferences().schedule;
+  return { at: jobAt, weekday: jobWeekday };
+}
+
+/** What `noticesOf`, `passFacts` and `standingAttention` take from the saved schedule choices. */
+function savedAttentionOptions(): { signInWarnMs: number; failuresBeforeTelling: number } {
+  const { signInWarnDays, failuresBeforeNotice } = livePreferences().schedule;
+  return { signInWarnMs: signInWarnDays * DAY_MS, failuresBeforeTelling: failuresBeforeNotice };
 }
 
 /** The saved web UI start-up choices; the defaults when the settings cannot be read. */
@@ -1895,7 +1925,7 @@ async function runScheduledPass(
   );
   const captured = await runSnapshots(snapshotsDeps(deps.connect, readScheduledSnapshotSettings), summary.status, snapshotsMemo);
   const snapshotFacts = captured.at === undefined ? undefined : { at: captured.at, outside: captured.outside };
-  await notifyAfterPass(() => passFacts(configDir(), summary, linksRun, links, accounts, snapshotFacts), notifyDeps(links, accounts), summary.status);
+  await notifyAfterPass(() => passFacts(configDir(), summary, linksRun, links, accounts, snapshotFacts, savedAttentionOptions()), notifyDeps(links, accounts), summary.status);
   pruneCache();
   leaveHeartbeat(
     fileLastPass(configDir()),
@@ -2062,8 +2092,9 @@ function notifyDeps(links: LinksService, accounts: Accounts): NotifyDeps {
     digest: () => ({
       records: fileRunLog(configDir()).read(),
       linked: new Set(links.list().links.map(({ link }) => link.id)),
-      attention: standingAttention(configDir(), accounts, links),
+      attention: standingAttention(configDir(), accounts, links, savedAttentionOptions()),
     }),
+    schedule: () => livePreferences().schedule,
   };
 }
 

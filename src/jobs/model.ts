@@ -567,9 +567,17 @@ function oneOf<T extends string>(value: unknown, what: string, options: readonly
 const ID_MAX = Number.MAX_SAFE_INTEGER;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-function time(value: unknown): string {
+/** The time and weekday a schedule takes where the job names none. */
+export interface ScheduleDefaults {
+  at: string;
+  weekday: number;
+}
+
+const SCHEDULE_DEFAULTS: ScheduleDefaults = { at: DEFAULT_AT, weekday: DEFAULT_WEEKDAY };
+
+function time(value: unknown, fallback: string): string {
   if (value === undefined) {
-    return DEFAULT_AT;
+    return fallback;
   }
   if (typeof value !== "string" || !TIME.test(value)) {
     throw new Error("schedule.at must be a time written HH:MM");
@@ -577,19 +585,19 @@ function time(value: unknown): string {
   return value;
 }
 
-export function schedule(raw: unknown): Schedule {
+export function schedule(raw: unknown, defaults: ScheduleDefaults = SCHEDULE_DEFAULTS): Schedule {
   const value = record(raw, "schedule");
   const every = oneOf(value["every"], "schedule.every", ["hour", "day", "week"] as const);
   if (every === "hour") {
     return { every };
   }
   if (every === "day") {
-    return { every, at: time(value["at"]) };
+    return { every, at: time(value["at"], defaults.at) };
   }
   return {
     every,
-    weekday: optionalInteger(value["weekday"], "schedule.weekday", 0, 6, DEFAULT_WEEKDAY),
-    at: time(value["at"]),
+    weekday: optionalInteger(value["weekday"], "schedule.weekday", 0, 6, defaults.weekday),
+    at: time(value["at"], defaults.at),
   };
 }
 
@@ -1055,7 +1063,7 @@ function fromV1(value: Raw): Raw {
 }
 
 /** Check a job definition and fill its defaults; throws a readable Error. */
-export function validateJob(raw: unknown): Job {
+export function validateJob(raw: unknown, scheduleDefaults: ScheduleDefaults = SCHEDULE_DEFAULTS): Job {
   let value = record(raw, "job");
   if (value["kind"] === "managed-playlist") {
     value = fromV1(value);
@@ -1083,7 +1091,7 @@ export function validateJob(raw: unknown): Job {
     kind: "playlist",
     target: target(value["target"]),
     edits: oneOf(value["edits"], "edits", ["respect", "mirror"] as const, "respect"),
-    schedule: schedule(value["schedule"]),
+    schedule: schedule(value["schedule"], scheduleDefaults),
     tidy: tidySet(value["tidy"]),
   };
   if (value["source"] !== undefined) {

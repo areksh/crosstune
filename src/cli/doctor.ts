@@ -375,9 +375,9 @@ export function checkBundle(
 
 type AccountLike = Omit<AccountAnswer, "status"> & { status: string };
 
-export function checkAccounts(answers: AccountLike[], now: Date): CheckResult[] {
+export function checkAccounts(answers: AccountLike[], now: Date, endsSoonDays: number = ENDS_SOON_DAYS): CheckResult[] {
   const results = answers.map((account): CheckResult => {
-    const result = checkAccount(account, now);
+    const result = checkAccount(account, now, endsSoonDays);
     // A sign-in that was only found saved (offline) is not said to work; only
     // its known end, near or past, is told as it is online.
     return account.status === "connected" && account.verified === false && result.status === "ok"
@@ -387,7 +387,7 @@ export function checkAccounts(answers: AccountLike[], now: Date): CheckResult[] 
   return withNoneConnected(answers, results);
 }
 
-function checkAccount(account: AccountLike, now: Date): CheckResult {
+function checkAccount(account: AccountLike, now: Date, endsSoonDays: number): CheckResult {
   const id = `account-${account.service}`;
   const { label, service } = account;
   switch (account.status) {
@@ -404,7 +404,7 @@ function checkAccount(account: AccountLike, now: Date): CheckResult {
           fix: `Run crosstune login ${service}.`,
         };
       }
-      const soon = account.endsAt - now.getTime() < ENDS_SOON_DAYS * DAY_MS;
+      const soon = account.endsAt - now.getTime() < endsSoonDays * DAY_MS;
       return soon
         ? { id, label, status: "warn", detail: `Connected, but the sign-in ends on ${dateOf(account.endsAt)}.`, fix: `Run crosstune login ${service}.` }
         : { id, label, status: "ok", detail: `Connected; the sign-in ends on ${dateOf(account.endsAt)}.` };
@@ -675,7 +675,7 @@ function judge<T>(id: string, label: string, answer: Settled<T>, check: (value: 
   }
 }
 
-export async function runDoctor(probes: DoctorProbes, options: { limitMs?: number } = {}): Promise<DoctorReport> {
+export async function runDoctor(probes: DoctorProbes, options: { limitMs?: number; endsSoonDays?: number } = {}): Promise<DoctorReport> {
   const limit = options.limitMs ?? PROBE_LIMIT_MS;
   const [configDir, files, locks, bundle, accounts, schedule, attention, backupDir, port, webFiles, lastfm, listenbrainz, musicbrainz] = await Promise.all([
     ask(() => probes.configDir(), limit),
@@ -704,7 +704,7 @@ export async function runDoctor(probes: DoctorProbes, options: { limitMs?: numbe
     ...judge("files", "Kept files", files, (v) => checkFiles(v, probes.platform, folder)),
     ...judge("locks", "Locks", locks, (v) => checkLocks(v, now)),
     ...judge("bundle", "Qobuz web player", bundle, (v) => [checkBundle(v, now, qobuzUsed)]),
-    ...judge("accounts", "Music services", accounts, (v) => checkAccounts(v, now)),
+    ...judge("accounts", "Music services", accounts, (v) => checkAccounts(v, now, options.endsSoonDays)),
     ...judge("schedule", "Scheduled passes", schedule, (v) => [checkSchedule(v, now)]),
     ...judge("playlists", "Playlists", attention, (v) => [checkPlaylists(v)]),
     ...judge("backup-dir", "Backup folder", backupDir, (v) => [checkBackupDir(v)]),

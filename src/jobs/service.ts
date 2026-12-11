@@ -14,6 +14,7 @@ import {
   emptyJobState,
   newJobId,
   validateJob,
+  type ScheduleDefaults,
   type InvalidJob,
   type Job,
   type JobState,
@@ -64,6 +65,8 @@ export interface JobsServiceDeps {
   runs: RunLog;
   global: GlobalStore;
   newId?: () => string;
+  /** The time and weekday a new job takes where it names none; the stored job keeps them. */
+  scheduleDefaults?: () => ScheduleDefaults;
 }
 
 /** Runs shown with each job. */
@@ -207,7 +210,7 @@ export function jobsService(deps: JobsServiceDeps): JobsService {
       while (file.jobs.some((job) => job.id === id)) {
         id = newId();
       }
-      const job = validateJob({ ...withoutIdentity(input), id, createdAt: now.toISOString() });
+      const job = validateJob({ ...withoutIdentity(input), id, createdAt: now.toISOString() }, deps.scheduleDefaults?.());
       check({ job, state: emptyJobState() }, file.jobs);
       deps.jobs.save({ ...file, jobs: [...file.jobs, job] });
       return job;

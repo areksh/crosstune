@@ -682,3 +682,21 @@ describe("smart rules", () => {
     expect(sourceReads(combined.source)).toEqual({ playlists: [qid(9), qid(2)], favourites: true });
   });
 });
+
+describe("validateJob with its own schedule defaults", () => {
+  it("makes a day job at the given time and a week job on the given day", () => {
+    const own = { at: "21:00", weekday: 5 };
+    expect(validateJob(rawJob(), own).schedule).toEqual({ every: "day", at: "21:00" });
+    expect(validateJob(rawJob({ schedule: { every: "week" } }), own).schedule).toEqual({ every: "week", weekday: 5, at: "21:00" });
+  });
+  it("keeps what the job says over the defaults", () => {
+    expect(validateJob(rawJob({ schedule: { every: "week", weekday: 2, at: "07:30" } }), { at: "21:00", weekday: 5 }).schedule).toEqual({
+      every: "week",
+      weekday: 2,
+      at: "07:30",
+    });
+  });
+  it("uses 06:00 on Monday without them", () => {
+    expect(validateJob(rawJob({ schedule: { every: "week" } })).schedule).toEqual({ every: "week", weekday: 1, at: "06:00" });
+  });
+});

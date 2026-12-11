@@ -8,13 +8,14 @@
 import { digestOf } from "../jobs/digest.js";
 import type { RunRecord } from "../jobs/stores.js";
 import type { RunSummary } from "../jobs/run-due.js";
-import { digestDue, digestMessage, digestSlot } from "./digest.js";
+import { digestDue, digestMessage, digestSlot, type DigestWhen } from "./digest.js";
 import type { Message } from "./message.js";
 import { desktopCommand, messageOf, TEST_MESSAGE } from "./message.js";
 import { DEFAULT_NOTIFY, type Channel, type NotifyConfig, type NotifyState, type NotifyStateStore } from "./model.js";
 import { noticesOf, type PassFacts } from "./notices.js";
 import { afterFailure, RETRY_MS, toSend } from "./outbox.js";
 import type { SendResult } from "./send.js";
+import type { Preferences } from "../settings/preferences.js";
 import { onceWarned as warnOnce } from "../settings/once-warned.js";
 
 export interface NotifyDeps {
@@ -31,10 +32,14 @@ export interface NotifyDeps {
    * what is kept and never runs a pass or calls the network. May throw. When
    * absent, no summary is ever sent.
    */
+  /** The saved schedule choices, read at each pass; today's constants when absent. */
+  schedule?: () => Pick<Preferences["schedule"], "digestWeekday" | "digestHour" | "remindDays" | "failuresBeforeNotice">;
   digest?: () => { records: RunRecord[]; linked: ReadonlySet<string>; attention: string[] };
 }
 
 const NOTHING = { sent: 0, results: [] as SendResult[] };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const FAILING = "failing:";
 const PAUSED = "paused:";
@@ -46,6 +51,12 @@ function withDigest(state: NotifyState, digestAt: string | undefined, digestTrie
     ...(digestAt !== undefined && { digestAt }),
     ...(digestTriedAt !== undefined && { digestTriedAt }),
   };
+}
+
+/** When the weekly summary goes: the saved choice, or Monday 08:00 (undefined). */
+function digestWhen(deps: NotifyDeps): DigestWhen | undefined {
+  const own = deps.schedule?.();
+  return own === undefined ? undefined : { weekday: own.digestWeekday, hour: own.digestHour };
 }
 
 /** The channels that can deliver here: a desktop channel needs a command on this platform. */
@@ -128,7 +139,17 @@ async function tellOwn(
       }
     }
     const now = deps.now();
-    const outbox = toSend(noticesOf(passFacts), config.events, before, now, ranOk, known);
+    const own = deps.schedule?.();
+    const remindMs = own === undefined ? undefined : own.remindDays * DAY_MS;
+    const outbox = toSend(
+      noticesOf(passFacts, own === undefined ? {} : { failuresBeforeTelling: own.failuresBeforeNotice }),
+      config.events,
+      before,
+      now,
+      ranOk,
+      known,
+      remindMs,
+    );
     // Only `sent` is this step's: it is put into the state as it is by then, whatever else changed meanwhile.
     const keep = (sent: NotifyState["sent"]): void => {
       if (JSON.stringify(sent) !== JSON.stringify(before.sent)) {
@@ -147,7 +168,7 @@ async function tellOwn(
       }
     }
     const sent = results.filter((result) => result.ok && result.skipped !== true).length;
-    keep((sent > 0 ? outbox.state : afterFailure(before, outbox, now)).sent);
+    keep((sent > 0 ? outbox.state : afterFailure(before, outbox, now, remindMs)).sent);
     return { sent, results };
   } catch (error) {
     deps.warn(`${gathered ? "Could not notify" : "Notifications skipped"}: ${(error as Error).message}`);
@@ -161,11 +182,11 @@ async function tellOwn(
  * recorded), claim the send (`claim`: the try is recorded before anything is
  * gathered or sent), or nothing (undefined).
  */
-function digestStep(state: NotifyState, on: boolean, now: Date): { next: NotifyState; claim: boolean } | undefined {
+function digestStep(state: NotifyState, on: boolean, now: Date, when?: DigestWhen): { next: NotifyState; claim: boolean } | undefined {
   if (!on) {
     return state.digestAt === undefined && state.digestTriedAt === undefined ? undefined : { next: withDigest(state, undefined), claim: false };
   }
-  const due = digestDue(now, state);
+  const due = digestDue(now, state, when);
   if (due === "wait") {
     return undefined;
   }
@@ -187,12 +208,13 @@ function digestStep(state: NotifyState, on: boolean, now: Date): { next: NotifyS
  * claimed the send. May throw (the lock cannot be taken).
  */
 function takeDigestStep(deps: NotifyDeps, on: boolean, now: Date): boolean {
-  if (digestStep(deps.state.load(), on, now) === undefined) {
+  const when = digestWhen(deps);
+  if (digestStep(deps.state.load(), on, now, when) === undefined) {
     return false;
   }
   let claim = false;
   deps.state.update((fresh) => {
-    const step = digestStep(fresh, on, now);
+    const step = digestStep(fresh, on, now, when);
     claim = step?.claim === true;
     return step?.next ?? fresh;
   });
@@ -231,7 +253,7 @@ async function tellDigest(deps: NotifyDeps, channels: readonly Channel[]): Promi
     if (!takeDigestStep(deps, true, now)) {
       return;
     }
-    const slot = digestSlot(now).toISOString();
+    const slot = digestSlot(now, digestWhen(deps)).toISOString();
     const sent = (): void => void deps.state.update((fresh) => withDigest(fresh, slot));
     const { records, linked, attention } = deps.digest();
     const message = digestMessage(digestOf(records, { now, linked }), attention);

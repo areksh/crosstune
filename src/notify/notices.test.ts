@@ -414,3 +414,31 @@ describe("backup notice", () => {
     });
   });
 });
+
+describe("noticesOf with its own failure count", () => {
+  const failed = (failures: number, options?: { failuresBeforeTelling: number }) =>
+    noticesOf(
+      facts({ jobs: ran([report("j1", "Fresh", { status: "failed", error: "boom" })]), jobInfo: new Map([["j1", info("Fresh", { failures })]]) }),
+      options,
+    );
+  it("tells of a job after 1 failed pass when set so", () => {
+    expect(failed(1, { failuresBeforeTelling: 1 })).toHaveLength(1);
+    expect(failed(1)).toEqual([]);
+    expect(failed(4, { failuresBeforeTelling: 5 })).toEqual([]);
+  });
+  it("counts a link's failures the same way", () => {
+    const links = { reports: [], all: [{ id: "l1", name: "Mix", failures: 1, inConflict: false }], blocked: [] };
+    expect(noticesOf(facts({ links }), { failuresBeforeTelling: 1 })).toHaveLength(1);
+    expect(noticesOf(facts({ links }))).toEqual([]);
+  });
+});
+
+describe("signInFacts with its own window", () => {
+  it("warns 30 days ahead when set so", () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const now = Date.UTC(2026, 10, 27);
+    const ends = [{ service: "qobuz" as const, endsAt: now + 20 * DAY }];
+    expect(signInFacts(ends, now, 30 * DAY)[0]?.endsSoon).toBe(true);
+    expect(signInFacts(ends, now)[0]?.endsSoon).toBe(false);
+  });
+});

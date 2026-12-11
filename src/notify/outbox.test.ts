@@ -176,3 +176,20 @@ describe("afterFailure", () => {
     expect({ before, outbox }).toEqual(copies);
   });
 });
+
+describe("toSend with its own reminder time", () => {
+  it("tells a standing notice again after 3 days when set so, and not before", () => {
+    const conflict = notice({ key: "conflict:l1", kind: "conflict", event: "conflicts", standing: true, urgent: true, subject: { id: "l1", name: "Mix" } });
+    const first = toSend([conflict], on, { sent: {} }, at(0), none, known, 3 * DAY);
+    expect(toSend([conflict], on, first.state, at(2.9), none, known, 3 * DAY).send).toEqual([]);
+    expect(toSend([conflict], on, first.state, at(3), none, known, 3 * DAY).send).toEqual([conflict]);
+    expect(toSend([conflict], on, first.state, at(3), none, known).send).toEqual([]);
+  });
+  it("schedules the retry against the same reminder time", () => {
+    const conflict = notice({ key: "conflict:l1", kind: "conflict", event: "conflicts", standing: true, urgent: true, subject: { id: "l1", name: "Mix" } });
+    const sent = toSend([conflict], on, { sent: {} }, at(0), none, known, 3 * DAY);
+    const after = afterFailure({ sent: {} }, sent, at(0), 3 * DAY);
+    expect(toSend([conflict], on, after, new Date(at(0).getTime() + RETRY_MS), none, known, 3 * DAY).send).toEqual([conflict]);
+    expect(toSend([conflict], on, after, new Date(at(0).getTime() + RETRY_MS - 1), none, known, 3 * DAY).send).toEqual([]);
+  });
+});

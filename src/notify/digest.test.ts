@@ -139,3 +139,16 @@ describe("digestMessage", () => {
     expect(message?.body).not.toContain("secret");
   });
 });
+
+describe("digestSlot with its own weekday and hour", () => {
+  it("is Wednesday 18:00 when set so", () => {
+    const slot = { weekday: 3, hour: 18 };
+    expect(digestSlot(local(11, 25, 19, 0), slot)).toEqual(local(11, 25, 18, 0));
+    expect(digestSlot(local(11, 25, 17, 59), slot)).toEqual(local(11, 18, 18, 0));
+    expect(digestDue(local(11, 25, 19, 0), { digestAt: local(11, 18, 18, 0).toISOString() }, slot)).toBe("send");
+    expect(digestDue(local(11, 25, 17, 0), { digestAt: local(11, 18, 18, 0).toISOString() }, slot)).toBe("wait");
+  });
+  it("is Monday 08:00 without it", () => {
+    expect(digestSlot(local(11, 25, 19, 0))).toEqual(local(11, 23, 8, 0));
+  });
+});

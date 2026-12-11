@@ -2083,3 +2083,17 @@ describe("saved tool defaults in the parsers", () => {
     expect(source(["new-releases", "Air"])).not.toHaveProperty("artistsPerRotation");
   });
 });
+
+describe("jobs create with saved schedule defaults", () => {
+  const argv = ["create", "new-releases", "--favourites", "--name", "Fresh"];
+  it("uses the saved time, and the saved weekday for a weekly job", () => {
+    expect(parseJobsArgs([...argv, "--every", "week"], undefined, { at: "21:00", weekday: 5 })).toMatchObject({
+      definition: { schedule: { every: "week", weekday: 5, at: "21:00" } },
+    });
+    expect(parseJobsArgs(argv, undefined, { at: "21:00", weekday: 5 })).toMatchObject({ definition: { schedule: { every: "day", at: "21:00" } } });
+  });
+  it("lets a flag win, and uses 06:00 Monday without defaults", () => {
+    expect(parseJobsArgs([...argv, "--at", "07:30"], undefined, { at: "21:00", weekday: 5 })).toMatchObject({ definition: { schedule: { at: "07:30" } } });
+    expect(parseJobsArgs([...argv, "--every", "week"])).toMatchObject({ definition: { schedule: { every: "week", weekday: 1, at: "06:00" } } });
+  });
+});

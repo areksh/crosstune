@@ -39,6 +39,7 @@ export function passFacts(
   links: LinkList,
   accounts: Pick<Accounts, "signInEnds">,
   snapshots?: PassFacts["snapshots"],
+  options: { signInWarnMs?: number } = {},
 ): PassFacts {
   const jobInfo = new Map<string, JobInfo>();
   try {
@@ -75,7 +76,7 @@ export function passFacts(
       blocked: linksRun.blocked,
     },
     flags: fileGlobalStore(dir).load(),
-    accounts: signInFacts(accounts.signInEnds(), Date.now()),
+    accounts: signInFacts(accounts.signInEnds(), Date.now(), options.signInWarnMs),
     ...backupFact(dir),
     ...(snapshots !== undefined && { snapshots }),
   };
@@ -85,9 +86,15 @@ export function passFacts(
  * What stands in the way, as lines: the standing notices a pass with nothing
  * to report would raise, from what is saved (no sign-in, no network).
  */
-export function standingAttention(dir: string, accounts: Pick<Accounts, "signInEnds">, links: LinkList): string[] {
+export function standingAttention(
+  dir: string,
+  accounts: Pick<Accounts, "signInEnds">,
+  links: LinkList,
+  options: { signInWarnMs?: number; failuresBeforeTelling?: number } = {},
+): string[] {
   const idle: RunSummary = { status: "nothing-due", reports: [], invalid: [] };
-  return attentionOf(noticesOf(passFacts(dir, idle, { reports: [], blocked: [] }, links, accounts)));
+  const facts = passFacts(dir, idle, { reports: [], blocked: [] }, links, accounts, undefined, options);
+  return attentionOf(noticesOf(facts, options));
 }
 
 /** The linked playlists and their state, read from their files (and nothing else). */

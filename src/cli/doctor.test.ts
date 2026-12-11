@@ -893,3 +893,11 @@ describe("checkCache", () => {
     expect(checkCache({ writable: false, sizeBytes: 0, maxBytes: 200_000_000 })).toMatchObject({ status: "warn" });
   });
 });
+
+describe("checkAccounts with its own window", () => {
+  const tidal = (endsAt: number) => [{ service: "tidal", label: "TIDAL", status: "connected", saved: true, endsAt }] as never;
+  it("warns of a sign-in ending in 20 days when the window is 30 days", () => {
+    expect(checkAccounts(tidal(NOW.getTime() + 20 * DAY), NOW, 30)[0]?.status).toBe("warn");
+    expect(checkAccounts(tidal(NOW.getTime() + 20 * DAY), NOW)[0]?.status).toBe("ok");
+  });
+});
