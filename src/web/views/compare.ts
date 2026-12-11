@@ -26,7 +26,7 @@ import { serviceOf, type PlaylistId, type TrackId } from "../../services/ids.js"
 import type { Track } from "../../services/model.js";
 import type { ServiceName } from "../../services/names.js";
 import { neverOffer } from "../../ui/never-offer.js";
-import { artistGroups, songGroups, summaryLine, swapped, writable, type SideFacts } from "../../ui/compare-view.js";
+import { artistGroups, reviewLines, songGroups, summaryLine, swapped, TickMemory, writable, type SideFacts } from "../../ui/compare-view.js";
 import { parseRoute } from "../../ui/routes.js";
 import { api } from "../api.js";
 import { openDialog } from "../dialog.js";
@@ -45,6 +45,8 @@ let plan: ComparePlan | undefined;
 /** The choice the plan on show was made from, as select values: A, B. */
 let shownFrom: [string, string] | undefined;
 let requestId = 0;
+/** What was unticked in the lists, kept across redraws of one plan. */
+const ticks = new TickMemory();
 let tab: "artists" | "songs" | "versions" = "artists";
 /** Ids handed over (the sidebar's two ticked, or the route's playlist), applied once the lists are in. */
 let handed: string[] | undefined;
@@ -258,6 +260,7 @@ function render(): void {
     return;
   }
   review.hidden = false;
+  ticks.forPlan(plan);
   const [a, b] = plan.labels;
   const { summary } = plan;
   el("compare-summary").textContent = `${summary.both} in both (${Math.round(summary.overlap * 100)}%)`;
@@ -313,6 +316,10 @@ function renderBar(shown: ComparePlan): void {
 }
 
 interface Column {
+  /** Names the list for the tick memory. */
+  key: string;
+  /** Whether a row starts ticked. */
+  ticked: boolean;
   title: string;
   rows: Array<{ value: string; text: string; count: string; flag?: string }>;
   actions: Array<{ text: string; act: (ticked: string[]) => void }>;
@@ -339,8 +346,9 @@ function column(spec: Column): HTMLElement {
     if (tickable) {
       const box = document.createElement("input");
       box.type = "checkbox";
-      box.checked = true;
+      box.checked = ticks.ticked(spec.key, row.value, spec.ticked);
       box.value = row.value;
+      box.addEventListener("change", () => ticks.set(spec.key, row.value, box.checked));
       label.appendChild(box);
     }
     const name = document.createElement("span");
@@ -428,18 +436,17 @@ function renderArtists(shown: ComparePlan): void {
       act: (ticked: string[]) => void onRemove(which, songsOfArtists(shown, which, ticked), artistNames(ticked)),
     }));
   el("compare-artist-lists").replaceChildren(
-    column({ title: `Only in ${a}`, rows: groups.onlyA.map((r) => rowOf(r, songCount(r.a))), actions: differenceActions("a", "artists") }),
-    column({ title: `Only in ${b}`, rows: groups.onlyB.map((r) => rowOf(r, songCount(r.b))), actions: differenceActions("b", "artists") }),
+    column({ key: "artists-a", ticked: true, title: `Only in ${a}`, rows: groups.onlyA.map((r) => rowOf(r, songCount(r.a))), actions: differenceActions("a", "artists") }),
+    column({ key: "artists-b", ticked: true, title: `Only in ${b}`, rows: groups.onlyB.map((r) => rowOf(r, songCount(r.b))), actions: differenceActions("b", "artists") }),
     column({
+      // Removing from both is rarely meant: these start unticked.
+      key: "artists-both",
+      ticked: false,
       title: "In both",
       rows: groups.both.map((r) => ({ ...rowOf(r, `${r.a} · ${r.b}`) })),
       actions: bothActions,
     }),
   );
-  // Rows in both start unticked: removing from both is rarely meant.
-  el("compare-artist-lists")
-    .querySelectorAll<HTMLInputElement>(".compare-col:nth-child(3) input[type=checkbox]")
-    .forEach((box) => (box.checked = false));
 }
 
 function songText(shown: ComparePlan, index: number): string {
@@ -452,9 +459,9 @@ function renderSongs(shown: ComparePlan): void {
   const groups = songGroups(shown);
   const rows = (indexes: number[]) => indexes.map((i) => ({ value: String(i), text: songText(shown, i), count: "" }));
   el("compare-song-lists").replaceChildren(
-    column({ title: `Only in ${a}`, rows: rows(groups.onlyA), actions: differenceActions("a", "songs") }),
-    column({ title: `Only in ${b}`, rows: rows(groups.onlyB), actions: differenceActions("b", "songs") }),
-    column({ title: "In both", rows: rows(groups.both), actions: [] }),
+    column({ key: "songs-a", ticked: true, title: `Only in ${a}`, rows: rows(groups.onlyA), actions: differenceActions("a", "songs") }),
+    column({ key: "songs-b", ticked: true, title: `Only in ${b}`, rows: rows(groups.onlyB), actions: differenceActions("b", "songs") }),
+    column({ key: "songs-both", ticked: false, title: "In both", rows: rows(groups.both), actions: [] }),
   );
 }
 
@@ -491,6 +498,29 @@ function renderVersions(shown: ComparePlan): void {
 
 // ---- Writing -----------------------------------------------------------------
 
+/** The songs a change adds and removes, as the dialog's review. */
+function reviewBody(lines: { adds: string[]; removes: string[] }, to: string, from: string): HTMLElement[] {
+  const part = (title: string, songs: string[]): HTMLElement[] => {
+    if (songs.length === 0) {
+      return [];
+    }
+    const head = document.createElement("p");
+    head.textContent = title;
+    const list = document.createElement("ul");
+    list.className = "compare-review-list";
+    for (const song of songs) {
+      const item = document.createElement("li");
+      item.textContent = song;
+      list.appendChild(item);
+    }
+    return [head, list];
+  };
+  return [
+    ...part(`Add to ${to} (${songCount(lines.adds.length)}):`, lines.adds),
+    ...part(`Remove from ${from} (${songCount(lines.removes.length)}, every copy):`, lines.removes),
+  ];
+}
+
 function sayDone(text: string): void {
   showError(el("compare-error"), undefined);
   showError(el("compare-result"), text);
@@ -506,11 +536,13 @@ async function onRemove(from: Which, songs: number[], artists: string[]): Promis
     return;
   }
   const name = labelOfSide(from);
+  const lines = reviewLines(plan, { remove: { from, songs } });
   const ok = await openDialog({
-    title: `Remove ${songCount(songs.length)} from ${name}?`,
+    title: `Remove ${songCount(lines.removes.length)} from ${name}?`,
     body: [
       ...(artists.length > 0 ? [`By ${artists.slice(0, 10).join(", ")}${artists.length > 10 ? ` and ${artists.length - 10} more` : ""}.`] : []),
-      "Every copy goes. You can undo this in History.",
+      ...reviewBody(lines, name, name),
+      "You can undo this in History.",
     ],
     confirm: "Remove",
     danger: true,
@@ -518,10 +550,16 @@ async function onRemove(from: Which, songs: number[], artists: string[]): Promis
   if (!ok) {
     return;
   }
+  let removed = 0;
   try {
-    const removed = await removeNow(removal);
+    removed = await removeNow(removal);
     sayDone(removed === 0 ? "Nothing was removed." : `Removed ${songCount(removed)} from ${name}. You can undo this in History.`);
-    await afterWrite();
+  } catch (error) {
+    showError(el("compare-error"), (error as Error).message);
+  }
+  // Whatever happened, the plan's entry ids are stale now.
+  await afterWrite();
+  try {
     if (removed > 0 && artists.length > 0) {
       await offerNeverList(
         neverOffer(settings(), { names: artists, patterns: [] }),
@@ -556,6 +594,16 @@ async function onAdd(to: Which, tracks: Track[], quiet = false): Promise<string 
   const target = side.playlistId;
   const service = serviceOf(target);
   const name = labelOfSide(to);
+  if (!quiet) {
+    const ok = await openDialog({
+      title: `Add ${songCount(tracks.length)} to ${name}?`,
+      body: [...reviewBody(reviewLines(plan, { add: tracks }), name, name), "You can undo this in History."],
+      confirm: "Add",
+    });
+    if (!ok) {
+      return undefined;
+    }
+  }
   try {
     let said: string;
     if (tracks.every((track) => serviceOf(track.id) === service)) {
@@ -575,12 +623,18 @@ async function onAdd(to: Which, tracks: Track[], quiet = false): Promise<string 
     }
     if (!quiet) {
       sayDone(said);
-      await afterWrite();
     }
     return said;
   } catch (error) {
+    if (quiet) {
+      throw error;
+    }
     showError(el("compare-error"), (error as Error).message);
-    throw error;
+    return undefined;
+  } finally {
+    if (!quiet) {
+      await afterWrite();
+    }
   }
 }
 
@@ -592,14 +646,14 @@ async function onMakeLike(to: Which): Promise<void> {
   const { add, remove } = makeLike(plan, to);
   const name = labelOfSide(to);
   const other = labelOfSide(to === "a" ? "b" : "a");
-  const removing = plan.songs.filter((song) => song[to === "a" ? "b" : "a"].length === 0).length;
+  const from: Which = to === "a" ? "b" : "a";
+  const onlyHere = plan.songs.flatMap((song, i) => (song[from].length === 0 ? [i] : []));
+  const lines = reviewLines(plan, { add, remove: { from: to, songs: onlyHere } });
   const ok = await openDialog({
     title: `Make ${name} like ${other}?`,
-    body: [
-      `Add ${songCount(add.length)} and remove ${songCount(removing)}. Each is its own change in History, and can be undone.`,
-    ],
+    body: [...reviewBody(lines, name, name), "The adds and the removals are each their own change in History, and can be undone."],
     confirm: "Make it so",
-    danger: removing > 0,
+    danger: lines.removes.length > 0,
   });
   if (!ok) {
     return;
@@ -623,17 +677,30 @@ async function onMakeLike(to: Which): Promise<void> {
     sayDone(`${said.join(" ")} You can undo this in History.`);
   } catch (error) {
     showError(el("compare-error"), `${said.join(" ")} ${(error as Error).message}`.trim());
+  } finally {
+    await afterWrite();
   }
-  await afterWrite();
 }
 
-/** After any write: the library's counts change, and the plan's entry ids are stale. */
+/**
+ * After any write, done or not: the library's counts change, and the plan's
+ * entry ids are stale, so the plan goes and the same two are compared again.
+ */
 async function afterWrite(): Promise<void> {
+  const again = shownFrom;
+  plan = undefined;
+  render();
   void refreshLibrary();
   try {
     ({ playlists } = await api<{ playlists: ManagerPlaylist[] }>("GET", "/api/manager/playlists", undefined, "all"));
+    fillSelect(el<HTMLSelectElement>("compare-a"), 0);
+    fillSelect(el<HTMLSelectElement>("compare-b"), 1);
   } catch {
     // The old list will do for the pickers.
+  }
+  if (again !== undefined) {
+    el<HTMLSelectElement>("compare-a").value = again[0];
+    el<HTMLSelectElement>("compare-b").value = again[1];
   }
   await onResolve();
 }

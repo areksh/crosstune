@@ -308,3 +308,32 @@ describe("actions", () => {
     expect(text).toContain("Q");
   });
 });
+
+describe("episodes and local files", () => {
+  it("are not artists, and match only by id or ISRC", () => {
+    const local = track("Roads", "Portishead", { other: "local" } as Partial<Track>);
+    const streamed = track("Roads", "Portishead");
+    const plan = compareTracks(side("A", local), side("B", streamed));
+    expect(plan.summary).toMatchObject({ onlyA: 1, onlyB: 1, both: 0 });
+    expect(plan.artists.map((r) => [r.name, r.a, r.b])).toEqual([["Portishead", 0, 1]]);
+  });
+
+  it("are never copied across nor removed", () => {
+    const episode = track("Episode 1", "A Show", { other: "episode" } as Partial<Track>);
+    const song = track("Song", "P");
+    const plan = compareTracks(side("A", episode, song), side("B"));
+    expect(copiesFor(plan, "b", [0, 1]).map((t) => t.title)).toEqual(["Song"]);
+    expect(removalOf(plan, "a", [0, 1]).entries).toEqual([song.playlistTrackId]);
+    expect(makeLike(plan, "b").add.map((t) => t.title)).toEqual(["Song"]);
+  });
+});
+
+describe("formatCompare: versions", () => {
+  it("lists songs held in another version or quality", () => {
+    const studio = track("Song", "X", { isrc: "GBAAA0000021" });
+    const live = track("Song", "X", { isrc: "GBAAA0000022", version: "Live" });
+    const text = formatCompare(compareTracks(side("A", studio), side("B", live)));
+    expect(text).toContain("Other versions (1):");
+    expect(text).toContain("X - Song: original in A, Live in B");
+  });
+});

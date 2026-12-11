@@ -184,7 +184,12 @@ export function compareTracks(a: CompareInput, b: CompareInput, options: Compare
  * memos of one title are not one song.
  */
 function matchable(track: Track): Track {
-  return hasArtist(track) ? track : { ...track, artist: `\u0000${String(track.id)}` };
+  return hasArtist(track) && isSong(track) ? track : { ...track, artist: `\u0000${String(track.id)}` };
+}
+
+/** Not an episode, a video or a local file: those are listed, never matched by name, copied or removed. */
+function isSong(track: Track): boolean {
+  return track.other === undefined;
 }
 
 function hasArtist(track: Track): track is Track & { artist: string } {
@@ -238,6 +243,9 @@ class Keyer {
 /** Who a track is by, as `[normalised name, id?, spelling]`. */
 function creditsOf(track: Track, includeCredits: boolean): Array<[string, unknown, string]> {
   const credits: Array<[string, unknown, string]> = [];
+  if (!isSong(track)) {
+    return credits;
+  }
   if (hasArtist(track)) {
     credits.push([normaliseArtistName(track.artist), track.artistId, track.artist]);
   }
@@ -444,7 +452,7 @@ export function removalOf(plan: ComparePlan, from: Which, songs: readonly number
   for (const index of songs) {
     const song = plan.songs[index];
     for (const copy of song === undefined ? [] : song[from]) {
-      if (copy.playlistTrackId !== undefined && !entries.includes(copy.playlistTrackId)) {
+      if (isSong(copy) && copy.playlistTrackId !== undefined && !entries.includes(copy.playlistTrackId)) {
         entries.push(copy.playlistTrackId);
       }
     }
@@ -466,7 +474,7 @@ export function copiesFor(plan: ComparePlan, to: Which, songs: readonly number[]
   const from: Which = to === "a" ? "b" : "a";
   return songs.flatMap((index) => {
     const song = plan.songs[index];
-    const copy = song === undefined || song[to].length > 0 ? undefined : song[from][0];
+    const copy = song === undefined || song[to].length > 0 ? undefined : song[from].find(isSong);
     return copy === undefined ? [] : [copy];
   });
 }
@@ -509,6 +517,19 @@ export function formatCompare(plan: ComparePlan): string {
     `${song.artist === undefined ? "" : `${song.artist} - `}${song.title}`;
   section(`Songs only in ${a}`, plan.songs.filter((s) => s.b.length === 0).map(songLine));
   section(`Songs only in ${b}`, plan.songs.filter((s) => s.a.length === 0).map(songLine));
+  const quality = (track: Track | undefined): string =>
+    track?.bitDepth === undefined ? "unknown quality" : `${track.bitDepth}-bit/${track.samplingRate ?? "?"} kHz`;
+  section(
+    "Other versions",
+    plan.versions.map((pair) => {
+      if (pair.kind === "quality") {
+        const song = plan.songs[pair.song]!;
+        return `${songLine(song)}: ${quality(song.a[0])} in ${a}, ${quality(song.b[0])} in ${b}`;
+      }
+      const version = (index: number, side: Which): string => plan.songs[index]![side][0]?.version ?? "original";
+      return `${songLine(plan.songs[pair.a]!)}: ${version(pair.a, "a")} in ${a}, ${version(pair.b, "b")} in ${b}`;
+    }),
+  );
   return lines.join("\n");
 }
 

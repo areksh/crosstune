@@ -3,7 +3,8 @@
  * groups each tab lists, swapping the sides, and the summary line.
  */
 
-import { sortArtistRows, type ArtistRow, type ComparePlan, type VersionPair } from "../features/compare.js";
+import { sortArtistRows, type ArtistRow, type ComparePlan, type VersionPair, type Which } from "../features/compare.js";
+import type { Track } from "../services/model.js";
 
 export type CompareTab = "summary" | "artists" | "songs" | "versions";
 
@@ -77,4 +78,42 @@ export function summaryLine(plan: ComparePlan): string {
   const { songsA, songsB, both, overlap } = plan.summary;
   const songs = (n: number): string => `${n} song${n === 1 ? "" : "s"}`;
   return `${a}: ${songs(songsA)} · ${b}: ${songs(songsB)} · ${both} in both (${Math.round(overlap * 100)}%)`;
+}
+
+/**
+ * The ticks the user changed in the lists, kept while one plan is on show so
+ * that switching tabs or filters, which redraws the lists, never ticks again
+ * what was unticked; a new plan starts afresh.
+ */
+export class TickMemory {
+  #plan: ComparePlan | undefined;
+  readonly #changed = new Map<string, boolean>();
+
+  forPlan(plan: ComparePlan): void {
+    if (plan !== this.#plan) {
+      this.#plan = plan;
+      this.#changed.clear();
+    }
+  }
+
+  ticked(list: string, value: string, fallback: boolean): boolean {
+    return this.#changed.get(`${list}\u0000${value}`) ?? fallback;
+  }
+
+  set(list: string, value: string, on: boolean): void {
+    this.#changed.set(`${list}\u0000${value}`, on);
+  }
+}
+
+/** What a change would do, song by song ("Artist - Title"), for its review. */
+export function reviewLines(
+  plan: ComparePlan,
+  change: { add?: readonly Track[]; remove?: { from: Which; songs: readonly number[] } },
+): { adds: string[]; removes: string[] } {
+  const line = (artist: string | undefined, title: string): string => `${artist === undefined ? "" : `${artist} - `}${title}`;
+  const removes = (change.remove?.songs ?? []).flatMap((index) => {
+    const song = plan.songs[index];
+    return song === undefined || song[change.remove!.from].length === 0 ? [] : [line(song.artist, song.title)];
+  });
+  return { adds: (change.add ?? []).map((track) => line(track.artist, track.title)), removes };
 }

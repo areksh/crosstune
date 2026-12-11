@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { compareTracks, type CompareInput } from "../features/compare.js";
 import type { Track } from "../services/model.js";
-import { artistGroups, songGroups, summaryLine, swapped, writable } from "./compare-view.js";
+import { artistGroups, reviewLines, songGroups, summaryLine, swapped, TickMemory, writable } from "./compare-view.js";
 
 let next = 1;
 const track = (title: string, artist: string): Track =>
@@ -70,5 +70,37 @@ describe("swapped", () => {
 describe("summaryLine", () => {
   it("says the counts and the overlap", () => {
     expect(summaryLine(plan)).toBe("A: 36 songs · B: 11 songs · 10 in both (27%)");
+  });
+});
+
+describe("TickMemory", () => {
+  it("keeps what was unticked while the plan stays", () => {
+    const ticks = new TickMemory();
+    ticks.forPlan(plan);
+    expect(ticks.ticked("only-a", "n:onlya", true)).toBe(true);
+    ticks.set("only-a", "n:onlya", false);
+    ticks.forPlan(plan);
+    expect(ticks.ticked("only-a", "n:onlya", true)).toBe(false);
+    expect(ticks.ticked("both", "n:p", false)).toBe(false);
+    ticks.set("both", "n:p", true);
+    expect(ticks.ticked("both", "n:p", false)).toBe(true);
+  });
+
+  it("starts again for another plan", () => {
+    const ticks = new TickMemory();
+    ticks.forPlan(plan);
+    ticks.set("only-a", "n:onlya", false);
+    ticks.forPlan(swapped(plan));
+    expect(ticks.ticked("only-a", "n:onlya", true)).toBe(true);
+  });
+});
+
+describe("reviewLines", () => {
+  it("lists every song to add and to remove", () => {
+    const groups = songGroups(plan);
+    const lines = reviewLines(plan, { add: [plan.songs[groups.onlyB[0]!]!.b[0]!], remove: { from: "a", songs: groups.onlyA.slice(0, 2) } });
+    expect(lines.adds).toEqual(["OnlyB - OnlyB 0"]);
+    expect(lines.removes).toHaveLength(2);
+    expect(lines.removes[0]).toMatch(/^[A-Za-z]+ - /);
   });
 });
