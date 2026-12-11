@@ -674,6 +674,8 @@ function openForm(job: Job | undefined): void {
     // A new job takes the saved schedule; until it is read the form sends no time or weekday, so the server applies it.
     setValue("managed-every", "day");
     setValue("managed-at", "");
+    // The built-in day (Monday), so a failed fill never shows the day of the job edited before.
+    setValue("managed-weekday", "1");
     scheduleFilled = false;
     touched.at = false;
     touched.weekday = false;

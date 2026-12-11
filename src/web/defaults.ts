@@ -106,7 +106,8 @@ export function applyDefaults(): void {
 /** Remember the fields' starting state and watch for the person changing one. Call once on load, before the settings are read. */
 export function initDefaults(): void {
   for (const node of fields()) {
-    initial.set(node, node instanceof HTMLInputElement ? node.checked : node.value);
+    // A tick is remembered by its state; a number, a date or a select by its value.
+    initial.set(node, node instanceof HTMLInputElement && node.type === "checkbox" ? node.checked : node.value);
     node.addEventListener("change", () => {
       node.dataset["touched"] = "1";
     });
