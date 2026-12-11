@@ -97,6 +97,28 @@ describe("compareTracks: artists", () => {
     expect(plan.artists[0]).toMatchObject({ name: "Björk", a: 1, b: 1 });
   });
 
+  it("within one service, one id is one artist however it is spelled", () => {
+    const a = track("Purple Rain", "Prince", { artistId: "qobuz:7" } as Partial<Track>);
+    const b = track("Gett Off", "The Artist", { artistId: "qobuz:7" } as Partial<Track>);
+    const plan = compareTracks(
+      { label: "A", side: { type: "playlist", playlistId: "qobuz:100" }, tracks: [a] } as CompareInput,
+      { label: "B", side: { type: "playlist", playlistId: "qobuz:200" }, tracks: [b] } as CompareInput,
+    );
+    expect(plan.artists).toHaveLength(1);
+    expect(plan.artists[0]).toMatchObject({ key: "i:qobuz:7", a: 1, b: 1 });
+  });
+
+  it("across services, artists match by name", () => {
+    const a = track("Song A", "Nova", { artistId: "qobuz:1" } as Partial<Track>);
+    const b = track("Song B", "Nova", { artistId: "tidal:9" } as Partial<Track>);
+    const plan = compareTracks(
+      { label: "A", side: { type: "playlist", playlistId: "qobuz:100" }, tracks: [a] } as CompareInput,
+      { label: "B", side: { type: "playlist", playlistId: "tidal:200" }, tracks: [b] } as CompareInput,
+    );
+    expect(plan.artists).toHaveLength(1);
+    expect(plan.artists[0]).toMatchObject({ name: "Nova", a: 1, b: 1 });
+  });
+
   it("joint artists count; guests only with includeGuests", () => {
     const song = track("Song (feat. Cee)", "Ay", { jointArtists: ["Bee"] });
     const without = compareTracks(side("A", song), side("B"));

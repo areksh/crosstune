@@ -10,8 +10,8 @@
  *
  * Artists are who a song is by as Remove artists sees it (`artist-match.ts`):
  * its main artist, its joint artists, and with `includeGuests` its guests.
- * Within a service, a main artist is told apart by id when two artists share
- * a name; otherwise, and across services, artists match by normalised name.
+ * Within one service a main artist is matched by its id; across services,
+ * where ids never match, artists match by normalised name.
  *
  * As with every tool this is split into resolve (reading both sides into a
  * {@link ComparePlan}) and the writes, which reuse the existing write paths;
@@ -54,7 +54,7 @@ export interface ComparedSong {
 
 /** An artist and how many of the compared songs each side has by them. */
 export interface ArtistRow {
-  /** `i:<artist id>` where the id tells two artists of one name apart, else `n:<normalised name>`. */
+  /** `i:<artist id>` (within one service, or to tell two of one name apart), else `n:<normalised name>`. */
   key: string;
   /** As the first song by them spells it. */
   name: string;
@@ -139,8 +139,15 @@ export function compareTracks(a: CompareInput, b: CompareInput, options: Compare
     };
   });
 
-  const artists = artistRows(songs, options.includeGuests ?? false);
-  const albums = albumCounts(songs);
+  const services = new Set(
+    [a.side, b.side].flatMap((side) =>
+      side.type === "playlist" ? [typeof side.playlistId === "string" ? parseId(side.playlistId)?.service : undefined] : [],
+    ),
+  );
+  // The favourites are compared only on one service (the route refuses them on all).
+  const oneService = services.size <= 1;
+  const artists = artistRows(songs, options.includeGuests ?? false, oneService);
+  const albums = albumCounts(songs, oneService);
   const onlyA = songs.filter((s) => s.b.length === 0).length;
   const onlyB = songs.filter((s) => s.a.length === 0).length;
   const both = songs.length - onlyA - onlyB;
@@ -179,13 +186,22 @@ function hasArtist(track: Track): track is Track & { artist: string } {
 }
 
 /**
- * Keys names, telling apart by id only the names that need it: a name for
- * which one service has two or more ids is two artists (or albums), and each
- * is keyed by its id; any other name is keyed by itself, so it matches across
- * services and between copies with and without an id.
+ * Keys names and ids. Within one service (the user's decision: ids are the
+ * safer match there) a name with an id is keyed by its id, so one artist
+ * spelled two ways is one, and two of one name are two; a name seen without
+ * an id takes the id it has elsewhere when it has exactly one.
+ *
+ * Across services ids never match, so names do: a name is keyed by itself,
+ * unless one service has two or more ids for it, which makes it two artists
+ * (or albums), each keyed by its id.
  */
 class Keyer {
   readonly #ids = new Map<string, Map<string, Set<string>>>();
+  readonly #oneService: boolean;
+
+  constructor(oneService: boolean) {
+    this.#oneService = oneService;
+  }
 
   see(name: string, id: unknown): void {
     if (id === undefined) {
@@ -200,7 +216,15 @@ class Keyer {
   }
 
   key(name: string, id: unknown): string {
-    const ambiguous = [...(this.#ids.get(name)?.values() ?? [])].some((ids) => ids.size > 1);
+    const known = [...(this.#ids.get(name)?.values() ?? [])];
+    if (this.#oneService) {
+      if (id !== undefined) {
+        return `i:${String(id)}`;
+      }
+      const ids = new Set(known.flatMap((set) => [...set]));
+      return ids.size === 1 ? `i:${[...ids][0]!}` : `n:${name}`;
+    }
+    const ambiguous = known.some((ids) => ids.size > 1);
     return ambiguous && id !== undefined ? `i:${String(id)}` : `n:${name}`;
   }
 }
@@ -220,8 +244,8 @@ function creditsOf(track: Track, includeGuests: boolean): Array<[string, unknown
   return credits;
 }
 
-function artistRows(songs: readonly ComparedSong[], includeGuests: boolean): ArtistRow[] {
-  const keyer = new Keyer();
+function artistRows(songs: readonly ComparedSong[], includeGuests: boolean, oneService: boolean): ArtistRow[] {
+  const keyer = new Keyer(oneService);
   const sides = (song: ComparedSong): Array<[0 | 1, Track]> => [
     ...(song.a[0] === undefined ? [] : [[0, song.a[0]] as [0, Track]]),
     ...(song.b[0] === undefined ? [] : [[1, song.b[0]] as [1, Track]]),
@@ -283,8 +307,11 @@ function flagOutOfStep(shared: readonly ArtistRow[]): void {
   });
 }
 
-function albumCounts(songs: readonly ComparedSong[]): Pick<CompareSummary, "albumsA" | "albumsB" | "albumsBoth"> {
-  const keyer = new Keyer();
+function albumCounts(
+  songs: readonly ComparedSong[],
+  oneService: boolean,
+): Pick<CompareSummary, "albumsA" | "albumsB" | "albumsBoth"> {
+  const keyer = new Keyer(oneService);
   const nameOf = (track: Track): string | undefined =>
     track.album === undefined || track.album.trim().length === 0
       ? undefined
