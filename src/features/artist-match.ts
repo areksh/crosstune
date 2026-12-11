@@ -105,7 +105,7 @@ export function matchArtists(
   tracks: readonly MatchableTrack[],
   terms: readonly ArtistTerm[],
 ): ArtistMatchResult[] {
-  const guests = tracks.map((track) => [...(track.guestArtists ?? []), ...guestsInTitle(track)]);
+  const guests = tracks.map(guestNamesOf);
   return terms.map((term) => {
     const main: number[] = [];
     const guest: number[] = [];
@@ -175,6 +175,15 @@ export function findArtistByName<T extends { name: string }>(
   const fold = (text: string): string => normalise(text.replace(/&/g, " and "));
   const loose = fold(name);
   return loose.length === 0 ? undefined : candidates.find((artist) => fold(artist.name) === loose);
+}
+
+/**
+ * Who a song has as guests: its credited guests and the names after "feat.",
+ * "ft.", "featuring" or "(with ...)" in its title or version (a list such as
+ * "A & B" is given whole and split).
+ */
+export function guestNamesOf(track: MatchableTrack): string[] {
+  return [...(track.guestArtists ?? []), ...guestsInTitle(track)];
 }
 
 /** Names after "feat.", "ft.", "featuring" or "(with ...)" in a title or version. */

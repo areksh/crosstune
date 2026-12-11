@@ -237,8 +237,21 @@ export function combineTracks(
  * `matchSongs`, so are copies the deduplicator groups.
  */
 function groupSongs(copies: readonly Copy[], matchSongs: boolean): Song[] {
+  return groupCopies(copies, matchSongs).map((group) => {
+    const sorted = [...group].sort(compareCopies);
+    return { copies: sorted, inputs: new Set(sorted.map((c) => c.input)) };
+  });
+}
+
+/**
+ * Group copies of tracks into songs, as Combine does: copies with the same
+ * track id are always one song; with `matchSongs`, so are copies the
+ * deduplicator groups (a shared ISRC or normalised artist+title). Groups come
+ * in the order of their first id's first appearance; copies keep their order.
+ */
+export function groupCopies<C extends { track: Track }>(copies: readonly C[], matchSongs: boolean): C[][] {
   // Collapse equal ids first, so the matcher sees each track once.
-  const byId = new Map<TrackId, Copy[]>();
+  const byId = new Map<TrackId, C[]>();
   for (const copy of copies) {
     const same = byId.get(copy.track.id);
     if (same === undefined) {
@@ -248,29 +261,21 @@ function groupSongs(copies: readonly Copy[], matchSongs: boolean): Song[] {
     }
   }
   const idGroups = [...byId.values()];
-
-  let groups: Copy[][] = idGroups;
-  if (matchSongs) {
-    const dedup = idGroups.map((group) => toDedupTrack(group[0]!.track));
-    const groupOf = new Map<DedupTrack, number>(dedup.map((d, i) => [d, i]));
-    const merged = new Map<number, Copy[]>(); // keyed by the first id-group's index
-    const absorbed = new Set<number>();
-    for (const matched of findDuplicateGroups(dedup)) {
-      const indexes = matched.map((d) => groupOf.get(d)!).sort((a, b) => a - b);
-      merged.set(indexes[0]!, indexes.flatMap((i) => idGroups[i]!));
-      for (const i of indexes.slice(1)) {
-        absorbed.add(i);
-      }
-    }
-    groups = idGroups.flatMap((group, i) =>
-      absorbed.has(i) ? [] : [merged.get(i) ?? group],
-    );
+  if (!matchSongs) {
+    return idGroups;
   }
-
-  return groups.map((group) => {
-    const sorted = [...group].sort(compareCopies);
-    return { copies: sorted, inputs: new Set(sorted.map((c) => c.input)) };
-  });
+  const dedup = idGroups.map((group) => toDedupTrack(group[0]!.track));
+  const groupOf = new Map<DedupTrack, number>(dedup.map((d, i) => [d, i]));
+  const merged = new Map<number, C[]>(); // keyed by the first id-group's index
+  const absorbed = new Set<number>();
+  for (const matched of findDuplicateGroups(dedup)) {
+    const indexes = matched.map((d) => groupOf.get(d)!).sort((a, b) => a - b);
+    merged.set(indexes[0]!, indexes.flatMap((i) => idGroups[i]!));
+    for (const i of indexes.slice(1)) {
+      absorbed.add(i);
+    }
+  }
+  return idGroups.flatMap((group, i) => (absorbed.has(i) ? [] : [merged.get(i) ?? group]));
 }
 
 function compareCopies(a: Copy, b: Copy): number {
