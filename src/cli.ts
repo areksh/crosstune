@@ -527,7 +527,7 @@ import { fileLinkStateStore, fileLinkStore } from "./cli/link-store.js";
 import { fileMatches } from "./cli/match-store.js";
 import { needsDefaults, takesDefaultFlags, usedLine, withDefaultFlags } from "./cli/default-flags.js";
 import { fileSettings } from "./cli/settings-store.js";
-import { fileLastfm, lastfmCache, lastfmClientFor, lastfmClientFrom } from "./cli/lastfm-store.js";
+import { fileLastfm, processSources } from "./cli/source-store.js";
 import { checkLastfm, publicLastfm } from "./lastfm/settings.js";
 import { fileNotify, fileNotifyState } from "./cli/notify-store.js";
 import { TEST_MESSAGE } from "./notify/message.js";
@@ -1081,11 +1081,9 @@ interface Connections {
   listener: SignInListener;
 }
 
-/** The process's one Last.fm getter (one limiter and cache, a client rebuilt only when the config changes). */
-let processLastfm: (() => LastfmClient | undefined) | undefined;
+/** The process's one Last.fm getter (the registry's: one limiter and cache, a client rebuilt only when the config changes). */
 function lastfmOfProcess(): () => LastfmClient | undefined {
-  processLastfm ??= lastfmClientFrom(fileLastfm());
-  return processLastfm;
+  return () => processSources().lastfm();
 }
 
 function openConnections(journal: Journal): Connections {
@@ -1223,7 +1221,7 @@ async function startUi(
       newId: () => randomBytes(4).toString("hex"),
       test: (channels) => send(channels, TEST_MESSAGE, realSendDeps()),
     },
-    lastfm: { store: lastfmStore, client: lastfmClient, clientFor: (config) => lastfmClientFor(config), clearCache: () => lastfmCache().clear() },
+    lastfm: { store: lastfmStore, client: lastfmClient, clientFor: (config) => processSources().lastfmFor(config), clearCache: () => processSources().clearCache("lastfm") },
     backup: backupApi(jobs.connect),
     snapshots: snapshotsApi(jobs.connect, hub),
     // One run at a time; the port is the server's own while a sign-in holds it.
@@ -2458,14 +2456,14 @@ async function runLastfmSettings(args: Extract<SettingsArgs, { action: `lastfm-$
     output.set("lastfm", view);
     logger.info(view.on ? `Last.fm: on, user ${view.username}, key ending ${view.keyEnds}` : "Last.fm: off");
   };
-  const lastfm = lastfmClientFrom(store);
+  const lastfm = (): LastfmClient | undefined => processSources().lastfm();
   switch (args.action) {
     case "lastfm-show":
       showPublic();
       return;
     case "lastfm-set": {
       const config = checkLastfm({ username: args.username, apiKey: args.apiKey });
-      const { playcount } = await lastfmClientFor(config).check();
+      const { playcount } = await processSources().lastfmFor(config).check();
       store.write(config);
       output.set("playcount", playcount);
       showPublic();
@@ -2484,11 +2482,11 @@ async function runLastfmSettings(args: Extract<SettingsArgs, { action: `lastfm-$
     }
     case "lastfm-off":
       store.write(undefined);
-      lastfmCache().clear();
+      processSources().clearCache("lastfm");
       showPublic();
       return;
     case "lastfm-clear-cache":
-      lastfmCache().clear();
+      processSources().clearCache("lastfm");
       logger.info("Last.fm's cached answers are cleared.");
       return;
   }

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-/** Where the cache keeps its shards; the real files are `src/cli/lastfm-store.ts`'s business. */
+/** Where the cache keeps its shards; the real files are `src/cli/source-store.ts`'s business. */
 export interface CacheFiles {
   read(shard: string): string | undefined;
   /**

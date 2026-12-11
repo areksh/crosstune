@@ -10,7 +10,7 @@
 import { checkLastfm, publicLastfm, type LastfmConfig } from "../lastfm/settings.js";
 import type { LastfmClient } from "../lastfm/client.js";
 import { SettingsError } from "../settings/model.js";
-import type { LastfmStore } from "../cli/lastfm-store.js";
+import type { LastfmStore } from "../cli/source-store.js";
 import type { ApiRequest, ApiResponse } from "./router.js";
 import { failed } from "./source-routes.js";
 

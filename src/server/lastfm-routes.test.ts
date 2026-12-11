@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { LastfmStore } from "../cli/lastfm-store.js";
+import type { LastfmStore } from "../cli/source-store.js";
 import type { LastfmClient } from "../lastfm/client.js";
 import { SourceError, sourceError } from "../sources/errors.js";
 import type { LastfmConfig } from "../lastfm/settings.js";

@@ -31,7 +31,7 @@ import { fileLastPass } from "./last-pass-store.js";
 import { fileLinkStore, isLinkStateShape } from "./link-store.js";
 import { linksOnDisk, standingAttention } from "./pass-facts.js";
 import { SourceError } from "../sources/errors.js";
-import { fileLastfm, lastfmClientFrom } from "./lastfm-store.js";
+import { sourceRegistry } from "./source-store.js";
 import { fileSettings } from "./settings-store.js";
 import { isHistoryShape } from "./snapshot-store.js";
 import { DEFAULT_SIGN_IN_PORT } from "./sign-in-listener.js";
@@ -417,7 +417,7 @@ export function realProbes(deps: ProbeDeps): DoctorProbes {
 
     // Reads the section and asks Last.fm one question; never writes, and never says the key or a URL.
     lastfm: async () => {
-      const client = lastfmClientFrom(fileLastfm(dir), deps.fetch)();
+      const client = sourceRegistry({ dir, fetch: deps.fetch }).lastfm();
       if (client === undefined) {
         return { on: false as const };
       }
