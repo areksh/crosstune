@@ -141,3 +141,31 @@ export function defaultsChange(form: DefaultsForm): Record<string, unknown> {
     discoveryTracksPerArtist: numberOrNull(form.discoveryTracksPerArtist),
   };
 }
+
+export interface ScheduleChoice {
+  editing: boolean;
+  /** The new job's fields were filled from the saved schedule. */
+  filled: boolean;
+  /** Whether the person changed the time or the weekday themselves. */
+  touched: { at: boolean; weekday: boolean };
+  every: string;
+  at: string;
+  weekday: string;
+}
+
+/**
+ * The schedule a job form sends. A value the person chose always goes; so does
+ * every value of an existing job or of a filled form. Only an untouched new
+ * job whose fill failed sends no time or weekday, so the server's saved ones apply.
+ */
+export function scheduleToSend(choice: ScheduleChoice): Record<string, unknown> {
+  const all = choice.editing || choice.filled;
+  const schedule: Record<string, unknown> = { every: choice.every };
+  if (choice.every === "week" && (all || choice.touched.weekday)) {
+    schedule["weekday"] = Number(choice.weekday);
+  }
+  if (choice.every !== "hour" && choice.at !== "" && (all || choice.touched.at)) {
+    schedule["at"] = choice.at;
+  }
+  return schedule;
+}

@@ -34,7 +34,7 @@ import { drawThisWeek, jobCardId, showThisWeek } from "./this-week.js";
 import { settings } from "../never.js";
 import { DEFAULT_SETTINGS } from "../../settings/model.js";
 import { discoverySizes } from "../../ui/defaults.js";
-import { scheduleFill } from "../../ui/preferences-form.js";
+import { scheduleFill, scheduleToSend } from "../../ui/preferences-form.js";
 import { managedNeverLabel } from "../../ui/never-offer.js";
 import { advancedPlace, advancedText, joinRules, splitRules, type FlatRules } from "../../ui/smart-form.js";
 
@@ -74,6 +74,8 @@ export function initManagedView(): void {
   el("managed-cancel").addEventListener("click", closeForm);
   el("managed-preview").addEventListener("click", () => void onPreview());
   el("managed-save").addEventListener("click", () => void onSave());
+  el("managed-at").addEventListener("input", () => (touched.at = true));
+  el("managed-weekday").addEventListener("change", () => (touched.weekday = true));
   for (const id of ["managed-source", "managed-window-type", "managed-every", "managed-kind", "managed-target-playlist"]) {
     el(id).addEventListener("change", syncForm);
   }
@@ -516,6 +518,8 @@ function minutes(seconds: number | undefined): string {
 
 /** Whether a new job's time and weekday fields hold the saved schedule (so they are what is sent). */
 let scheduleFilled = false;
+/** Whether the person changed the time or the weekday of the form that is open. */
+const touched = { at: false, weekday: false };
 
 let opened = 0;
 
@@ -526,8 +530,13 @@ async function fillNewSchedule(): Promise<void> {
     const fill = scheduleFill(saved.values.schedule);
     // Only into the form it was asked for, still open and still a new job's.
     if (fill !== undefined && mine === opened && editing === undefined && !el("managed-form-panel").hidden) {
-      setValue("managed-at", fill.at);
-      setValue("managed-weekday", fill.weekday);
+      // A field the person already set is theirs.
+      if (!touched.at) {
+        setValue("managed-at", fill.at);
+      }
+      if (!touched.weekday) {
+        setValue("managed-weekday", fill.weekday);
+      }
       scheduleFilled = true;
     }
   } catch {
@@ -666,6 +675,8 @@ function openForm(job: Job | undefined): void {
     setValue("managed-every", "day");
     setValue("managed-at", "");
     scheduleFilled = false;
+    touched.at = false;
+    touched.weekday = false;
     void fillNewSchedule();
   } else {
     const schedule = job.schedule;
@@ -1044,15 +1055,14 @@ async function readForm(): Promise<Record<string, unknown>> {
     throw new Error("Choose a source, a tidy-up, or both.");
   }
   const every = el<HTMLSelectElement>("managed-every").value;
-  const sent = editing !== undefined || scheduleFilled;
-  const at = el<HTMLInputElement>("managed-at").value;
-  const timed = sent && at !== "" ? { at } : {};
-  const schedule =
-    every === "hour"
-      ? { every }
-      : every === "week"
-        ? { every, ...(sent && { weekday: Number(el<HTMLSelectElement>("managed-weekday").value) }), ...timed }
-        : { every, ...timed };
+  const schedule = scheduleToSend({
+    editing: editing !== undefined,
+    filled: scheduleFilled,
+    touched,
+    every,
+    at: el<HTMLInputElement>("managed-at").value,
+    weekday: el<HTMLSelectElement>("managed-weekday").value,
+  });
   const shape = {
     ...(kind === "new-releases" && { maxReleases: optionalNumber("managed-max-releases") }),
     maxTracks: optionalNumber("managed-max-tracks"),

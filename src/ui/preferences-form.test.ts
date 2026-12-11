@@ -7,6 +7,7 @@ import {
   PORT_NOTE,
   restartNote,
   scheduleFill,
+  scheduleToSend,
   WEEKDAYS,
 } from "./preferences-form.js";
 
@@ -77,6 +78,26 @@ describe("preferences-form", () => {
       expect(change["suggestSeeds"]).toBe(250);
       expect(change["newReleasesInclude"]).toEqual(["album", "live"]);
       expect(defaultsChange({ tracksPerArtist: "", suggestCount: "", suggestSeeds: "", newReleasesDays: "", discoveryArtists: "", discoveryTracksPerArtist: "", include: [] })["suggestSeeds"]).toBeNull();
+    });
+  });
+
+  describe("scheduleToSend", () => {
+    const base = { editing: false, filled: false, touched: { at: false, weekday: false }, at: "", weekday: "3" };
+    it("sends nothing for an untouched new job whose fill failed", () => {
+      expect(scheduleToSend({ ...base, every: "week" })).toEqual({ every: "week" });
+      expect(scheduleToSend({ ...base, every: "day" })).toEqual({ every: "day" });
+    });
+    it("sends what was typed when the fill failed", () => {
+      expect(scheduleToSend({ ...base, every: "week", at: "09:10", weekday: "5", touched: { at: true, weekday: true } })).toEqual({ every: "week", weekday: 5, at: "09:10" });
+      expect(scheduleToSend({ ...base, every: "week", at: "09:10", touched: { at: true, weekday: false } })).toEqual({ every: "week", at: "09:10" });
+    });
+    it("sends the filled values, and an existing job's own", () => {
+      expect(scheduleToSend({ ...base, filled: true, every: "week", at: "07:45", weekday: "0" })).toEqual({ every: "week", weekday: 0, at: "07:45" });
+      expect(scheduleToSend({ ...base, editing: true, every: "day", at: "06:00" })).toEqual({ every: "day", at: "06:00" });
+    });
+    it("sends no time for hourly, and none that is blank", () => {
+      expect(scheduleToSend({ ...base, editing: true, every: "hour", at: "06:00" })).toEqual({ every: "hour" });
+      expect(scheduleToSend({ ...base, filled: true, every: "day", at: "" })).toEqual({ every: "day" });
     });
   });
 });
