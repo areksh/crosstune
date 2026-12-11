@@ -2004,3 +2004,22 @@ describe("parseCompareArgs", () => {
     expect(() => parseCompareArgs(["12", "34", "--shuffle"])).toThrow("Unknown argument: --shuffle");
   });
 });
+
+describe("parseSettingsArgs: cache", () => {
+  it("shows, sets times, playlists, the size, resets and clears", () => {
+    expect(parseSettingsArgs(["cache"])).toEqual({ action: "cache-show" });
+    expect(parseSettingsArgs(["cache", "track", "7"])).toEqual({ action: "cache-set", change: { days: { track: 7 } } });
+    expect(parseSettingsArgs(["cache", "playlists", "off"])).toEqual({ action: "cache-set", change: { playlists: false } });
+    expect(parseSettingsArgs(["cache", "size", "500"])).toEqual({ action: "cache-set", change: { maxMegabytes: 500 } });
+    expect(parseSettingsArgs(["cache", "reset"])).toEqual({ action: "cache-reset" });
+    expect(parseSettingsArgs(["cache", "clear"])).toEqual({ action: "cache-clear" });
+    expect(parseSettingsArgs(["cache", "clear", "playlists"])).toEqual({ action: "cache-clear", kind: "playlists" });
+  });
+
+  it("refuses an unknown kind or a value that is not a number", () => {
+    expect(() => parseSettingsArgs(["cache", "nope", "7"])).toThrow(/^Unknown cache kind: nope \(one of track, isrc/);
+    expect(() => parseSettingsArgs(["cache", "track", "week"])).toThrow("settings cache track needs a whole number of days");
+    expect(() => parseSettingsArgs(["cache", "clear", "nope"])).toThrow(/Unknown cache kind: nope/);
+    expect(() => parseSettingsArgs(["cache", "playlists", "maybe"])).toThrow("settings cache playlists needs on or off");
+  });
+});

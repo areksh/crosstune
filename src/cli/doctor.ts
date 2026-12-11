@@ -94,6 +94,8 @@ export interface DoctorProbes {
   lastfm(): Promise<LastfmAnswer>;
   listenbrainz(): Promise<ListenbrainzAnswer>;
   musicbrainz(): Promise<MusicbrainzAnswer>;
+  /** Whether the cache folder can be written, what it holds and its limit; none: not checked. */
+  cache?(): Promise<{ writable: boolean; sizeBytes: number; maxBytes: number }>;
 }
 
 /** Whether ListenBrainz is on and works; `offline` when it is on but not asked. */
@@ -501,6 +503,23 @@ export function checkPlaylists(answer: AttentionAnswer): CheckResult {
   };
 }
 
+/** How full the cache is; a cache that cannot be written only makes crosstune slower. */
+export function checkCache(answer: { writable: boolean; sizeBytes: number; maxBytes: number }): CheckResult {
+  const id = "cache";
+  const label = "Cache";
+  if (!answer.writable) {
+    return {
+      id,
+      label,
+      status: "warn",
+      detail: "The cache folder cannot be written, so every read goes to the services.",
+      fix: "Make the cache folder writable by you (it is safe to delete).",
+    };
+  }
+  const megabytes = (bytes: number): string => `${Math.round(bytes / 1_000_000)} MB`;
+  return { id, label, status: "ok", detail: `${megabytes(answer.sizeBytes)} of ${megabytes(answer.maxBytes)} kept.` };
+}
+
 export function checkBackupDir(answer: { set: boolean; exists?: boolean; writable?: boolean }): CheckResult {
   const id = "backup-dir";
   const label = "Backup folder";
@@ -673,6 +692,7 @@ export async function runDoctor(probes: DoctorProbes, options: { limitMs?: numbe
     ask(() => probes.listenbrainz(), limit),
     ask(() => probes.musicbrainz(), limit),
   ]);
+  const cache = probes.cache === undefined ? undefined : await ask(() => probes.cache!(), limit);
   const now = probes.now();
   // Qobuz is in use unless it is plainly not set up (or the accounts could not be asked).
   const qobuzUsed =
@@ -693,6 +713,7 @@ export async function runDoctor(probes: DoctorProbes, options: { limitMs?: numbe
     ...judge("lastfm", "Last.fm", lastfm, (v) => [checkLastfmConnection(v)]),
     ...judge("listenbrainz", "ListenBrainz", listenbrainz, (v) => [checkListenbrainzConnection(v)]),
     ...judge("musicbrainz", "MusicBrainz", musicbrainz, (v) => [checkMusicbrainzConnection(v)]),
+    ...(cache === undefined ? [] : judge("cache", "Cache", cache, (v) => [checkCache(v)])),
   ];
   return {
     at: now.toISOString(),

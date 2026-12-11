@@ -68,7 +68,8 @@ const KIND_OF: Record<string, CacheKind> = {
 /** Reads of song details: fresh where a tool judges whether songs play. */
 const SONG_READS = new Set(["getTrack"]);
 
-function kindOf(key: string, value: unknown): CacheKind | undefined {
+/** The kind a kept entry is (its time and its Clear); undefined for none of ours. */
+export function kindOf(key: string, value: unknown): CacheKind | undefined {
   const method = key.split("\u0000", 1)[0] ?? "";
   if (method === "isrc" && Array.isArray(value) && value.length === 0) {
     return "isrcMiss";

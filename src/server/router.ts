@@ -36,6 +36,7 @@ import type { LinksService } from "../sync/service.js";
 import { LINKS_PREFIX, linkRoutes } from "./link-routes.js";
 import { BACKUP_PREFIX, backupRoutes, type BackupDeps } from "./backup-routes.js";
 import { SourceError } from "../sources/errors.js";
+import { CACHE_PREFIX, cacheRoutes, type CacheDeps } from "./cache-routes.js";
 import { LASTFM_PREFIX, lastfmRoutes } from "./lastfm-routes.js";
 import { LISTENBRAINZ_PREFIX, listenbrainzRoutes } from "./listenbrainz-routes.js";
 import { MUSICBRAINZ_PREFIX, musicbrainzRoutes } from "./musicbrainz-routes.js";
@@ -275,6 +276,8 @@ export interface ApiDeps {
   settings?: SettingsStore;
   /** Notification channels (in `settings.json`) and the test send; without it the notify routes answer 404. */
   notify?: NotifyDeps;
+  /** The cache's times, size and Clear (ADR-0023); without it the cache routes answer 404. */
+  cache?: CacheDeps;
   /** The fact sources (their sections in `settings.json` and their clients); without it their routes answer 404. */
   sources?: SourceDeps;
   /** The scheduled backup (its settings are in `settings.json`); without it the backup routes answer 404. */
@@ -443,6 +446,7 @@ const FOR_ALL = [
   "/api/links",
   SETTINGS_PREFIX,
   NOTIFY_PREFIX,
+  CACHE_PREFIX,
   LASTFM_PREFIX,
   LISTENBRAINZ_PREFIX,
   MUSICBRAINZ_PREFIX,
@@ -525,6 +529,12 @@ async function route(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
   }
   if ((req.path === NOTIFY_PREFIX || req.path.startsWith(`${NOTIFY_PREFIX}/`)) && deps.notify !== undefined) {
     return notifyRoutes(req, deps.notify);
+  }
+  if ((req.path === CACHE_PREFIX || req.path.startsWith(`${CACHE_PREFIX}/`)) && deps.cache !== undefined) {
+    const answer = await cacheRoutes(req, deps.cache);
+    if (answer !== undefined) {
+      return answer;
+    }
   }
   if (deps.sources !== undefined) {
     for (const [prefix, routes] of [

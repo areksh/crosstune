@@ -249,3 +249,16 @@ describe("a failing write", () => {
     expect(() => cache.set("k", 1)).not.toThrow();
   });
 });
+
+describe("removeWhere", () => {
+  it("takes out only the entries asked for, in every shard", () => {
+    const { files } = memoryFiles();
+    const cache = createSourceCache(files);
+    const keys = Array.from({ length: 50 }, (_, i) => `${i % 2 === 0 ? "a" : "b"}${i}`);
+    keys.forEach((key, i) => cache.set(key, i));
+    cache.removeWhere((key) => key.startsWith("a"));
+    const fresh = createSourceCache(files);
+    expect(keys.filter((key) => fresh.get(key) !== undefined).every((key) => key.startsWith("b"))).toBe(true);
+    expect(keys.filter((key) => fresh.get(key) !== undefined)).toHaveLength(25);
+  });
+});

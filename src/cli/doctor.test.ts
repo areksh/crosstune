@@ -4,6 +4,7 @@ import {
   ago,
   checkAccounts,
   checkBackupDir,
+  checkCache,
   checkBundle,
   checkConfigDir,
   checkFiles,
@@ -884,4 +885,11 @@ describe("checkMusicbrainzConnection", () => {
   it("skips offline", () => expect(checkMusicbrainzConnection({ on: true, offline: true }).status).toBe("skip"));
   it("is ok when it answers", () => expect(checkMusicbrainzConnection({ on: true }).status).toBe("ok"));
   it("warns when unavailable", () => expect(checkMusicbrainzConnection({ on: true, error: "unavailable" }).status).toBe("warn"));
+});
+
+describe("checkCache", () => {
+  it("says how full the cache is, and fails when it cannot be written", () => {
+    expect(checkCache({ writable: true, sizeBytes: 12_500_000, maxBytes: 200_000_000 })).toMatchObject({ id: "cache", status: "ok", detail: "13 MB of 200 MB kept." });
+    expect(checkCache({ writable: false, sizeBytes: 0, maxBytes: 200_000_000 })).toMatchObject({ status: "warn" });
+  });
 });

@@ -299,8 +299,9 @@
  * stderr instead (see src/cli/output.ts).
  */
 
-import { cacheSettingsReader } from "./cli/cache-store.js";
-import { removeServiceCache, serviceCacheStore } from "./cli/service-cache-store.js";
+import { cacheSettingsReader, fileCacheSettings } from "./cli/cache-store.js";
+import { clearCache, removeServiceCache, serviceCacheStore } from "./cli/service-cache-store.js";
+import { CACHE_DEFAULT_DAYS, CACHE_KINDS, CACHE_LABELS, readCacheSettings } from "./settings/cache.js";
 import { cachedService } from "./services/cached-service.js";
 import { serviceOf, shortId, tagId, type ArtistId, type EntryId, type PlaylistId, type TrackId, type UserId } from "./services/ids.js";
 import { addConfirmed } from "./features/playlist-add.js";
@@ -564,7 +565,7 @@ import { fileMatches } from "./cli/match-store.js";
 import { needsDefaults, takesDefaultFlags, usedLine, withDefaultFlags } from "./cli/default-flags.js";
 import { fileSettings } from "./cli/settings-store.js";
 import { similarClient } from "./cli/similar-choice.js";
-import { fileLastfm, fileListenbrainz, fileMusicbrainz, processSources, pruneCacheFolder } from "./cli/source-store.js";
+import { fileLastfm, fileListenbrainz, fileMusicbrainz, processSources, pruneCacheFolder, cacheFolderSize } from "./cli/source-store.js";
 import { checkLastfm, publicLastfm } from "./lastfm/settings.js";
 import { checkListenbrainz, publicListenbrainz } from "./listenbrainz/settings.js";
 import { publicMusicbrainz } from "./musicbrainz/settings.js";
@@ -1109,7 +1110,9 @@ function doctorAccounts(): Accounts {
 
 /** `crosstune doctor`'s checks, over the real probes. */
 function doctorReport(offline: boolean, ownsSignInPort: boolean): Promise<DoctorReport> {
-  return runDoctor(realProbes({ dir: configDir(), offline, accounts: doctorAccounts(), fetch, ownsSignInPort, sources: processSources() }));
+  return runDoctor(
+    realProbes({ dir: configDir(), cacheRoot: cacheDir(), offline, accounts: doctorAccounts(), fetch, ownsSignInPort, sources: processSources() }),
+  );
 }
 
 async function runDoctorCommand(args: DoctorArgs): Promise<void> {
@@ -1282,6 +1285,11 @@ async function startUi(
       store: fileNotify(),
       newId: () => randomBytes(4).toString("hex"),
       test: (channels) => send(channels, TEST_MESSAGE, realSendDeps()),
+    },
+    cache: {
+      settings: fileCacheSettings(),
+      size: () => cacheFolderSize(cacheDir()),
+      clear: (kind) => clearCache(cacheDir(), kind),
     },
     sources: {
       registry: processSources(),
@@ -2746,7 +2754,43 @@ function runMusicbrainzSettings(args: Extract<SettingsArgs, { action: `musicbrai
 }
 
 /** `settings`: show or change the never-list and the two switches around it. */
+/** `settings cache ...`: the cache's times, its size limit and Clear (ADR-0023). */
+function runCacheSettings(args: Extract<SettingsArgs, { action: `cache-${string}` }>): void {
+  const store = fileCacheSettings();
+  let settings = store.read();
+  switch (args.action) {
+    case "cache-set":
+      settings = store.update(args.change);
+      break;
+    case "cache-reset": {
+      const defaults = readCacheSettings(undefined);
+      settings = store.update({ days: defaults.days, playlists: defaults.playlists, maxMegabytes: defaults.maxMegabytes });
+      break;
+    }
+    case "cache-clear":
+      clearCache(cacheDir(), args.kind);
+      logger.info(args.kind === undefined ? "The cache is cleared." : `Cleared: ${args.kind === "playlists" ? "saved playlists" : CACHE_LABELS[args.kind]}.`);
+      return;
+    case "cache-show":
+      break;
+  }
+  const width = Math.max(...CACHE_KINDS.map((kind) => CACHE_LABELS[kind].length));
+  logger.info("Kept in the cache (days; 0 is off):");
+  for (const kind of CACHE_KINDS) {
+    const days = settings.days[kind];
+    const mark = days === CACHE_DEFAULT_DAYS[kind] ? "" : `  (default ${CACHE_DEFAULT_DAYS[kind]})`;
+    logger.info(`  ${CACHE_LABELS[kind].padEnd(width)}  ${String(days).padStart(3)}  ${kind}${mark}`);
+  }
+  logger.info(`  ${"Playlists, while unchanged".padEnd(width)}  ${settings.playlists ? " on" : "off"}  playlists`);
+  logger.info(`Size: ${Math.round(cacheFolderSize(cacheDir()) / 1_000_000)} MB of ${settings.maxMegabytes} MB (size).`);
+  output.set("cache", settings);
+}
+
 async function runSettings(args: SettingsArgs): Promise<void> {
+  if (args.action.startsWith("cache-")) {
+    runCacheSettings(args as Extract<SettingsArgs, { action: `cache-${string}` }>);
+    return;
+  }
   if (args.action.startsWith("lastfm-")) {
     await runLastfmSettings(args as Extract<SettingsArgs, { action: `lastfm-${string}` }>);
     return;

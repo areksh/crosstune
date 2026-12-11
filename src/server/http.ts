@@ -86,6 +86,7 @@ export interface StartServerOptions {
   settings?: ApiDeps["settings"];
   /** Notification channels and the test send (see ApiDeps). */
   notify?: ApiDeps["notify"];
+  cache?: ApiDeps["cache"];
   sources?: ApiDeps["sources"];
   /** Where a request can take similar artists from (see ApiDeps). */
   similarVia?: ApiDeps["similarVia"];
@@ -221,6 +222,7 @@ async function handle(
         ...(options.matches !== undefined && { matches: options.matches }),
         ...(options.settings !== undefined && { settings: options.settings }),
         ...(options.notify !== undefined && { notify: options.notify }),
+        ...(options.cache !== undefined && { cache: options.cache }),
         ...(options.sources !== undefined && { sources: options.sources }),
         ...(options.similarVia !== undefined && { similarVia: options.similarVia }),
         ...(options.backup !== undefined && { backup: options.backup }),

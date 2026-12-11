@@ -2,6 +2,7 @@
  * Argument parsing for CLI commands.
  */
 
+import { CACHE_KINDS, type CacheKind } from "../settings/cache.js";
 import type { BackupChange } from "../backup/change.js";
 import { isServiceName, SERVICES, type ServiceName } from "../services/names.js";
 import { isSimilarFrom, isSuggestFrom, MAX_FIT_MINUTES, SIMILAR_SOURCES, SUGGEST_SOURCES, type Defaults, type SimilarFrom, type SuggestFrom } from "../settings/model.js";
@@ -2226,6 +2227,48 @@ function parseDefaultChange(argv: readonly string[]): Partial<Defaults> {
   }
 }
 
+function cacheKindOf(name: string, also: readonly string[] = []): CacheKind {
+  if (!(CACHE_KINDS as readonly string[]).includes(name)) {
+    throw new Error(`Unknown cache kind: ${name} (one of ${[...CACHE_KINDS, ...also].join(", ")})`);
+  }
+  return name as CacheKind;
+}
+
+/** `settings cache ...`; the values' ranges are checked where they are applied. */
+function parseCacheSettingsArgs(rest: readonly string[]): SettingsArgs {
+  const [first, value, ...extra] = rest;
+  if (first === undefined) {
+    return { action: "cache-show" };
+  }
+  if (extra.length > 0) {
+    throw new Error(`Unknown argument: ${extra[0]}`);
+  }
+  if (first === "reset" && value === undefined) {
+    return { action: "cache-reset" };
+  }
+  if (first === "clear") {
+    return value === undefined ? { action: "cache-clear" } : { action: "cache-clear", kind: value === "playlists" ? "playlists" : cacheKindOf(value, ["playlists"]) };
+  }
+  if (first === "playlists") {
+    if (value !== "on" && value !== "off") {
+      throw new Error("settings cache playlists needs on or off");
+    }
+    return { action: "cache-set", change: { playlists: value === "on" } };
+  }
+  const whole = value !== undefined && /^\d+$/.test(value) ? Number(value) : undefined;
+  if (first === "size") {
+    if (whole === undefined) {
+      throw new Error("settings cache size needs a whole number of megabytes");
+    }
+    return { action: "cache-set", change: { maxMegabytes: whole } };
+  }
+  const kind = cacheKindOf(first, ["playlists", "size", "reset", "clear"]);
+  if (whole === undefined) {
+    throw new Error(`settings cache ${kind} needs a whole number of days`);
+  }
+  return { action: "cache-set", change: { days: { [kind]: whole } } };
+}
+
 /** What the `settings` command was asked to do. */
 export type SettingsArgs =
   | { action: "show" }
@@ -2239,7 +2282,10 @@ export type SettingsArgs =
   | { action: "listenbrainz-show" }
   | { action: "listenbrainz-on"; token?: string }
   | { action: "listenbrainz-check" | "listenbrainz-off" | "listenbrainz-clear-cache" }
-  | { action: "musicbrainz-show" | "musicbrainz-on" | "musicbrainz-off" | "musicbrainz-clear-cache" };
+  | { action: "musicbrainz-show" | "musicbrainz-on" | "musicbrainz-off" | "musicbrainz-clear-cache" }
+  | { action: "cache-show" | "cache-reset" }
+  | { action: "cache-set"; change: { days?: Partial<Record<CacheKind, number>>; playlists?: boolean; maxMegabytes?: number } }
+  | { action: "cache-clear"; kind?: CacheKind | "playlists" };
 
 /**
  * Parse the arguments for the `settings` command: nothing (show), `never add
@@ -2248,7 +2294,9 @@ export type SettingsArgs =
  * `default <keep|public|fit|service|similar-from|suggest-from> <value>`,
  * `lastfm` (show), `lastfm <username> <api-key>`, `lastfm check|off|clear-cache`,
  * `listenbrainz` (show), `listenbrainz on|<token>`, `listenbrainz check|off|clear-cache`,
- * `musicbrainz` (show), `musicbrainz on|off|clear-cache`. Terms are
+ * `musicbrainz` (show), `musicbrainz on|off|clear-cache`, `cache` (show),
+ * `cache <kind> <days>`, `cache playlists on|off`, `cache size <megabytes>`,
+ * `cache reset`, `cache clear [<kind>|playlists]`. Terms are
  * checked here so a typo fails before anything is read.
  *
  * @throws {Error} on an unknown action, a missing or invalid term or value.
@@ -2259,6 +2307,8 @@ export function parseSettingsArgs(argv: readonly string[]): SettingsArgs {
     return { action: "show" };
   }
   switch (action) {
+    case "cache":
+      return parseCacheSettingsArgs(rest);
     case "never": {
       const [verb, ...args] = rest;
       if (verb === "clear" && args.length === 0) {

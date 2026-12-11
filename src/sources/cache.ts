@@ -32,6 +32,8 @@ export type Cached<T> = { value: T | null };
 export interface SourceCache {
   get<T>(key: string): Cached<T> | undefined;
   set<T>(key: string, value: T | null): void;
+  /** Takes out every entry `matches` picks (the Settings page's Clear for one kind). */
+  removeWhere(matches: (key: string, value: unknown) => boolean): void;
   clear(): void;
 }
 
@@ -143,6 +145,28 @@ export function createSourceCache(files: CacheFiles, options: SourceCacheOptions
         }
       } catch {
         parsed.delete(name);
+      }
+    },
+    removeWhere(matches: (key: string, value: unknown) => boolean): void {
+      for (let n = 0; n < SHARDS; n++) {
+        const name = n.toString(16).padStart(2, "0");
+        const rewrite = (): void => {
+          const entries = readShard(name);
+          const kept = Object.fromEntries(Object.entries(entries).filter(([key, entry]) => !matches(key, entry?.value)));
+          if (Object.keys(kept).length !== Object.keys(entries).length) {
+            parsed.delete(name);
+            files.write(name, JSON.stringify({ version: 1, entries: kept } satisfies Shard));
+          }
+        };
+        try {
+          if (files.lock === undefined) {
+            rewrite();
+          } else {
+            files.lock(name, rewrite);
+          }
+        } catch {
+          parsed.delete(name);
+        }
       }
     },
     clear(): void {

@@ -16,7 +16,7 @@ import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync,
 import { access, stat } from "node:fs/promises";
 import * as net from "node:net";
 import { hostname } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { Accounts } from "../accounts/accounts.js";
@@ -31,7 +31,9 @@ import { fileLastPass } from "./last-pass-store.js";
 import { fileLinkStore, isLinkStateShape } from "./link-store.js";
 import { linksOnDisk, standingAttention } from "./pass-facts.js";
 import { SourceError } from "../sources/errors.js";
-import { sourceRegistry, type SourceRegistry } from "./source-store.js";
+import { cacheFolderSize, sourceRegistry, type SourceRegistry } from "./source-store.js";
+import { DEFAULT_MAX_MEGABYTES } from "../settings/cache.js";
+import { fileCacheSettings } from "./cache-store.js";
 import { fileSettings } from "./settings-store.js";
 import { isHistoryShape } from "./snapshot-store.js";
 import { DEFAULT_SIGN_IN_PORT } from "./sign-in-listener.js";
@@ -140,6 +142,8 @@ function parses(line: string): boolean {
 export interface ProbeDeps {
   /** The config folder. */
   dir: string;
+  /** The cache folder; none: the cache is not checked. */
+  cacheRoot?: string;
   /** Skip everything that reaches the network (and a resume of the sign-ins). */
   offline: boolean;
   /** The accounts as a normal start builds them (the doctor's own, which write nothing but a refreshed sign-in). */
@@ -385,6 +389,21 @@ export function realProbes(deps: ProbeDeps): DoctorProbes {
       const lastPassAt = fileLastPass(dir).read();
       return { scheduled: managed + linked + backup, ...(lastPassAt !== undefined && { lastPassAt }) };
     },
+
+    ...(deps.cacheRoot !== undefined && { cache: async () => {
+      const root = deps.cacheRoot!;
+      const maxBytes = guarded(DEFAULT_MAX_MEGABYTES, () => fileCacheSettings(dir).read().maxMegabytes) * 1_000_000;
+      // Written to where it is, or made in the nearest folder that is (a probe writes nothing).
+      let nearest = root;
+      while (!existsSync(nearest) && dirname(nearest) !== nearest) {
+        nearest = dirname(nearest);
+      }
+      const writable = await access(nearest, constants.W_OK).then(
+        () => true,
+        () => false,
+      );
+      return { writable, sizeBytes: guarded(0, () => cacheFolderSize(root)), maxBytes };
+    } }),
 
     backupDir: async () => {
       const config = guarded<ReturnType<typeof backupConfig>>(undefined, backupConfig);
