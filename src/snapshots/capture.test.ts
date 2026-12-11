@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { album, artist, fakeClient, memoryStore, playlist, track } from "./capture.test-support.js";
 import { captureService, EMPTY_SEEN, readOnly, type ServiceSeen } from "./capture.js";
@@ -244,6 +244,19 @@ describe("captureService", () => {
     client.tracks["spotify:p1"] = [track("spotify", 99)];
     await capture(client, store, EMPTY_SEEN, new Date("2026-11-01T06:00:00.000Z"));
     expect(store.load(PL1)!.versions.map((v) => v.at)).toEqual(["2026-09-10T06:01:00.000Z", "2026-11-01T06:00:00.000Z"]);
+  });
+
+  it("thins with the keep it is given: the older versions go", async () => {
+    const { client, store } = setup();
+    for (const [n, at] of ["2026-09-10T06:00:00.000Z", "2026-09-10T06:01:00.000Z"].entries()) {
+      client.tracks["spotify:p1"] = [track("spotify", n + 10)];
+      await capture(client, store, EMPTY_SEEN, new Date(at));
+    }
+    client.tracks["spotify:p1"] = [track("spotify", 99)];
+    const keep = vi.fn(() => ({ allDays: 7, dailyDays: 10, weeklyDays: 30 }));
+    await captureService(client, store, EMPTY_SEEN, new Date("2026-11-01T06:00:00.000Z"), { keep });
+    expect(keep).toHaveBeenCalled();
+    expect(store.load(PL1)!.versions.map((v) => v.at)).toEqual(["2026-11-01T06:00:00.000Z"]);
   });
 
   it("only reads: no method outside the capture interface is touched", async () => {

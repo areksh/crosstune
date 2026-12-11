@@ -65,6 +65,21 @@ function rig(): Rig {
 
 const versions = (r: Rig, key: typeof P1): number => r.store.load(key)?.versions.length ?? 0;
 
+describe("runSnapshots with a keep from the settings", () => {
+  it("thins what it saves by the keep the deps name, read at each save", async () => {
+    const r = rig();
+    await runSnapshots(r.deps, undefined, r.memo);
+    expect(versions(r, P1)).toBe(1);
+    // Day 3: the playlist changes. With the default keep both versions stay (as below); with one day, only the newest.
+    r.clock.now = day(3);
+    r.client.tracks["spotify:p1"] = [track("spotify", 1), track("spotify", 2), track("spotify", 5)];
+    const keep = vi.fn(() => ({ allDays: 1, dailyDays: 1, weeklyDays: 1 }));
+    await runSnapshots({ ...r.deps, keep }, undefined, r.memo);
+    expect(keep).toHaveBeenCalled();
+    expect(versions(r, P1)).toBe(1);
+  });
+});
+
 describe("runSnapshots over many days", () => {
   it("follows a library day by day", async () => {
     const r = rig();

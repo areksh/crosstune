@@ -11,6 +11,7 @@ import {
   fileGlobalStore,
   fileJobStateStore,
   fileJobStore,
+  countRunRecordsOlderThan,
   fileRunLog,
   JobsFileError,
   JobStateError,
@@ -201,5 +202,39 @@ describe("fileGlobalStore", () => {
     expect(store.load()).toEqual({});
     store.save({ needsSignIn: { since: "2026-11-02T00:00:00.000Z", message: "expired" } });
     expect(store.load()).toEqual({ needsSignIn: { since: "2026-11-02T00:00:00.000Z", message: "expired" } });
+  });
+});
+
+describe("fileRunLog with the days kept from a setting", () => {
+  const now = new Date("2026-11-27T12:00:00.000Z");
+  const at = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString();
+
+  it("drops records older than the days it is given, read when it appends", () => {
+    let days = 90;
+    const log = fileRunLog(dir, {}, () => days);
+    log.append(record("a", at(40)), now);
+    log.append(record("b", at(10)), now);
+    expect(log.read().map((r) => r.jobId)).toEqual(["b", "a"]);
+    days = 30;
+    log.append(record("c", at(1)), now);
+    expect(log.read().map((r) => r.jobId)).toEqual(["c", "b"]);
+  });
+
+  it("keeps 90 days when no days are given", () => {
+    const log = fileRunLog(dir);
+    log.append(record("a", at(89)), now);
+    log.append(record("b", at(1)), now);
+    expect(log.read()).toHaveLength(2);
+  });
+});
+
+describe("countRunRecordsOlderThan", () => {
+  it("counts the records that are older than the days", () => {
+    const now = new Date("2026-11-27T12:00:00.000Z");
+    const at = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString();
+    const records = [record("a", at(80)), record("b", at(30)), record("c", at(30.5)), record("d", at(1))];
+    expect(countRunRecordsOlderThan(records, now, 30)).toBe(2);
+    expect(countRunRecordsOlderThan(records, now, 100)).toBe(0);
+    expect(countRunRecordsOlderThan([], now, 1)).toBe(0);
   });
 });

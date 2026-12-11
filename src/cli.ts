@@ -612,6 +612,7 @@ import { onceWarned as onceWarnedRead } from "./settings/once-warned.js";
 import { fileSnapshotStore } from "./cli/snapshot-store.js";
 import { fileSnapshotsLock, fileSnapshotsState, forgetSnapshots, runForget } from "./cli/snapshots-state-store.js";
 import { readOnly, type CaptureClient } from "./snapshots/capture.js";
+import { keepOf } from "./snapshots/thin.js";
 import { diffVersions, formatDiff } from "./snapshots/diff.js";
 import { commitRestore, formatRestorePlan, resolveRestore, restoreLabel, resultLine, type RestoreClient } from "./features/restore-version.js";
 import { pickVersion, resolveList, rowLine, rowsOf, versionLines } from "./snapshots/list.js";
@@ -1452,7 +1453,7 @@ function openJobsService(): JobsService {
   return jobsService({
     jobs: fileJobStore(dir),
     state: fileJobStateStore(dir),
-    runs: fileRunLog(dir),
+    runs: savedRunLog(dir),
     global: fileGlobalStore(dir),
     scheduleDefaults: savedScheduleDefaults,
   });
@@ -1472,7 +1473,7 @@ function jobRunnerDeps(journal: Journal, connect: RunDueDeps["connect"]): RunDue
   return {
     jobs: fileJobStore(dir),
     state: fileJobStateStore(dir),
-    runs: fileRunLog(dir),
+    runs: savedRunLog(dir),
     global: fileGlobalStore(dir),
     acquireLock: () => tryAcquireLock(jobsLockPath(dir)),
     connect,
@@ -1722,6 +1723,11 @@ function jobsApi(deps: RunDueDeps, hub: ServiceHub): NonNullable<ApiDeps["jobs"]
 /** The saved preferences, read again at most every few seconds (the defaults when the file cannot be read). */
 const livePreferences = preferencesReader();
 
+/** The run log, trimmed to the days the preferences keep, read at each append. */
+function savedRunLog(dir: string = configDir()): ReturnType<typeof fileRunLog> {
+  return fileRunLog(dir, {}, () => livePreferences().kept.runLogDays);
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The time and weekday a new job takes where it names none. */
@@ -1805,7 +1811,7 @@ function openLinks(journal: Journal, connections: Connections | undefined): Link
   return linksService({
     links: fileLinkStore(dir),
     state: fileLinkStateStore(dir),
-    runs: fileRunLog(dir),
+    runs: savedRunLog(dir),
     matches: fileMatches(dir),
     connect:
       connections === undefined
@@ -2148,6 +2154,7 @@ function snapshotsDeps(connect: RunDueDeps["connect"], config: SnapshotsDeps["co
     lock: fileSnapshotsLock(dir),
     now: () => new Date(),
     warn: (line) => logger.warn(line),
+    keep: () => keepOf(livePreferences().kept),
   };
 }
 

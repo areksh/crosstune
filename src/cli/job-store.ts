@@ -24,6 +24,7 @@ import { emptyJobState, parseJobsFile, parseJobState, type JobsFile } from "../j
 import {
   JobsFileError,
   JobStateError,
+  countRunRecordsOlderThan,
   RUN_LOG_LIMITS,
   type GlobalFlags,
   type GlobalStore,
@@ -36,6 +37,7 @@ import { configDir } from "./config-dir.js";
 import { withLockSync, type SyncLockOptions } from "./file-lock.js";
 
 export {
+  countRunRecordsOlderThan,
   JobsFileError,
   JobStateError,
   type GlobalFlags,
@@ -174,7 +176,12 @@ function olderThan(line: string, cutoff: string): boolean {
  * days: then it is cut back to the limit and the cutoff. A read never sees
  * that slack: it gives at most the limit's newest records.
  */
-export function fileRunLog(dir: string = configDir(), lockOptions: SyncLockOptions = {}): RunLog {
+export function fileRunLog(
+  dir: string = configDir(),
+  lockOptions: SyncLockOptions = {},
+  /** How many days of records to keep, asked at each append (the saved preference). */
+  days: () => number = () => RUN_LOG_LIMITS.days,
+): RunLog {
   const path = join(dir, "jobs-runs.jsonl");
   const readAll = (): RunRecord[] => parseRunRecords(readText(path) ?? "");
   return {
@@ -185,7 +192,7 @@ export function fileRunLog(dir: string = configDir(), lockOptions: SyncLockOptio
       withLockSync(`${path}.lock`, () => {
         const text = readText(path) ?? "";
         const lines = text.split("\n").filter((line) => line.trim().length > 0);
-        const cutoff = now.getTime() - RUN_LOG_LIMITS.days * 86_400_000;
+        const cutoff = now.getTime() - days() * 86_400_000;
         const cutoffAt = new Date(cutoff).toISOString();
         const tooMany = lines.length + 1 > RUN_LOG_LIMITS.lines * (1 + RUN_LOG_LIMITS.slack);
         if (tooMany || Date.parse(record.at) < cutoff || lines.some((line) => olderThan(line, cutoffAt))) {

@@ -17,7 +17,7 @@ import type { Album, Artist, Playlist, Track } from "../services/model.js";
 import type { ServiceName } from "../services/names.js";
 import { addVersion, markDeleted, type ListHistory, type ListKey, type SongInfo } from "./model.js";
 import { changedOutside } from "./outside.js";
-import { thin } from "./thin.js";
+import { thin, type ThinKeep } from "./thin.js";
 
 /** What a capture reads from a connected service. */
 export interface CaptureClient {
@@ -85,6 +85,8 @@ export interface CaptureOptions {
   history?: () => readonly HistoryEntry[];
   /** The time now; a list's read ends at this, which is when the window for "crosstune wrote it" closes. */
   clock?: () => Date;
+  /** How long versions are kept, asked at each save (the saved preferences); the default keep without it. */
+  keep?: () => ThinKeep;
 }
 
 export const EMPTY_SEEN: ServiceSeen = { seen: {}, pendingEmpty: {} };
@@ -291,7 +293,7 @@ export async function captureService(
       }
       const result = addVersion(history, key, { at: readAt.toISOString(), name, ids: read.ids, songs: read.songs, ...(account !== undefined && { account }) });
       if (result.history !== history) {
-        store.save(thin(result.added ? judged(result.history, readAt) : result.history, now));
+        store.save(thin(result.added ? judged(result.history, readAt) : result.history, now, options.keep?.()));
       }
       if (result.added) {
         outcome.changed += 1;
@@ -382,7 +384,7 @@ export async function captureService(
       }
       try {
         const readAt = clock();
-        store.save(thin(judged(markDeleted(history, readAt.toISOString()), readAt), now));
+        store.save(thin(judged(markDeleted(history, readAt.toISOString()), readAt), now, options.keep?.()));
         outcome.deleted += 1;
         outcome.touched.push(key);
       } catch (error) {

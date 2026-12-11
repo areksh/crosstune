@@ -11,6 +11,7 @@ import { labelOf } from "../services/errors.js";
 import type { ServiceName } from "../services/names.js";
 import { captureService, lineOf, type CaptureClient, type CaptureOutcome, type ServiceSeen } from "./capture.js";
 import type { ListKey } from "./model.js";
+import type { ThinKeep } from "./thin.js";
 import type { SnapshotsConfig } from "./settings.js";
 import { belongsTo, isDue, type ServiceRun, type SnapshotsState } from "./state.js";
 
@@ -31,6 +32,8 @@ export interface SnapshotsDeps {
   lock(): { release(): void } | undefined;
   now(): Date;
   warn(line: string): void;
+  /** How long versions are kept (the saved preferences); the default keep without it. */
+  keep?(): ThinKeep;
 }
 
 /** What the caller keeps for the life of the process. */
@@ -178,7 +181,7 @@ async function capture(deps: SnapshotsDeps, memo: SnapshotsMemo): Promise<PassRe
     const slice = sliceOf(before, client.service);
     let result: { outcome: CaptureOutcome; seen: ServiceSeen };
     try {
-      result = await captureService(client, deps.store, slice, now, { history: historyOnce, clock: deps.now });
+      result = await captureService(client, deps.store, slice, now, { history: historyOnce, clock: deps.now, ...(deps.keep !== undefined && { keep: deps.keep }) });
     } catch (error) {
       result = { outcome: { service: client.service, ok: false, read: 0, changed: 0, deleted: 0, failed: [], error: lineOf(error), touched: [], outside: [], notes: [] }, seen: slice };
     }

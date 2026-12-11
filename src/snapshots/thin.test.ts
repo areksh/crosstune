@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ListHistory, Version } from "./model.js";
-import { KEEP, thin } from "./thin.js";
+import { countThinned, KEEP, keepOf, thin } from "./thin.js";
 
 const KEY = { service: "qobuz", kind: "playlist", id: "qobuz:1" } as const;
 // Local-time constructors, so the tests hold in any zone.
@@ -123,5 +123,46 @@ describe("thin", () => {
       expect(thinned.versions).toEqual([a, d1, b, d2]);
       expect(Object.keys(thinned.songs).sort()).toEqual(["qobuz:a", "qobuz:b"]);
     });
+  });
+});
+
+describe("thin with a given keep", () => {
+  const SHORT = { allDays: 2, dailyDays: 10, weeklyDays: 30 };
+  // Oldest first. Under the default keep every one of these stays.
+  const versions = [ago(100), ago(50), ago(20), ago(5, 8), ago(5, 12), ago(0)];
+
+  it("a shorter keep drops what the default kept", () => {
+    expect(thin(history(versions), NOW).versions).toEqual(versions);
+    // 100 and 50 days are past 30; 20 days is the only one of its week; 5 days is two versions of one day, the later stays.
+    expect(thin(history(versions), NOW, SHORT).versions).toEqual([versions[2], versions[4], versions[5]]);
+  });
+
+  it("a longer keep drops nothing more", () => {
+    const longer = { allDays: 30, dailyDays: 90, weeklyDays: 730 };
+    expect(thin(history(versions), NOW, longer).versions).toEqual(versions);
+  });
+
+  it("maps the preferences onto a keep", () => {
+    expect(keepOf({ snapshotAllDays: 1, snapshotDailyDays: 2, snapshotWeeklyDays: 3, runLogDays: 90 })).toEqual({ allDays: 1, dailyDays: 2, weeklyDays: 3 });
+  });
+});
+
+describe("countThinned", () => {
+  const SHORT = { allDays: 2, dailyDays: 10, weeklyDays: 30 };
+  const lists = [
+    history([ago(100), ago(50), ago(20), ago(5, 8), ago(5, 12), ago(0)]),
+    { ...history([ago(1), ago(0)]), key: { ...KEY, id: "qobuz:2" } },
+    { ...history([ago(500)]), key: { ...KEY, id: "qobuz:3" } },
+  ];
+
+  it("counts exactly the versions thin would drop, across every history", () => {
+    const dropped = lists.reduce((n, h) => n + h.versions.length - thin(h, NOW, SHORT).versions.length, 0);
+    expect(countThinned(lists, NOW, SHORT)).toBe(dropped);
+    expect(dropped).toBe(3);
+  });
+
+  it("is zero when nothing goes, and for no histories", () => {
+    expect(countThinned(lists, NOW, KEEP)).toBe(0);
+    expect(countThinned([], NOW, SHORT)).toBe(0);
   });
 });

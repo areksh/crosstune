@@ -110,3 +110,9 @@ export interface GlobalStore {
  * no reader ever sees.
  */
 export const RUN_LOG_LIMITS = { lines: 5000, days: 90, slack: 0.1 } as const;
+
+/** How many of `records` are older than `days` at `now`: the entries a log kept for that many days would drop. */
+export function countRunRecordsOlderThan(records: readonly RunRecord[], now: Date, days: number): number {
+  const cutoff = now.getTime() - days * 86_400_000;
+  return records.filter((r) => Date.parse(r.at) < cutoff).length;
+}
