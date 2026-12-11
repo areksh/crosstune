@@ -1294,7 +1294,7 @@ describe("undo where entries have no ids of their own (Spotify)", () => {
       await undo(journal.items()[0]!.id);
       expect(now("p"), `round ${round}: redo`).toBe(after);
     }
-  });
+  }, 30_000); // Many random rounds: well past 5 s when the whole suite runs at once.
 
   it("ends where the change began, whichever request fails, with nothing put back twice", async () => {
     let seed = 17;
