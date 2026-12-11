@@ -138,6 +138,9 @@ export async function api<T>(
   } finally {
     if (writing) {
       inFlight -= 1;
+      for (const listener of writeListeners) {
+        listener();
+      }
     }
   }
   const data: unknown = await response.json().catch(() => ({}));
@@ -150,6 +153,13 @@ export async function api<T>(
     throw Object.assign(new Error(message), code === undefined ? {} : { code });
   }
   return data as T;
+}
+
+const writeListeners: Array<() => void> = [];
+
+/** Calls `listener` after every write the page sends, whether or not it went through. */
+export function onWrite(listener: () => void): void {
+  writeListeners.push(listener);
 }
 
 /**

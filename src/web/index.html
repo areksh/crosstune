@@ -2858,6 +2858,36 @@
           </div>
           <p id="backup-result" class="result" role="status" hidden></p>
           <ul id="backup-state" class="hint"></ul>
+          <h3 class="settings-head">Cache</h3>
+          <p class="hint">
+            crosstune keeps what the services answer on this computer, so the
+            same question is not asked twice. Song details rarely change and are
+            kept longer; an artist's top songs change daily. A playlist's songs
+            are kept only while its service says the playlist is unchanged, so
+            what you open is always current (Spotify's playlists are always read
+            whole: it does not say). Anything changed or removed is read again;
+            everything here is safe to clear.
+          </p>
+          <p id="cache-error" class="error" hidden></p>
+          <div id="cache-kinds" class="cache-kinds"></div>
+          <label class="checkbox">
+            <input id="cache-playlists" type="checkbox" />
+            Keep playlists' songs while they are unchanged
+          </label>
+          <div class="filter-grid">
+            <label class="field">
+              <span>Size limit (MB)</span>
+              <input id="cache-max" type="text" inputmode="numeric" autocomplete="off" />
+            </label>
+          </div>
+          <p id="cache-size" class="hint"></p>
+          <div class="actions">
+            <button id="cache-save" type="button">Save</button>
+            <button id="cache-reset" type="button" class="secondary">Reset to defaults</button>
+            <button id="cache-clear-playlists" type="button" class="secondary">Clear saved playlists</button>
+            <button id="cache-clear" type="button" class="secondary danger-text">Clear cache</button>
+          </div>
+          <p id="cache-result" class="result" role="status" hidden></p>
           <h2 class="settings-head">Check everything</h2>
           <p class="hint">
             Looks at what crosstune needs in order to keep working by itself:

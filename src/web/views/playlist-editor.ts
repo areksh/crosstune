@@ -9,6 +9,7 @@
  * and saving in playlist-manager.ts on the server.
  */
 
+import { OpenedMemory } from "../../ui/opened-memory.js";
 import { publicDefault } from "../defaults.js";
 import {
   serviceOf,
@@ -65,7 +66,7 @@ import { labelOf } from "../../services/errors.js";
 import { SERVICE_LABELS, type ServiceName } from "../../services/names.js";
 import { connectedServices } from "../service.js";
 import { describeTransfer, reviewTransfer, sendPicks, serviceSelect } from "../transfer.js";
-import { api, type Artist, type Track } from "../api.js";
+import { api, onWrite, type Artist, type Track } from "../api.js";
 import { coverSlot } from "../artwork.js";
 import { dialogChoice, dialogField, openDialog, textInput } from "../dialog.js";
 import { el, showError } from "../dom.js";
@@ -184,6 +185,10 @@ interface Opened {
   entries: Entry[];
 }
 
+/** The playlists opened on this page, as last read; any write the page makes forgets them. */
+const openedBefore = new OpenedMemory<Opened>();
+onWrite(() => openedBefore.clear());
+
 /** Show a playlist, reading it unless it is open already. */
 export async function openEditor(id: PlaylistId, known?: ManagerPlaylist): Promise<void> {
   if (editor?.playlist.id === id) {
@@ -200,12 +205,32 @@ export async function openEditor(id: PlaylistId, known?: ManagerPlaylist): Promi
   el("pl-more").hidden = true;
   showError(el("pl-editor-error"), undefined);
   showError(el("pl-editor-result"), undefined);
+  // Opened before on this page: shown at once, and checked again behind.
+  const remembered = openedBefore.get(id);
+  if (remembered !== undefined) {
+    show(remembered);
+  }
   el("pl-editor-status").textContent =
-    known?.trackCount === undefined ? "Reading its songs..." : `Reading ${songCount(known.trackCount)}...`;
+    remembered !== undefined
+      ? "Checking for changes..."
+      : known?.trackCount === undefined
+        ? "Reading its songs..."
+        : `Reading ${songCount(known.trackCount)}...`;
   try {
     const opened = await api<Opened>("POST", "/api/manager/open", { playlistId: id }, serviceOf(id));
     if (mine === request) {
-      show(opened);
+      openedBefore.set(id, opened);
+      if (remembered === undefined) {
+        show(opened);
+      } else if (JSON.stringify(opened) !== JSON.stringify(remembered)) {
+        if (isDirty()) {
+          // Never under the user's edits: say so, and let them reopen it.
+          el("pl-notice").textContent = "This playlist has changed since it was last read here. Save or undo your changes, then open it again to see it.";
+          el("pl-notice").hidden = false;
+        } else {
+          show(opened);
+        }
+      }
     }
   } catch (error) {
     if (mine === request) {

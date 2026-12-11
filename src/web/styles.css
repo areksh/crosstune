@@ -4258,3 +4258,19 @@ ul.result .is-failed {
   padding-left: 18px;
   font-size: 13px;
 }
+
+.cache-kinds {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) 5.5em auto;
+  gap: 6px 12px;
+  align-items: center;
+  margin: 8px 0 12px;
+}
+.cache-kinds input {
+  width: 100%;
+  text-align: right;
+}
+.cache-kinds .hint {
+  margin: 0;
+}
+#cache-max { max-width: 10em; }
