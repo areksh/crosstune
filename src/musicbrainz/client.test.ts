@@ -78,14 +78,14 @@ describe("createMusicbrainzClient", () => {
   });
   it("gives undefined when the ISRC's recordings all differ (the caller goes on to names)", async () => {
     const { client, calls } = setup([{ body: { recordings: [rec("r2", "Other", "Radiohead")] } }]);
-    expect(await client.recordingIds({ artist: "Radiohead", title: "Creep", isrc: "I" })).toBeUndefined();
+    expect(await client.recordingIds({ artist: "Radiohead", title: "Creep", isrc: "GBAYE9200070" })).toBeUndefined();
     expect(calls).toHaveLength(1);
   });
   it("treats a 404 for an ISRC as not known, and remembers it", async () => {
     const { client, calls, store } = setup([{ status: 404, body: { error: "Not Found" } }]);
-    expect(await client.recordingIds({ artist: "A", title: "T", isrc: "I" })).toBeUndefined();
-    expect(store.get(cacheKey("mb.isrc", "I"))).toBeNull();
-    expect(await client.recordingIds({ artist: "A", title: "T", isrc: "I" })).toBeUndefined();
+    expect(await client.recordingIds({ artist: "A", title: "T", isrc: "GBAYE9200070" })).toBeUndefined();
+    expect(store.get(cacheKey("mb.isrc", "GBAYE9200070"))).toBeNull();
+    expect(await client.recordingIds({ artist: "A", title: "T", isrc: "GBAYE9200070" })).toBeUndefined();
     expect(calls).toHaveLength(1);
   });
   it("searches recordings by names without an ISRC, keeping result order and exact matches", async () => {
@@ -122,9 +122,41 @@ describe("createMusicbrainzClient", () => {
     expect(err.message).not.toContain("secret");
     expect(calls).toHaveLength(4);
   });
-  it("calls another 4xx unavailable", async () => {
-    const { client } = setup([{ status: 400, body: {} }]);
-    expect(((await client.artistIds("N").catch((e: unknown) => e)) as SourceError).kind).toBe("unavailable");
+  it("takes a 400 as not known after one request, and remembers it", async () => {
+    const { client, calls, store, sleeps } = setup([{ status: 400, body: {} }]);
+    expect(await client.artistIds("N")).toBeUndefined();
+    expect(calls).toHaveLength(1);
+    expect(sleeps).toEqual([]);
+    expect(store.get(cacheKey("mb.artist", "N"))).toBeNull();
+  });
+  it("stops at once on a 401 without retrying", async () => {
+    const { client, calls } = setup([{ status: 401, body: {} }]);
+    expect(((await client.artistIds("N").catch((e: unknown) => e)) as SourceError).kind).toBe("bad-credentials");
+    expect(calls).toHaveLength(1);
+  });
+  it("stores an empty answer as not known, not as an empty list", async () => {
+    const { client, store, calls } = setup([{ body: { artists: [] } }]);
+    expect(await client.artistIds("N")).toBeUndefined();
+    expect(store.get(cacheKey("mb.artist", "N"))).toBeNull();
+    await client.artistIds("N");
+    expect(calls).toHaveLength(1);
+  });
+  it("normalises an ISRC before asking", async () => {
+    const { client, calls } = setup([{ body: { recordings: [rec("r1", "Creep", "Radiohead")] } }]);
+    expect(await client.recordingIds({ artist: "Radiohead", title: "Creep", isrc: " gbay-e92 00070 " })).toEqual(["r1"]);
+    expect(new URL(calls[0]!.url).pathname).toBe("/ws/2/isrc/GBAYE9200070");
+  });
+  it.each(["", "   ", "nope", "GBAYE92000", "GBAYE92000701"])("goes to names for the ISRC %j", async (isrc) => {
+    const { client, calls } = setup([{ body: { recordings: [rec("r1", "Creep", "Radiohead")] } }]);
+    expect(await client.recordingIds({ artist: "Radiohead", title: "Creep", isrc })).toEqual(["r1"]);
+    expect(new URL(calls[0]!.url).pathname).toBe("/ws/2/recording");
+  });
+  it("asks nothing for blank names", async () => {
+    const { client, calls } = setup([{ body: {} }]);
+    expect(await client.artistIds("  ")).toBeUndefined();
+    expect(await client.recordingIds({ artist: "", title: "T" })).toBeUndefined();
+    expect(await client.recordingIds({ artist: "A", title: " ", isrc: "GBAYE9200070" })).toBeUndefined();
+    expect(calls).toHaveLength(0);
   });
   it("goes through the limiter for each request", async () => {
     const { client, take } = setup([{ body: { artists: [] } }]);

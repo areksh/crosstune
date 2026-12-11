@@ -26,9 +26,11 @@ describe("musicbrainz parse", () => {
   it("makes a phrase of nothing for no credits", () => expect(creditPhrase(undefined)).toBe(""));
   it.each([
     [404, "not-found"],
+    [400, "not-found"],
+    [401, "bad-credentials"],
+    [403, "bad-credentials"],
     [503, "rate-limited"],
     [429, "rate-limited"],
-    [400, "unavailable"],
     [500, "unavailable"],
   ])("judges status %i as %s", (status, kind) => {
     try {

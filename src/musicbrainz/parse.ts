@@ -17,11 +17,12 @@ function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-/** The body of a good reply. 404 is "not known"; busy and slow-down are retried by the helper; anything else is unavailable. */
+/** The body of a good reply. a 4xx other than 401, 403 and 429 is "not known"; busy and slow-down are retried by the helper; a 5xx is unavailable. */
 export function checkReply(status: number, body: unknown): Record<string, unknown> {
-  if (status === 404) fail("not-found");
   if (status === 429 || status === 503) fail("rate-limited");
-  if (status >= 400) fail("unavailable");
+  if (status === 401 || status === 403) fail("bad-credentials"); // not retried
+  if (status >= 500) fail("unavailable");
+  if (status >= 400) fail("not-found"); // 404, and a 400 for a query it cannot read: not known, never retried
   if (!isObject(body)) fail("unavailable");
   return body;
 }

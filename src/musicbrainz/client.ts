@@ -31,6 +31,14 @@ export function luceneEscape(text: string): string {
   return text.replace(/[+\-&|!(){}[\]^"~*?:\\/]/g, "\\$&");
 }
 
+const ISRC_SHAPE = /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/;
+
+/** An ISRC as MusicBrainz takes it (no hyphens or spaces, upper case), or undefined when it is not one. */
+function normaliseIsrc(isrc: string | undefined): string | undefined {
+  const plain = (isrc ?? "").replace(/[\s-]/g, "").toUpperCase();
+  return ISRC_SHAPE.test(plain) ? plain : undefined;
+}
+
 export function createMusicbrainzClient(options: MusicbrainzClientOptions): MusicbrainzClient {
   const { limiter, cache } = options;
   const http: SourceHttp = {
@@ -83,8 +91,8 @@ export function createMusicbrainzClient(options: MusicbrainzClientOptions): Musi
       }
       throw e;
     }
-    remember(key, all);
-    return all;
+    remember(key, all.length > 0 ? all : null); // an empty answer is "not known", kept the shorter time
+    return all.length > 0 ? all : undefined;
   }
 
   const byIsrc = (isrc: string): Promise<MbRecording[] | undefined> =>
@@ -96,8 +104,10 @@ export function createMusicbrainzClient(options: MusicbrainzClientOptions): Musi
   };
 
   return {
-    async recordingIds({ artist, title, isrc }) {
-      if (isrc !== undefined && isrc !== "") {
+    async recordingIds({ artist, title, isrc: rawIsrc }) {
+      if (artist.trim() === "" || title.trim() === "") return undefined;
+      const isrc = normaliseIsrc(rawIsrc);
+      if (isrc !== undefined) {
         // Undefined when the ISRC leaves nothing: the caller goes on to names (without the ISRC).
         const found = await byIsrc(isrc);
         return found && exact(found, artist, title);
@@ -111,6 +121,7 @@ export function createMusicbrainzClient(options: MusicbrainzClientOptions): Musi
       return found && exact(found, artist, title);
     },
     async artistIds(name) {
+      if (name.trim() === "") return undefined;
       const found: MbArtist[] | undefined = await lookup(
         cacheKey("mb.artist", name),
         "artist",
