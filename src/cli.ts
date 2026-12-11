@@ -223,10 +223,11 @@
  *       to your favourites or follows the artists.
  *
  *   crosstune suggest-songs <playlist> [--count N] [--from-songs 50|100|250|500|all] \
- *       [--ignore-never] [--apply]
- *       Ask Last.fm for songs that fit a playlist, find them on the service and
- *       list them (exact or likely); --apply adds the exact ones. Needs
- *       `settings lastfm`.
+ *       [--ignore-never] [--from lastfm|listenbrainz] [--apply]
+ *       Ask Last.fm or ListenBrainz (--from; default the saved one) for songs
+ *       that fit a playlist, find them on the service and list them (exact or
+ *       likely); --apply adds the exact ones. Needs `settings lastfm` or
+ *       `settings listenbrainz on`.
  *
  *   crosstune split (--favourites | --playlist <id or link>) \
  *       --by <decade|genre|artist|year-added|quality|length|count> \
@@ -429,7 +430,7 @@ import {
   type RemovedArtists,
 } from "./features/never-list.js";
 import { SOURCE_LABELS } from "./sources/names.js";
-import { changeSettings, NO_DEFAULTS, SIMILAR_LABELS, type Defaults, type Settings, type SimilarFrom, type SettingsStore } from "./settings/model.js";
+import { changeSettings, NO_DEFAULTS, SIMILAR_LABELS, type Defaults, type Settings, type SimilarFrom, type SuggestFrom, type SettingsStore } from "./settings/model.js";
 import {
   commitUpgrades,
   formatUpgradeReport,
@@ -503,6 +504,7 @@ import {
 } from "./features/new-releases.js";
 import { formatHistoryList, selectEntry, toSummary, type HistorySource } from "./features/history.js";
 import { suggestSongs } from "./features/suggest-songs.js";
+import { suggestClient } from "./cli/suggest-choice.js";
 import { suggestionLine, throttledProgress } from "./cli/suggest-print.js";
 import { Journal, recordingClient } from "./features/journal.js";
 import {
@@ -3602,19 +3604,18 @@ function planSuggestSongs(argv: string[]): (client: MusicService) => Promise<voi
   const args = parseSuggestSongsArgs(argv);
   const filter = toolFilter(undefined, args.ignoreNever) ?? compileTrackFilter({});
   return async (client: MusicService): Promise<void> => {
-    const lastfm = lastfmOfProcess()();
-    if (lastfm === undefined) {
-      throw new Error("Last.fm is off. Turn it on with: crosstune settings lastfm <username> <api-key>");
-    }
+    const from: SuggestFrom =
+      args.from ?? (fileSettings().read().settings.defaults.suggestFrom);
+    const similar = suggestClient(from, (name) => processSources().similarSongs(name));
     const label = SERVICE_LABELS[client.name];
     const progress = output.json
       ? undefined
       : {
-          asked: throttledProgress("Asking Last.fm", (line) => logger.info(line)),
+          asked: throttledProgress(`Asking ${SOURCE_LABELS[from]}`, (line) => logger.info(line)),
           found: throttledProgress(`Finding on ${label}`, (line) => logger.info(line)),
         };
     const playlist = await client.getPlaylistTracks(args.playlistId);
-    const plan = await suggestSongs(lastfm, client, playlist, { cap: args.cap, count: args.count, filter }, progress);
+    const plan = await suggestSongs(similar, client, playlist, { cap: args.cap, count: args.count, filter }, progress);
     output.assign({ plan, applied: false });
     const { suggestions } = plan;
     if (suggestions.length === 0) {
@@ -4050,7 +4051,7 @@ function printUsage(): void {
       "  crosstune import (--favourites | --favourite-albums | --favourite-artists | --playlist <id> | --new-playlist <name> | --account) [--format <json|csv|text|m3u|spotify|apple-xml|apple-text|shazam|tunemymusic|soundiiz>] [--list <name>] [--public | --private] [--apply] [--accept-likely] <file>",
       "  crosstune combine --playlist <id> --playlist <id> [...] [--favourites] [--mode merge|only-first|common] [--order sequential|interleave|shuffle|spread] [--keep highest-quality|first] [--exact-ids-only] [--name <name>] [--public | --private] [--apply]",
       "  crosstune split (--favourites | --playlist <id or link>) --by <decade|genre|artist|year-added|quality|length|count> [--top N] [--no-rest] [--minutes N] [--tracks N] [--name-template <t>] [--public | --private] [--yes] [--apply]",
-      "  crosstune suggest-songs <playlist id or link> [--count N] [--from-songs 50|100|250|500|all] [--ignore-never] [--apply]",
+      "  crosstune suggest-songs <playlist id or link> [--count N] [--from-songs 50|100|250|500|all] [--ignore-never] [--from lastfm|listenbrainz] [--apply]",
       "  crosstune stats (--favourites | --playlist <id> | --everything) [--json] [--decade-playlist <decade> [--name <name>] [--public | --private] [--apply]]",
       "  crosstune health [--orphans-playlist [--name <name>] [--public | --private] | --favourite-albums | --follow-artists] [--apply]",
       "  crosstune history [--limit N]",
@@ -4095,7 +4096,7 @@ function printUsage(): void {
       "import resolves and reports only unless --apply is given; --account restores a backup; a Spotify playlist exported with Exportify (CSV) is recognised and matched by ISRC first.",
       'combine reports only unless --apply is given; the new playlist is named "A + B" unless --name is given.',
       'split reports only unless --apply is given; each new playlist is named "<source>: <part>" unless --name-template (with {name}, {part}, {n}) says otherwise; the source is only read.',
-      "suggest-songs needs Last.fm on (settings lastfm); it reports only unless --apply is given, which adds the exact matches (likely ones are for the web page); --count defaults to 25 (1-100), --from-songs to 100.",
+      "suggest-songs needs the chosen source on (--from lastfm|listenbrainz, default the saved one; settings lastfm or settings listenbrainz on); it reports only unless --apply is given, which adds the exact matches (likely ones are for the web page); --count defaults to 25 (1-100), --from-songs to 100.",
       'stats --decade-playlist takes a decade such as 1990s (or unknown); it creates "Favourites: 1990s" (or --name) only with --apply.',
       "Every change is recorded in history.jsonl beside the session (the last 200, up to 90 days); history lists them (--limit, default 20).",
       "undo shows how the latest change not yet undone (or the entry <id>) would be reversed, and reverses it only with --apply.",

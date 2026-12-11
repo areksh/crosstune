@@ -25,7 +25,7 @@ import {
   countsLine,
   firstRunEstimate,
   initialTicks,
-  isLastfmOff,
+  isSourceOff,
   joinErrors,
   nextFind,
   nextPhase,
@@ -145,7 +145,7 @@ function setRunning(running: boolean): void {
 /** Go on is offered only when another find can return something. */
 function updateGoOn(): void {
   el<HTMLButtonElement>("suggest-go-on").hidden =
-    busy || !canGoOn({ answered: answered.length, known, find: finding, interrupted, lastfmOff });
+    busy || !canGoOn({ answered: answered.length, known, find: finding, interrupted, sourceOff: lastfmOff });
 }
 
 /** The run moves to its next phase; the Stop button works again in it. */
@@ -159,7 +159,7 @@ function fail(error: unknown): void {
   const node = el("suggest-error");
   const message = (error as Error).message;
   showError(node, joinErrors(node.hidden ? undefined : node.textContent ?? undefined, message));
-  if (isLastfmOff(error)) {
+  if (isSourceOff(error)) {
     lastfmOff = true;
     el("suggest-off").hidden = false;
     el("suggest-form").hidden = true;
@@ -200,7 +200,7 @@ async function onRun(): Promise<void> {
   setRunning(true);
   try {
     progress("ask", 0, 1, service);
-    const chosenSeeds = await api<{ seeds: SeedSong[]; uncached: number }>(
+    const chosenSeeds = await api<{ seeds: SeedSong[]; uncached: number; perSecond: number }>(
       "POST",
       "/api/suggest-songs/seeds",
       { playlistId: where.playlistId, cap },
@@ -211,7 +211,7 @@ async function onRun(): Promise<void> {
     showError(
       estimate,
       chosenSeeds.uncached > 0
-        ? `Last.fm has not been asked about ${chosenSeeds.uncached} of these songs yet. The first run takes ${firstRunEstimate(chosenSeeds.uncached, count)}; later runs are quicker.`
+        ? `Last.fm has not been asked about ${chosenSeeds.uncached} of these songs yet. The first run takes ${firstRunEstimate(chosenSeeds.uncached, count, chosenSeeds.perSecond)}; later runs are quicker.`
         : undefined,
     );
     if (chosenSeeds.seeds.length === 0) {

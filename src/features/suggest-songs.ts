@@ -29,6 +29,8 @@ const ASK_CONCURRENCY = 4;
 export interface SeedSong {
   artist: string;
   title: string;
+  /** Carried from the track when it has one; a source may find the song by it. */
+  isrc?: string;
 }
 
 /**
@@ -51,7 +53,7 @@ export function chooseSeeds(tracks: readonly Track[], cap: SeedCap | number): Se
     });
     if (seen.has(signature)) continue;
     seen.add(signature);
-    songs.push({ artist: track.artist, title: track.title });
+    songs.push({ artist: track.artist, title: track.title, ...(track.isrc !== undefined && { isrc: track.isrc }) });
   }
   if (cap === "all" || songs.length <= cap) return songs;
   return Array.from({ length: cap }, (_, i) => songs[Math.floor((i * songs.length) / cap)]!);
@@ -97,7 +99,7 @@ export async function askSeeds(
   onEach?: () => void,
 ): Promise<SeedAnswer[]> {
   return mapWithConcurrency(seeds, ASK_CONCURRENCY, async (seed) => {
-    const similar = await client.similarTracks(seed.artist, seed.title, SIMILAR_PER_SEED);
+    const similar = await client.similarTracks(seed.artist, seed.title, SIMILAR_PER_SEED, { isrc: seed.isrc });
     onEach?.();
     return { seed, similar };
   });

@@ -67,8 +67,17 @@ describe("askSeeds", () => {
       { seed: seeds[0], similar: undefined },
       { seed: seeds[1], similar: [sim("X", "x", 0.5)] },
     ]);
-    expect(similarTracks).toHaveBeenCalledWith("B", "b", SIMILAR_PER_SEED);
+    expect(similarTracks).toHaveBeenCalledWith("B", "b", SIMILAR_PER_SEED, { isrc: undefined });
     expect(each).toHaveBeenCalledTimes(2);
+  });
+  it("passes the isrc a seed carries", async () => {
+    const similarTracks = vi.fn(async () => []);
+    await askSeeds({ similarTracks }, [{ ...seed("A", "a"), isrc: "GBAYE9700120" }]);
+    expect(similarTracks).toHaveBeenCalledWith("A", "a", SIMILAR_PER_SEED, { isrc: "GBAYE9700120" });
+  });
+  it("chooseSeeds copies a track's isrc", () => {
+    const tracks = [{ id: "qobuz:1", title: "a", artist: "A", isrc: "GBAYE9700120" }, { id: "qobuz:2", title: "b", artist: "B" }] as never;
+    expect(chooseSeeds(tracks, "all")).toEqual([{ artist: "A", title: "a", isrc: "GBAYE9700120" }, seed("B", "b")]);
   });
   it("stops the run on a Last.fm error", async () => {
     const similarTracks = vi.fn(async () => {

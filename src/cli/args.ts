@@ -4,7 +4,7 @@
 
 import type { BackupChange } from "../backup/change.js";
 import { isServiceName, SERVICES, type ServiceName } from "../services/names.js";
-import { isSimilarFrom, isSuggestFrom, MAX_FIT_MINUTES, SIMILAR_SOURCES, SUGGEST_SOURCES, type Defaults, type SimilarFrom } from "../settings/model.js";
+import { isSimilarFrom, isSuggestFrom, MAX_FIT_MINUTES, SIMILAR_SOURCES, SUGGEST_SOURCES, type Defaults, type SimilarFrom, type SuggestFrom } from "../settings/model.js";
 import { serviceOf, type PlaylistId } from "../services/ids.js";
 import {
   COMBINE_KEEPS,
@@ -3507,12 +3507,14 @@ export interface SuggestSongsArgs {
   cap: SeedCap;
   apply: boolean;
   ignoreNever: boolean;
+  /** Where similar songs come from; absent: the saved default. */
+  from?: SuggestFrom;
 }
 
 /**
  * Parse the arguments for `suggest-songs`: the playlist (an id or a link),
  * `--count N` (1-100), `--from-songs 50|100|250|500|all`, `--ignore-never`
- * (or `--no-never-list`) and `--apply`.
+ * (or `--no-never-list`), `--from lastfm|listenbrainz` and `--apply`.
  *
  * @throws {Error} on a missing playlist, a value out of range or an unknown argument.
  */
@@ -3522,10 +3524,16 @@ export function parseSuggestSongsArgs(argv: readonly string[]): SuggestSongsArgs
   let cap: SeedCap = DEFAULT_SEED_CAP;
   let apply = false;
   let ignoreNever = false;
+  let from: SuggestFrom | undefined;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!;
     const value = argv[i + 1];
     switch (arg) {
+      case "--from":
+        if (!isSuggestFrom(value)) throw new Error(`--from needs one of: ${SUGGEST_SOURCES.join(", ")}`);
+        from = value;
+        i += 1;
+        break;
       case "--count":
         count = wholeNumber(arg, value, SUGGEST_COUNT.min, SUGGEST_COUNT.max);
         i += 1;
@@ -3557,5 +3565,5 @@ export function parseSuggestSongsArgs(argv: readonly string[]): SuggestSongsArgs
   if (playlistId === undefined) {
     throw new Error("A playlist is required: suggest-songs <playlist id or link>");
   }
-  return { playlistId, count, cap, apply, ignoreNever };
+  return { playlistId, count, cap, apply, ignoreNever, ...(from !== undefined && { from }) };
 }

@@ -1935,6 +1935,11 @@ describe("parseSuggestSongsArgs", () => {
       apply: true,
       ignoreNever: true,
     }));
+  it("reads --from, and leaves it absent without", () => {
+    expect(parseSuggestSongsArgs(["123", "--from", "listenbrainz"]).from).toBe("listenbrainz");
+    expect(parseSuggestSongsArgs(["123"]).from).toBeUndefined();
+    expect(() => parseSuggestSongsArgs(["123", "--from", "spotify"])).toThrow("--from needs one of: lastfm, listenbrainz");
+  });
   it("reads a numeric cap as a number", () => expect(parseSuggestSongsArgs(["123", "--from-songs", "250"]).cap).toBe(250));
   it.each([["--count", "0"], ["--count", "101"], ["--from-songs", "75"]])("refuses %s %s", (flag, value) =>
     expect(() => parseSuggestSongsArgs(["123", flag, value])).toThrow());

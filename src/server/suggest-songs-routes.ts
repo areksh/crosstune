@@ -18,6 +18,8 @@ import {
 import { SourceError } from "../sources/errors.js";
 import type { MusicService } from "../services/service.js";
 import { checkAllOn, readId, type PlaylistId, type TrackId } from "../services/ids.js";
+import { isSuggestFrom, SUGGEST_SOURCES, type SuggestFrom } from "../settings/model.js";
+import { SOURCE_LABELS } from "../sources/names.js";
 import { failed } from "./source-routes.js";
 import { neverOf, parseFilterInput } from "./filter-input.js";
 import type { ApiDeps, ApiRequest, ApiResponse } from "./router.js";
@@ -28,6 +30,7 @@ const MAX_ASK = 25;
 /** The most seeds one run holds: `seeds` never returns more, `find` takes no more. */
 export const MAX_SEEDS = 5000;
 const MAX_TEXT = 300;
+const MAX_ISRC = 20;
 const MAX_FIND_WANT = 10;
 const MAX_EXCLUDE = 5000;
 
@@ -54,9 +57,23 @@ function parseSeeds(raw: unknown, max: number): Parsed<SeedSong[]> {
     ) {
       return bad(`each seed needs an artist and a title of at most ${MAX_TEXT} characters`);
     }
-    seeds.push({ artist: item["artist"], title: item["title"] });
+    const isrc = item["isrc"];
+    if (isrc !== undefined && (typeof isrc !== "string" || isrc.length > MAX_ISRC)) {
+      return bad(`a seed's isrc must be text of at most ${MAX_ISRC} characters`);
+    }
+    seeds.push({ artist: item["artist"], title: item["title"], ...(isrc !== undefined && { isrc }) });
   }
   return { ok: true, value: seeds };
+}
+
+/**
+ * How many seeds a second the source answers: Last.fm 4; ListenBrainz 2 with a
+ * token, and without one a MusicBrainz lookup plus a labs call per seed, paced
+ * by MusicBrainz at one request a second.
+ */
+function asksPerSecond(from: SuggestFrom, deps: ApiDeps): number {
+  if (from === "lastfm") return 4;
+  return deps.sources?.stores?.listenbrainz.read()?.token !== undefined ? 2 : 1 / 3;
 }
 
 function parsePlaylist(raw: unknown): PlaylistId | undefined {
@@ -74,11 +91,16 @@ export async function suggestSongsRoutes(req: ApiRequest, deps: ApiDeps): Promis
   if (req.method !== "POST") return undefined;
   const action = req.path.slice(SUGGEST_PREFIX.length);
   if (action !== "seeds" && action !== "ask" && action !== "find") return undefined;
-  const client = deps.sources?.registry.lastfm();
-  if (client === undefined) return fail(409, "Last.fm is off. Turn it on in Settings.", "lastfm-off");
   const service = deps.service as MusicService;
   const body = req.body;
   if (!isRecord(body)) return fail(400, "the body must be an object");
+  const rawFrom = body["from"];
+  if (rawFrom !== undefined && !isSuggestFrom(rawFrom)) return fail(400, `from must be one of: ${SUGGEST_SOURCES.join(", ")}`);
+  const from: SuggestFrom = rawFrom ?? deps.settings?.read().settings.defaults.suggestFrom ?? "lastfm";
+  const client = deps.sources?.registry.similarSongs(from);
+  if (client === undefined) {
+    return { status: 409, body: { error: `${SOURCE_LABELS[from]} is off. Turn it on in Settings.`, code: "source-off", source: from } };
+  }
   try {
     if (action === "ask") {
       const seeds = parseSeeds(body["seeds"], MAX_ASK);
@@ -99,7 +121,8 @@ export async function suggestSongsRoutes(req: ApiRequest, deps: ApiDeps): Promis
       let seeds = chooseSeeds(tracks, cap as SeedCap);
       // "all" on a very large playlist: spread MAX_SEEDS evenly, as a numeric cap does.
       if (seeds.length > MAX_SEEDS) seeds = chooseSeeds(tracks, MAX_SEEDS);
-      return { status: 200, body: { seeds, uncached: seeds.filter((seed) => !client.hasTracks(seed.artist, seed.title)).length } };
+      const uncached = seeds.filter((seed) => !client.hasTracks(seed.artist, seed.title)).length;
+      return { status: 200, body: { seeds, uncached, perSecond: asksPerSecond(from, deps) } };
     }
 
     const seeds = parseSeeds(body["seeds"], MAX_SEEDS);
