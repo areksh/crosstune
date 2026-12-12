@@ -120,8 +120,13 @@ function range(powers: Float64Array): number {
   return Math.max(0, at(0.95) - at(0.1));
 }
 
-// 4x oversampling: three interpolated phases of 12 taps each (the original
-// sample is the fourth), a Hann-windowed sinc, as BS.1770-4 Annex 2 describes.
+// True peak by oversampling. BS.1770-4 Annex 2 asks for the signal to be
+// oversampled to about 192 kHz: 4x at 44.1 and 48 kHz, 2x at 88.2 and 96 kHz,
+// and nothing at 176.4 kHz and above, where the sample peak already is the true
+// peak to within the measurement's accuracy (a faster rate leaves less room for
+// a peak between samples). See oversamplingFactor. Each interpolated phase is a
+// Hann-windowed sinc of 12 taps; the 4x case has three (the original sample is
+// the fourth), the 2x case only the middle one (the same kernel as 4x phase 2).
 const PHASES: Float64Array[] = [1, 2, 3].map((p) => {
   const taps = new Float64Array(12);
   let sum = 0;
@@ -137,8 +142,19 @@ const PHASES: Float64Array[] = [1, 2, 3].map((p) => {
 // No interpolated sample can exceed the local peak times this.
 const GAIN_BOUND = Math.max(...PHASES.map((h) => h.reduce((s, v) => s + Math.abs(v), 0)));
 
-function truePeak(channels: Float32Array[]): number {
+/** 4 below 60 kHz, 2 below 120 kHz, otherwise 1 (the sample peak). */
+export function oversamplingFactor(sampleRate: number): 1 | 2 | 4 {
+  return sampleRate < 60000 ? 4 : sampleRate < 120000 ? 2 : 1;
+}
+
+function truePeak(channels: Float32Array[], factor: 1 | 2 | 4): number {
   let best = 0;
+  if (factor === 1) {
+    for (const ch of channels) for (let i = 0; i < ch.length; i++) best = Math.max(best, Math.abs(ch[i]!));
+    return best > 0 ? Math.max(FLOOR_DB, 20 * Math.log10(best)) : FLOOR_DB;
+  }
+  const phases = factor === 4 ? 3 : 1;
+  const gainBound = factor === 4 ? GAIN_BOUND : Math.max(1, PHASES[1]!.reduce((s, v) => s + Math.abs(v), 0));
   const block = 8; // not narrower than the 5 + 6 sample reach of the taps allows for
   const h1 = PHASES[0]!, h2 = PHASES[1]!, h3 = PHASES[2]!;
   const kernel = new Float64Array(36);
@@ -160,10 +176,16 @@ function truePeak(channels: Float32Array[]): number {
     }
     for (let b = 0; b < blocks; b++) {
       const local = Math.max(bm[b]!, bm[b - 1] ?? 0, bm[b + 1] ?? 0);
-      if (local * GAIN_BOUND <= best) continue;
+      if (local * gainBound <= best) continue;
       for (let i = b * block, end = Math.min(n, i + block); i < end; i++) {
         if (i >= 5 && i + 6 < n) {
           const o = i - 5;
+          if (factor === 2) {
+            let a = 0;
+            for (let j = 0; j < 6; j++) a += (ch[o + j]! + ch[o + 11 - j]!) * h2[j]!;
+            if (Math.abs(a) > best) best = Math.abs(a);
+            continue;
+          }
           // Phase 3 mirrors phase 1 and phase 2 is symmetric, so 18 products serve all three.
           let a1 = 0, a2 = 0, a3 = 0;
           for (let j = 0; j < 6; j++) {
@@ -176,11 +198,12 @@ function truePeak(channels: Float32Array[]): number {
           const m = Math.max(Math.abs(a1), Math.abs(a2), Math.abs(a3));
           if (m > best) best = m;
         } else {
-          for (let p = 0; p < 3; p++) {
+          for (let p = 0; p < phases; p++) {
+            const kp = factor === 4 ? p : 1;
             let acc = 0;
             for (let j = 0; j < 12; j++) {
               const k = i - 5 + j;
-              if (k >= 0 && k < n) acc += ch[k]! * kernel[p * 12 + j]!;
+              if (k >= 0 && k < n) acc += ch[k]! * kernel[kp * 12 + j]!;
             }
             if (Math.abs(acc) > best) best = Math.abs(acc);
           }
@@ -203,6 +226,6 @@ export function loudness(
   return {
     integratedLufs: integrated(windowPowers(energy, 4)),
     rangeLu: range(windowPowers(energy, 30)),
-    truePeakDb: truePeak(channels),
+    truePeakDb: truePeak(channels, oversamplingFactor(sampleRate)),
   };
 }

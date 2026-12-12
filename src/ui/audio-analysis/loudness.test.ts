@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { kWeighting, loudness } from "./loudness.js";
+import { kWeighting, loudness, oversamplingFactor } from "./loudness.js";
 
 function sine(freq: number, rate: number, seconds: number, amp: number, phase = 0): Float32Array {
   const out = new Float32Array(Math.round(rate * seconds));
@@ -65,6 +65,23 @@ describe("loudness", () => {
     mixed[10] = 0.9;
     mixed[40000] = 0.95;
     expect(loudness([mixed], 48000).truePeakDb).toBeGreaterThanOrEqual(20 * Math.log10(0.95) - 1e-6);
+  });
+
+  it("scales the oversampling with the sample rate", () => {
+    expect([44100, 48000, 88200, 96000, 176400, 192000].map(oversamplingFactor)).toEqual([4, 4, 2, 2, 1, 1]);
+  });
+
+  it("still reconstructs a fs/4 sine 3 dB over its samples with 2x at 96 kHz", () => {
+    const s = sine(24000, 96000, 1, 0.5, Math.PI / 4);
+    const sampleDb = 20 * Math.log10(s.reduce((m, v) => Math.max(m, Math.abs(v)), 0));
+    const { truePeakDb } = loudness([s], 96000);
+    expect(Math.abs(truePeakDb - (sampleDb + 3.01))).toBeLessThan(0.2);
+  });
+
+  it("is the sample peak at 192 kHz", () => {
+    const s = sine(48000, 192000, 1, 0.5, Math.PI / 4);
+    const sampleDb = 20 * Math.log10(s.reduce((m, v) => Math.max(m, Math.abs(v)), 0));
+    expect(loudness([s], 192000).truePeakDb).toBeCloseTo(sampleDb, 10);
   });
 
   it("measures a 10 LU range for 10 s at -20 dBFS then 10 s at -30 dBFS", () => {
