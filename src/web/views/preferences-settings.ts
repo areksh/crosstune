@@ -12,7 +12,7 @@ import { el, showError } from "../dom.js";
 import { openDialog } from "../dialog.js";
 import { VIEW_SHOWN } from "../route-state.js";
 import type { Preferences, PreferenceGroup } from "../../settings/preferences.js";
-import { AREAS, CEILINGS, changeFromForm, defaultText, restartNote, WEEKDAYS, type FieldSpec } from "../../ui/preferences-form.js";
+import { AREAS, CEILINGS, changeFromForm, defaultText, PLAYER_QUALITIES, restartNote, WEEKDAYS, type FieldSpec } from "../../ui/preferences-form.js";
 import { runSection } from "./source-settings.js";
 
 interface PreferencesView {
@@ -36,6 +36,12 @@ function control(group: PreferenceGroup, field: FieldSpec): HTMLInputElement | H
   if (field.kind === "ceiling") {
     const select = document.createElement("select");
     select.append(...CEILINGS.map((one) => new Option(one.replace("/", " bit / ") + " kHz", one)));
+    select.id = id;
+    return select;
+  }
+  if (field.kind === "quality") {
+    const select = document.createElement("select");
+    select.append(...PLAYER_QUALITIES.map((one) => new Option(one === "mp3" ? "MP3 320" : `FLAC ${one} kHz`, one)));
     select.id = id;
     return select;
   }

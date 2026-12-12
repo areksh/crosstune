@@ -9,7 +9,7 @@
 
 import type { PreferenceGroup } from "../settings/preferences.js";
 
-export type FieldKind = "number" | "bool" | "time" | "weekday" | "ceiling";
+export type FieldKind = "number" | "bool" | "time" | "weekday" | "ceiling" | "quality";
 
 export interface FieldSpec {
   name: string;
@@ -33,6 +33,8 @@ export const WEEKDAYS: ReadonlyArray<{ value: number; name: string }> = [
 ];
 
 export const CEILINGS: readonly string[] = ["16/44.1", "24/48", "24/96", "24/192"];
+
+export const PLAYER_QUALITIES: readonly string[] = ["mp3", "16/44.1", "24/96", "24/192"];
 
 export const AREAS: readonly Area[] = [
   {
@@ -69,6 +71,15 @@ export const AREAS: readonly Area[] = [
       { name: "upgradeCeiling", kind: "ceiling" },
       { name: "lengthSlackSeconds", kind: "number" },
       { name: "readsAtOnce", kind: "number" },
+    ],
+  },
+  {
+    group: "player",
+    fields: [
+      { name: "highestQuality", kind: "quality" },
+      { name: "previewStartSeconds", kind: "number" },
+      { name: "previewLengthSeconds", kind: "number" },
+      { name: "memoryCacheMb", kind: "number" },
     ],
   },
 ];

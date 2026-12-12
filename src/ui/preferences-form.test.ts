@@ -18,6 +18,13 @@ describe("preferences-form", () => {
     expect(WEEKDAYS).toHaveLength(7);
   });
 
+  it("builds the player change, the quality as chosen and the seconds as numbers", () => {
+    expect(AREAS.find((a) => a.group === "player")?.fields[0]).toEqual({ name: "highestQuality", kind: "quality" });
+    expect(changeFromForm("player", { highestQuality: "24/96", previewStartSeconds: "20", previewLengthSeconds: "x", memoryCacheMb: "512" })).toEqual({
+      player: { highestQuality: "24/96", previewStartSeconds: 20, previewLengthSeconds: "x", memoryCacheMb: 512 },
+    });
+  });
+
   it("builds a change for one area from what the form holds", () => {
     expect(changeFromForm("ui", { port: " 5000 ", openBrowser: false })).toEqual({ ui: { port: 5000, openBrowser: false } });
     expect(changeFromForm("schedule", { jobAt: "07:30", jobWeekday: "0", digestWeekday: "6", digestHour: "9", remindDays: "7", failuresBeforeNotice: "3", signInWarnDays: "14" })).toEqual({
@@ -55,7 +62,7 @@ describe("preferences-form", () => {
   });
 
   it("has an area for each group", () => {
-    expect(AREAS.map((area) => area.group)).toEqual(["ui", "schedule", "kept", "advanced"]);
+    expect(AREAS.map((area) => area.group)).toEqual(["ui", "schedule", "kept", "advanced", "player"]);
     expect(AREAS.find((area) => area.group === "kept")?.fields.map((field) => field.name)).toEqual(["snapshotAllDays", "snapshotDailyDays", "snapshotWeeklyDays", "runLogDays"]);
   });
 

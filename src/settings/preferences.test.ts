@@ -16,12 +16,13 @@ const D = PREFERENCE_DEFAULTS;
 
 describe("preferences", () => {
   it("default to the agreed values", () => {
-    expect(PREFERENCE_GROUPS).toEqual(["ui", "schedule", "kept", "advanced"]);
+    expect(PREFERENCE_GROUPS).toEqual(["ui", "schedule", "kept", "advanced", "player"]);
     expect(D).toEqual({
       ui: { port: 4567, openBrowser: true },
       schedule: { jobAt: "06:00", jobWeekday: 1, digestWeekday: 1, digestHour: 8, remindDays: 7, failuresBeforeNotice: 3, signInWarnDays: 14 },
       kept: { snapshotAllDays: 7, snapshotDailyDays: 60, snapshotWeeklyDays: 365, runLogDays: 90 },
       advanced: { upgradeCeiling: "24/192", lengthSlackSeconds: 5, readsAtOnce: 5 },
+      player: { highestQuality: "24/192", previewStartSeconds: 30, previewLengthSeconds: 10, memoryCacheMb: 1024 },
     });
     for (const g of PREFERENCE_GROUPS) {
       expect(Object.keys(PREFERENCE_LABELS[g])).toEqual(Object.keys(D[g]));
@@ -51,6 +52,17 @@ describe("preferences", () => {
     expect(stored).toEqual({ ui: { port: 0 }, schedule: { jobAt: "23:59" }, advanced: { upgradeCeiling: "24/96" } });
     expect(readPreferences(stored)).toEqual(changed);
     expect(toStoredPreferences(D)).toBeUndefined();
+  });
+
+  it("read, apply, reset and store the player group", () => {
+    expect(readPreferences({ player: { highestQuality: "bad", previewStartSeconds: 45 } }).player).toEqual({ ...D.player, previewStartSeconds: 45 });
+    const changed = applyPreferencesChange(D, { player: { highestQuality: "16/44.1", memoryCacheMb: 512 } });
+    expect(changed.player).toEqual({ ...D.player, highestQuality: "16/44.1", memoryCacheMb: 512 });
+    expect(toStoredPreferences(changed)).toEqual({ player: { highestQuality: "16/44.1", memoryCacheMb: 512 } });
+    expect(resetPreferences(changed, "player")).toEqual(D);
+    expect(() => applyPreferencesChange(D, { player: { highestQuality: "flac" } })).toThrow("Highest quality: one of mp3, 16/44.1, 24/96, 24/192");
+    expect(() => applyPreferencesChange(D, { player: { previewLengthSeconds: 2 } })).toThrow("Preview length (seconds)");
+    expect(() => applyPreferencesChange(D, { player: { memoryCacheMb: 64 } })).toThrow("Memory for audio (MB)");
   });
 
   it("refuse a value out of range, naming the field", () => {

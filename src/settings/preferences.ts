@@ -18,6 +18,7 @@ export interface Preferences {
   };
   kept: { snapshotAllDays: number; snapshotDailyDays: number; snapshotWeeklyDays: number; runLogDays: number };
   advanced: { upgradeCeiling: "16/44.1" | "24/48" | "24/96" | "24/192"; lengthSlackSeconds: number; readsAtOnce: number };
+  player: { highestQuality: "mp3" | "16/44.1" | "24/96" | "24/192"; previewStartSeconds: number; previewLengthSeconds: number; memoryCacheMb: number };
 }
 
 export const PREFERENCE_DEFAULTS: Preferences = {
@@ -25,9 +26,10 @@ export const PREFERENCE_DEFAULTS: Preferences = {
   schedule: { jobAt: "06:00", jobWeekday: 1, digestWeekday: 1, digestHour: 8, remindDays: 7, failuresBeforeNotice: 3, signInWarnDays: 14 },
   kept: { snapshotAllDays: 7, snapshotDailyDays: 60, snapshotWeeklyDays: 365, runLogDays: 90 },
   advanced: { upgradeCeiling: "24/192", lengthSlackSeconds: 5, readsAtOnce: 5 },
+  player: { highestQuality: "24/192", previewStartSeconds: 30, previewLengthSeconds: 10, memoryCacheMb: 1024 },
 };
 
-export const PREFERENCE_GROUPS = ["ui", "schedule", "kept", "advanced"] as const;
+export const PREFERENCE_GROUPS = ["ui", "schedule", "kept", "advanced", "player"] as const;
 export type PreferenceGroup = (typeof PREFERENCE_GROUPS)[number];
 
 export const PREFERENCE_LABELS: { [G in PreferenceGroup]: Record<keyof Preferences[G], string> } = {
@@ -48,6 +50,12 @@ export const PREFERENCE_LABELS: { [G in PreferenceGroup]: Record<keyof Preferenc
     runLogDays: "Run log (days)",
   },
   advanced: { upgradeCeiling: "Upgrade ceiling", lengthSlackSeconds: "Length tolerance (seconds)", readsAtOnce: "Reads at once" },
+  player: {
+    highestQuality: "Highest quality",
+    previewStartSeconds: "Preview starts at (seconds)",
+    previewLengthSeconds: "Preview length (seconds)",
+    memoryCacheMb: "Memory for audio (MB)",
+  },
 };
 
 export class PreferencesError extends Error {
@@ -55,6 +63,7 @@ export class PreferencesError extends Error {
 }
 
 const CEILINGS = ["16/44.1", "24/48", "24/96", "24/192"] as const;
+const PLAYER_QUALITY_CHOICES = ["mp3", "16/44.1", "24/96", "24/192"] as const;
 const SIGN_IN_PORT = 53683;
 const SNAPSHOT_ORDER = "Snapshot versions: every version <= one a day <= one a week";
 
@@ -100,6 +109,15 @@ const RULES: { [G in PreferenceGroup]: Record<keyof Preferences[G], Rule> } = {
     lengthSlackSeconds: { valid: wholeIn(0, 30), expects: "whole seconds from 0 to 30" },
     readsAtOnce: { valid: wholeIn(1, 10), expects: "a whole number from 1 to 10" },
   },
+  player: {
+    highestQuality: {
+      valid: (v) => (PLAYER_QUALITY_CHOICES as readonly unknown[]).includes(v),
+      expects: `one of ${PLAYER_QUALITY_CHOICES.join(", ")}`,
+    },
+    previewStartSeconds: { valid: wholeIn(0, 600), expects: "whole seconds from 0 to 600" },
+    previewLengthSeconds: { valid: wholeIn(3, 60), expects: "whole seconds from 3 to 60" },
+    memoryCacheMb: { valid: wholeIn(128, 8192), expects: "whole megabytes from 128 to 8192" },
+  },
 };
 
 const copy = (p: Preferences): Preferences => ({
@@ -107,6 +125,7 @@ const copy = (p: Preferences): Preferences => ({
   schedule: { ...p.schedule },
   kept: { ...p.kept },
   advanced: { ...p.advanced },
+  player: { ...p.player },
 });
 
 const ordered = (kept: Preferences["kept"]): boolean =>

@@ -253,6 +253,7 @@ async function handle(
         ...(options.notify !== undefined && { notify: options.notify }),
         ...(options.cache !== undefined && { cache: options.cache }),
         ...(options.preferencesApi !== undefined && { preferencesApi: options.preferencesApi }),
+        ...(options.player !== undefined && { player: options.player }),
         ...(options.sources !== undefined && { sources: options.sources }),
         ...(options.similarVia !== undefined && { similarVia: options.similarVia }),
         ...(options.backup !== undefined && { backup: options.backup }),

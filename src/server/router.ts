@@ -38,6 +38,8 @@ import { BACKUP_PREFIX, backupRoutes, type BackupDeps } from "./backup-routes.js
 import { SourceError } from "../sources/errors.js";
 import { CACHE_PREFIX, cacheRoutes, type CacheDeps } from "./cache-routes.js";
 import { PREFERENCES_PREFIX, preferencesRoutes, type PreferencesDeps } from "./preferences-routes.js";
+import { PLAYER_PREFIX, playerRoutes } from "./player-routes.js";
+import type { PlayerDeps } from "./audio-route.js";
 import { LASTFM_PREFIX, lastfmRoutes } from "./lastfm-routes.js";
 import { LISTENBRAINZ_PREFIX, listenbrainzRoutes } from "./listenbrainz-routes.js";
 import { MUSICBRAINZ_PREFIX, musicbrainzRoutes } from "./musicbrainz-routes.js";
@@ -297,6 +299,8 @@ export interface ApiDeps {
   preferences?: () => Preferences;
   /** Showing, changing and resetting the preferences; without it the preferences routes answer 404. */
   preferencesApi?: PreferencesDeps;
+  /** Playback: the Qobuz audio and its tickets; without it the player routes answer 404. */
+  player?: PlayerDeps;
   /** The signed-in user's id on each service (with `accounts`). */
   ownerIds?: ReadonlySet<UserId>;
   nonce: string;
@@ -455,6 +459,7 @@ const FOR_ALL = [
   NOTIFY_PREFIX,
   CACHE_PREFIX,
   PREFERENCES_PREFIX,
+  PLAYER_PREFIX,
   LASTFM_PREFIX,
   LISTENBRAINZ_PREFIX,
   MUSICBRAINZ_PREFIX,
@@ -546,6 +551,12 @@ async function route(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
   }
   if ((req.path === PREFERENCES_PREFIX || req.path.startsWith(`${PREFERENCES_PREFIX}/`)) && deps.preferencesApi !== undefined) {
     const answer = await preferencesRoutes(req, deps.preferencesApi, deps.port);
+    if (answer !== undefined) {
+      return answer;
+    }
+  }
+  if (req.path.startsWith(`${PLAYER_PREFIX}/`) && deps.player !== undefined) {
+    const answer = await playerRoutes(req, deps.player, (deps.preferences ?? (() => PREFERENCE_DEFAULTS))());
     if (answer !== undefined) {
       return answer;
     }
