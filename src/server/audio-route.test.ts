@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { QobuzError } from "../services/qobuz/errors.js";
 import { PlaybackError, type OpenedAudio, type QobuzAudio } from "../services/qobuz/audio/qobuz-audio.js";
 import { AUDIO_PREFIX, audioResponse, type PlayerDeps } from "./audio-route.js";
 import { AudioTickets } from "./audio-tickets.js";
@@ -15,14 +16,15 @@ const opened: OpenedAudio = {
   label: "FLAC 24/192",
 };
 
-function setup(over: { open?: () => Promise<OpenedAudio>; connected?: boolean; legacy?: boolean } = {}) {
+function setup(over: { reopen?: () => Promise<OpenedAudio>; connected?: boolean } = {}) {
   const tickets = new AudioTickets();
-  const ticket = tickets.issue({ trackId: 5, highest: "24/192", legacyOnly: over.legacy === true });
+  const ticket = tickets.issue({ opened });
   const read = vi.fn(async function* (_o: OpenedAudio, start: number, end: number) {
     yield Uint8Array.from([start, end]);
   });
-  const audio = { open: vi.fn(over.open ?? (async () => opened)), read } as unknown as QobuzAudio;
-  const deps: PlayerDeps = { tickets, audio: () => (over.connected === false ? undefined : audio) };
+  const audio = { open: vi.fn(), reopen: vi.fn(over.reopen ?? (async () => opened)), read } as unknown as QobuzAudio;
+  const signInRejected = vi.fn();
+  const deps: PlayerDeps = { tickets, audio: () => (over.connected === false ? undefined : audio), signInRejected };
   const call = (extra: { method?: string; range?: string; host?: string; path?: string } = {}) =>
     audioResponse(
       {
@@ -34,7 +36,7 @@ function setup(over: { open?: () => Promise<OpenedAudio>; connected?: boolean; l
       },
       deps,
     );
-  return { call, read, audio };
+  return { call, read, audio, signInRejected };
 }
 
 async function collect(body: AsyncIterable<Uint8Array> | undefined): Promise<number[]> {
@@ -53,8 +55,8 @@ describe("audioResponse", () => {
   it("answers 503 when Qobuz is not connected", async () => {
     expect((await setup({ connected: false }).call()).status).toBe(503);
   });
-  it("maps open failures to 422 and 502", async () => {
-    const fail = (e: unknown) => setup({ open: () => Promise.reject(e) }).call();
+  it("maps reopen failures to 422 and 502", async () => {
+    const fail = (e: unknown) => setup({ reopen: () => Promise.reject(e) }).call();
     expect((await fail(new PlaybackError("sample-only", "Qobuz only offers a sample of this song"))).status).toBe(422);
     expect((await fail(new PlaybackError("unavailable", "x"))).status).toBe(422);
     expect((await fail(new PlaybackError("failed", "x"))).status).toBe(502);
@@ -75,15 +77,19 @@ describe("audioResponse", () => {
     await collect(r.body);
     expect(read).toHaveBeenCalledWith(opened, 0, 999);
   });
-  it("reopens by the path choice the ticket carries", async () => {
-    const { call, audio } = setup({ legacy: true });
-    await call();
-    expect(audio.open).toHaveBeenCalledWith(5, "24/192", { legacyOnly: true });
+  it("reopens the file the ticket names on every request, never stepping down again", async () => {
+    const { call, audio } = setup();
+    for (const range of ["bytes=0-9", "bytes=500-", undefined]) await call(range === undefined ? {} : { range });
+    expect(audio.reopen).toHaveBeenCalledTimes(3);
+    expect(audio.reopen).toHaveBeenCalledWith(opened);
+    expect(audio.open).not.toHaveBeenCalled();
   });
-  it("reopens by the ticket's own choice even when the ticket says off", async () => {
-    const { call, audio } = setup({ legacy: false });
-    await call();
-    expect(audio.open).toHaveBeenCalledWith(5, "24/192", { legacyOnly: false });
+  it("tells the accounts when Qobuz refuses the sign-in, before any header", async () => {
+    const expired = new QobuzError("authentication", "Qobuz did not accept the sign-in");
+    const { call, signInRejected } = setup({ reopen: () => Promise.reject(expired) });
+    const r = await call();
+    expect(r.status).toBe(502);
+    expect(signInRejected).toHaveBeenCalledWith(expired);
   });
   it("serves a range with 206 and the bytes of that range", async () => {
     const { call } = setup();

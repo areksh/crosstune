@@ -29,6 +29,7 @@ import { ServiceHub } from "../services/hub.js";
 import type { Accounts } from "../accounts/accounts.js";
 import type { MusicService } from "../services/service.js";
 import { handleApi, queryOf, type ApiDeps, type QobuzApiService } from "./router.js";
+import { AudioTickets } from "./audio-tickets.js";
 
 const NONCE = "test-nonce";
 const PORT = 4747;
@@ -3250,5 +3251,27 @@ describe("POST /api/doctor", () => {
     const { isWriteRequest } = await import("../ui/writes.js");
     expect(Object.keys(WRITE_ROUTES)).not.toContain("/api/doctor");
     expect(isWriteRequest("POST", "/api/doctor", {})).toBe(false);
+  });
+});
+
+describe("player routes through handleApi", () => {
+  it("marks Qobuz's sign-in expired when opening a song finds it refused", async () => {
+    const rejected = vi.fn();
+    const accounts = {
+      accounts: { rejected } as unknown as Accounts,
+      hub: new ServiceHub(),
+      listen: async () => ({ ok: true as const }),
+      forget: () => {},
+    } as unknown as NonNullable<ApiDeps["accounts"]>;
+    const audio = {
+      open: async () => {
+        throw new QobuzError("authentication", "Qobuz did not accept the sign-in; connect Qobuz again");
+      },
+    };
+    const player = { audio: () => audio as never, tickets: new AudioTickets() };
+    const res = await handleApi(request("POST", "/api/player/ticket", { trackId: "qobuz:5" }, { service: "qobuz" }), deps({ accounts, player }));
+    expect(res.status).toBe(502);
+    expect(res.body).toMatchObject({ kind: "authentication", service: "qobuz" });
+    expect(rejected).toHaveBeenCalledWith("qobuz", expect.stringContaining("sign-in"));
   });
 });

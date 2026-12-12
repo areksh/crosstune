@@ -647,8 +647,7 @@ import type { LastfmClient } from "./lastfm/client.js";
 import { ServiceHub } from "./services/hub.js";
 import { isServiceName, SERVICE_LABELS, SERVICES, type ServiceName } from "./services/names.js";
 import { QobuzService } from "./services/qobuz/service.js";
-import { ByteCache } from "./services/qobuz/audio/byte-cache.js";
-import { QobuzAudio } from "./services/qobuz/audio/qobuz-audio.js";
+import { QobuzAudioHolder } from "./services/qobuz/audio/audio-holder.js";
 import { AudioTickets } from "./server/audio-tickets.js";
 import type { PlayerDeps } from "./server/audio-route.js";
 import type { Account, MusicService } from "./services/service.js";
@@ -1183,9 +1182,6 @@ interface Connections {
   player: PlayerDeps;
 }
 
-/** The audio held in memory, for the whole process, within the saved cap. */
-const audioCache = new ByteCache(() => livePreferences().player.memoryCacheMb * 2 ** 20);
-
 /** The cache settings, read again every few seconds by every process's lookups. */
 const cacheSettings = cacheSettingsReader();
 
@@ -1206,8 +1202,9 @@ function pruneCache(): void {
 
 function openConnections(journal: Journal): Connections {
   const hub = new ServiceHub();
-  // The raw Qobuz client of the latest sign-in, and the audio built over it (replaced on a new sign-in).
-  let qobuzAudio: { client: unknown; audio: QobuzAudio } | undefined;
+  // The audio of the latest Qobuz sign-in, with its own cache in memory within the saved cap;
+  // closed and let go on a sign-out or a new sign-in.
+  const qobuzAudio = new QobuzAudioHolder(() => livePreferences().player.memoryCacheMb * 2 ** 20);
   const store = fileAccountStore();
   const matches = fileMatches();
   // Gaps filled from the other connected services, below the saved similar-artist source; the saved
@@ -1225,13 +1222,13 @@ function openConnections(journal: Journal): Connections {
     // Reads are kept in the cache (beneath the gap filler, so its answers are rebuilt from kept parts);
     // what a service cannot say is asked of the others; every write is recorded.
     wrap: (service) => {
-      if (service instanceof QobuzService) {
-        const client = service.audioClient();
-        qobuzAudio = { client, audio: new QobuzAudio({ client, cache: audioCache }) };
-      }
+      if (service instanceof QobuzService) qobuzAudio.replace(service.audioClient());
       return recordingClient<MusicService>(layers.wrap(withCache(service)), journal);
     },
-    onSignOut: (service) => removeServiceCache(cacheDir(), service),
+    onSignOut: (service) => {
+      if (service === "qobuz") qobuzAudio.drop();
+      removeServiceCache(cacheDir(), service);
+    },
     signInWarnMs: () => livePreferences().schedule.signInWarnDays * DAY_MS,
     onChange: (service) => {
       // A service that works again lets the jobs it stopped run.
@@ -1254,8 +1251,9 @@ function openConnections(journal: Journal): Connections {
     stillNeeded: () => SERVICES.some((service) => accounts.waiting(service)),
   });
   const player: PlayerDeps = {
-    audio: () => (hub.connected().includes("qobuz") ? qobuzAudio?.audio : undefined),
+    audio: () => (hub.connected().includes("qobuz") ? qobuzAudio.current : undefined),
     tickets: new AudioTickets(),
+    signInRejected: (error) => accounts.rejected(error.service ?? "qobuz", error.message),
   };
   return { hub, accounts, listener, similarVia: layers.similarVia, player };
 }

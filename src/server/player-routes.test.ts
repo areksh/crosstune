@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { PREFERENCE_DEFAULTS, type Preferences } from "../settings/preferences.js";
+import { QobuzError } from "../services/qobuz/errors.js";
 import { PlaybackError, type QobuzAudio } from "../services/qobuz/audio/qobuz-audio.js";
 import { AudioTickets } from "./audio-tickets.js";
 import { AUDIO_PREFIX } from "./audio-route.js";
@@ -32,7 +33,7 @@ describe("playerRoutes", () => {
     expect(body.url.startsWith(AUDIO_PREFIX)).toBe(true);
     expect(openSpy).toHaveBeenCalledOnce();
     expect(openSpy).toHaveBeenCalledWith(5, "24/192", { legacyOnly: false });
-    expect(tickets.redeem(body.url.slice(AUDIO_PREFIX.length))).toEqual({ trackId: 5, highest: "24/192", legacyOnly: false });
+    expect(tickets.redeem(body.url.slice(AUDIO_PREFIX.length))).toEqual({ opened: OPENED });
   });
 
   it("uses the preference, and 24/192 when best is asked", async () => {
@@ -43,14 +44,25 @@ describe("playerRoutes", () => {
     expect(openSpy.mock.calls).toEqual([[5, "16/44.1", { legacyOnly: false }], [6, "24/192", { legacyOnly: false }]]);
   });
 
-  it("with the older stream path on, opens legacy-only (best too) and the ticket remembers it", async () => {
-    const prefs = { ...PREFERENCE_DEFAULTS, player: { ...PREFERENCE_DEFAULTS.player, legacyStream: true } };
-    const { call, openSpy, tickets } = setup(undefined, true, prefs);
-    const plain = (await call("POST", "ticket", { trackId: "qobuz:5" }))?.body as { url: string };
-    const best = (await call("POST", "ticket", { trackId: "qobuz:6", best: true }))?.body as { url: string };
-    expect(openSpy.mock.calls).toEqual([[5, "24/192", { legacyOnly: true }], [6, "24/192", { legacyOnly: true }]]);
-    expect(tickets.redeem(plain.url.slice(AUDIO_PREFIX.length))?.legacyOnly).toBe(true);
-    expect(tickets.redeem(best.url.slice(AUDIO_PREFIX.length))?.legacyOnly).toBe(true);
+  it("with the older stream path on, opens legacy-only (best too), from the next ticket", async () => {
+    const off = PREFERENCE_DEFAULTS;
+    const on = { ...PREFERENCE_DEFAULTS, player: { ...PREFERENCE_DEFAULTS.player, legacyStream: true } };
+    let prefs: Preferences = off;
+    const openSpy = vi.fn(async () => OPENED);
+    const deps = { audio: () => ({ open: openSpy }) as unknown as QobuzAudio, tickets: new AudioTickets() };
+    const call = (body: unknown) => playerRoutes({ method: "POST", path: "/api/player/ticket", headers: {}, body } as never, deps, prefs);
+    await call({ trackId: "qobuz:4" });
+    prefs = on;
+    await call({ trackId: "qobuz:5" });
+    await call({ trackId: "qobuz:6", best: true });
+    prefs = off;
+    await call({ trackId: "qobuz:5" });
+    expect(openSpy.mock.calls).toEqual([
+      [4, "24/192", { legacyOnly: false }],
+      [5, "24/192", { legacyOnly: true }],
+      [6, "24/192", { legacyOnly: true }],
+      [5, "24/192", { legacyOnly: false }],
+    ]);
   });
 
   it("refuses a non-Qobuz or malformed id with 400", async () => {
@@ -74,6 +86,14 @@ describe("playerRoutes", () => {
       throw new PlaybackError("unavailable", "x");
     });
     expect(await gone.call("POST", "ticket", { trackId: "qobuz:5" })).toEqual({ status: 422, body: { error: "Qobuz cannot play this song" } });
+  });
+
+  it("throws a refused sign-in for the router to mark the account", async () => {
+    const expired = new QobuzError("authentication", "Qobuz did not accept the sign-in");
+    const { call } = setup(async () => {
+      throw expired;
+    });
+    await expect(call("POST", "ticket", { trackId: "qobuz:5" })).rejects.toBe(expired);
   });
 
   it("answers 502 when the read failed, and nothing for other paths", async () => {

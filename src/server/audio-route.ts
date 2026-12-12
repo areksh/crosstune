@@ -1,9 +1,12 @@
 /**
  * `GET /audio/<ticket>`: the decision (status, headers, which bytes) for the
  * page's <audio> element. `http.ts` only writes it. The page names a ticket,
- * never a song or a Qobuz address.
+ * never a song or a Qobuz address. The ticket names the file it was issued
+ * for; each request reopens that file (by its route, in its format) before
+ * any header is sent, and never steps down to another.
  */
 
+import { ServiceError } from "../services/errors.js";
 import { PlaybackError, type QobuzAudio } from "../services/qobuz/audio/qobuz-audio.js";
 import { parseRange } from "./byte-range.js";
 import type { AudioTickets } from "./audio-tickets.js";
@@ -14,6 +17,16 @@ export const AUDIO_PREFIX = "/audio/";
 export interface PlayerDeps {
   audio(): QobuzAudio | undefined;
   tickets: AudioTickets;
+  /**
+   * Qobuz no longer accepts the sign-in, found by `/audio` (outside the API
+   * router, which tells the accounts itself): mark it expired.
+   */
+  signInRejected?(error: ServiceError): void;
+}
+
+/** A sign-in Qobuz refused: the error the router (or `signInRejected`) acts on. */
+export function isSignInRefused(error: unknown): error is ServiceError {
+  return error instanceof ServiceError && error.kind === "authentication";
 }
 
 export type AudioResponse = {
@@ -60,8 +73,12 @@ export async function audioResponse(input: AudioRequest, deps: PlayerDeps): Prom
 
   let opened;
   try {
-    opened = await audio.open(entry.trackId, entry.highest, { legacyOnly: entry.legacyOnly });
+    opened = await audio.reopen(entry.opened);
   } catch (error) {
+    if (isSignInRefused(error)) {
+      deps.signInRejected?.(error);
+      return plain(502, "Qobuz did not accept the sign-in; connect Qobuz again", !head);
+    }
     if (error instanceof PlaybackError) {
       return plain(error.kind === "failed" ? 502 : 422, error.message, !head);
     }

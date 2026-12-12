@@ -23,11 +23,11 @@ describe("/audio over a real server", () => {
     const next = vi.fn(async () => ({ done: false as const, value: new Uint8Array(1) }));
     const ret = vi.fn(async () => ({ done: true as const, value: undefined }));
     const audio = {
-      open: () => new Promise<OpenedAudio>((r) => (release = r)),
+      reopen: () => new Promise<OpenedAudio>((r) => (release = r)),
       read: () => ({ [Symbol.asyncIterator]: () => ({ next, return: ret }) }),
     } as unknown as QobuzAudio;
     const tickets = new AudioTickets();
-    const ticket = tickets.issue({ trackId: 5, highest: "24/192", legacyOnly: false });
+    const ticket = tickets.issue({ opened });
     server = await startServer({ port: 0, player: { audio: () => audio, tickets } });
 
     const req = http.get(`${server.url}/audio/${ticket}`);
@@ -43,14 +43,14 @@ describe("/audio over a real server", () => {
 
   it("streams the bytes to a client that stays", async () => {
     const audio = {
-      open: async () => ({ ...opened, size: 4 }),
+      reopen: async () => ({ ...opened, size: 4 }),
       read: async function* () {
         yield Uint8Array.from([1, 2, 3]);
         yield Uint8Array.from([4]);
       },
     } as unknown as QobuzAudio;
     const tickets = new AudioTickets();
-    const ticket = tickets.issue({ trackId: 5, highest: "24/192", legacyOnly: false });
+    const ticket = tickets.issue({ opened });
     server = await startServer({ port: 0, player: { audio: () => audio, tickets } });
     const body = await new Promise<number[]>((resolve, reject) => {
       http.get(`${server!.url}/audio/${ticket}`, (res) => {
