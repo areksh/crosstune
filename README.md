@@ -1870,6 +1870,7 @@ command line always wins over a preference.
 | | `player preview-start-seconds` | 30 | 0 to 600; where a preview starts |
 | | `player preview-length-seconds` | 10 | 3 to 60 |
 | | `player memory-cache-mb` | 1024 | 128 to 8192; memory for audio already fetched |
+| | `player legacy-stream` | off | `on` or `off`; *Use the older stream path*: every song by the plain stream URL, never the newer encrypted segments (CMAF), from the next song played |
 
 ```sh
 npm run dev -- settings preferences                        # every value

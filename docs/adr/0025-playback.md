@@ -37,6 +37,12 @@ ported from them and here.
   seeking in a FLAC it cannot index takes roughly 11 s to start a preview; with
   it roughly 1.2 s (a range request at 0:30 timed with curl, before and after
   the SEEKTABLE; approximate). MP3 has no CMAF form and always uses the stream URL.
+  Only Qobuz's 404 for a format makes it "unavailable"; any other refusal or
+  failure is a failure (502), and a refused sign-in marks Qobuz expired.
+- **The older path on demand.** The preference `player.legacyStream` (*Use the
+  older stream path*, off by default) skips CMAF: every format is opened by the
+  stream URL only. It is read when a ticket is issued, so a change applies from
+  the next song played; a song already playing keeps its file.
 - **Two known fragilities.**
   - *The seed.* The CMAF session key is derived from an app seed in the web
     player's bundle. Probed on 2026-12-12 it is not a literal: the bundle
@@ -51,19 +57,24 @@ ported from them and here.
 - **Nothing is stored.** Decrypted audio is never written to disk and there is
   no download button. Audio lives only in a memory LRU (`byte-cache.ts`) capped
   by `player.memoryCacheMb` (default 1024 MB), lost when the process stops.
+  Each Qobuz sign-in has its own cache; a sign-out or a new sign-in drops it,
+  with the remembered addresses and keys.
   A song's addresses and keys are remembered for ten minutes and renewed once
   when the CDN answers 403 or 410 or a session nears its end.
 - **The page never talks to Qobuz** (ADR-0002). It asks `POST /api/player/ticket`
   for a song and gets back what Qobuz delivers (label, bit depth, rate, path)
   and a ticket; it then reads `GET /audio/<ticket>` from the local server, which
   supports byte ranges (206, 416) so the browser can seek. A ticket is 32 random
-  bytes (hex), valid 12 hours, at most 1000 at a time, and names a song and the
-  highest quality it was opened for, never an address or a key. No token, URL or
-  key is in any answer, error or log; errors name the HTTP status, not the CDN
-  address.
-- **CSP.** The page's policy gains `media-src 'self' blob:` (the audio, and the
-  decoded copies Compare plays) and `worker-src 'self'` (the analysis worker),
-  nothing else.
+  bytes (hex), valid 12 hours, at most 1000 at a time, and names the file it
+  was issued for (the song, the format delivered, the path and the size), never
+  an address or a key. Each range request reopens exactly that file before any
+  header is sent, and never steps down again: a reopen that would give another
+  format or size fails (502) rather than serve another file mid-song. No token,
+  URL or key is in any answer, error or log; errors name the HTTP status, not
+  the CDN address.
+- **CSP.** The page's policy gains `media-src 'self'` (the audio, from
+  `/audio`; Compare plays decoded `AudioBuffer`s, which need no media source)
+  and `worker-src 'self'` (the analysis worker), nothing else.
 - **A sample is not a song.** When Qobuz answers a format with `sample: true`
   (or a restriction that means another format would be served), that format is
   passed over; a song with only a sample is an error, "Qobuz only offers a
@@ -80,8 +91,8 @@ ported from them and here.
   difference test and a level-matched ABX test. What it says about a song is a
   statement of what was measured, never which version is better.
 - **Preferences** `player`: highest quality (24/192), preview start (30 s) and
-  length (10 s), memory for audio (1024 MB), in the `preferences` section
-  (ADR-0024).
+  length (10 s), memory for audio (1024 MB) and the older stream path (off),
+  in the `preferences` section (ADR-0024).
 - **Reading is read-only.** Playback writes nothing to Qobuz and nothing to the
   user's library; no History entry is made.
 

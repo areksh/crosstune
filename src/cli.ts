@@ -136,7 +136,7 @@
  *   crosstune settings listenbrainz [on | <token> | check | off | clear-cache]
  *   crosstune settings musicbrainz [on | off | clear-cache]
  *   crosstune settings preferences [reset]
- *   crosstune settings <ui|schedule|kept|advanced> <field> <value> [--yes] | reset [--yes]
+ *   crosstune settings <ui|schedule|kept|advanced|player> <field> <value> [--yes] | reset [--yes]
  *       Show or change the never-list (artists, and song or album terms you
  *       never want added; plain terms or /patterns/) and the two switches
  *       around it. The never-list applies to the playlist builders,
@@ -4523,8 +4523,8 @@ function printUsage(): void {
       "  crosstune settings default keep <strategy>[,<strategy>]|none | public on|off | fit <minutes>|none | service <service>|none | similar-from service|qobuz|tidal|lastfm|listenbrainz | suggest-from lastfm|listenbrainz | tracks-per-artist|suggest-count|new-releases-days|discovery-artists|discovery-tracks <number>|none | suggest-seeds 50|100|250|500|all|none | new-releases-include <kinds>|none",
       "  crosstune settings cache [reset | clear [<kind> | playlists] | playlists on|off | size <megabytes> | <kind> <days>]",
       "  crosstune settings preferences [reset [--yes]]",
-      "  crosstune settings ui|schedule|kept|advanced <setting> <value> [--yes]",
-      "  crosstune settings ui|schedule|kept|advanced reset [--yes]",
+      "  crosstune settings ui|schedule|kept|advanced|player <setting> <value> [--yes]",
+      "  crosstune settings ui|schedule|kept|advanced|player reset [--yes]",
       "  crosstune settings lastfm [<username> <api-key> | check | off | clear-cache]",
       "  crosstune settings listenbrainz [on | <token> | check | off | clear-cache]",
       "  crosstune settings musicbrainz [on | off | clear-cache]",

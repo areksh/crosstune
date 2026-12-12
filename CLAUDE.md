@@ -112,10 +112,13 @@ Layers, dependencies pointing downwards only:
 - `src/services/qobuz/audio/` -- Qobuz playback (ADR-0025). `QobuzAudio`
   (`qobuz-audio.ts`) opens a song from `player.highestQuality` down by CMAF
   (`cmaf-crypto.ts`, `cmaf-parser.ts`, ported from qbz, MIT, (c) 2024
-  blitzkriegfc, credited in each file), else by the stream URL, and reads byte
-  ranges (`segment-map.ts`); `flac-header.ts` synthesises a SEEKTABLE;
-  `byte-cache.ts` is a memory-only LRU capped by `player.memoryCacheMb`;
-  `PlaybackError` is sample-only | unavailable | failed. Nothing decrypted is
+  blitzkriegfc, credited in each file), else by the stream URL (only that
+  with `player.legacyStream`), `reopen`s exactly that file (never stepping
+  down) and reads byte ranges (`segment-map.ts`); `flac-header.ts`
+  synthesises a SEEKTABLE; `byte-cache.ts` is a memory-only LRU capped by
+  `player.memoryCacheMb`, one per sign-in (`audio-holder.ts` closes it on
+  sign-out); `PlaybackError` is sample-only | unavailable (a 404 only) |
+  failed, and a refused sign-in is thrown as it is. Nothing decrypted is
   written to disk. The seed is read by `extractCmafSeed` (`bundle.ts`, the
   live shape is a rebuild, not a literal) with a fallback; probe notes at the
   top of `qobuz-audio.ts`.
@@ -187,11 +190,13 @@ Layers, dependencies pointing downwards only:
   service it is on in `X-Music-Service` (`all` where a view can show them all).
 - `/audio/<ticket>` and the player routes -- `src/server/audio-route.ts`
   (byte ranges, 206/416), `audio-tickets.ts` (32 random bytes, 12 h, at most
-  1000), `byte-range.ts` and `player-routes.ts` (`GET /api/player/config`,
-  `POST /api/player/ticket`). The page reads audio only from here; the CSP has
-  `media-src 'self' blob:` and `worker-src 'self'`.
+  1000; a ticket names the opened file), `byte-range.ts` and
+  `player-routes.ts` (`GET /api/player/config`, `POST /api/player/ticket`,
+  which reads `player.legacyStream` for each new ticket). The page reads audio
+  only from here; the CSP has `media-src 'self'` and `worker-src 'self'`.
 - `src/ui/player/` (queue with shuffle, repeat and artist shuffle, saved state,
-  controls, preview window, the compare tray, at most 6 songs) and
+  controls, preview window, the nesting holds of a preview and Compare
+  (`interruptions.ts`), the compare tray, at most 6 songs) and
   `src/ui/audio-analysis/` (FLAC header, FFT and spectrum, cutoff, levels,
   BS.1770-4 loudness with oversampled true peak, DR, alignment, ABX, the
   analysis in `analyse.ts`, verdicts and listening helpers) are DOM-free and

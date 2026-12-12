@@ -2408,7 +2408,7 @@ function parsePreferencesArgs(group: string, words: readonly string[]): Settings
  * `musicbrainz` (show), `musicbrainz on|off|clear-cache`, `cache` (show),
  * `cache <kind> <days>`, `cache playlists on|off`, `cache size <megabytes>`,
  * `cache reset`, `cache clear [<kind>|playlists]`, `preferences [reset]`,
- * `<ui|schedule|kept|advanced> <field> <value> [--yes]` and `<group> reset`. Terms are
+ * `<ui|schedule|kept|advanced|player> <field> <value> [--yes]` and `<group> reset`. Terms are
  * checked here so a typo fails before anything is read.
  *
  * @throws {Error} on an unknown action, a missing or invalid term or value.
