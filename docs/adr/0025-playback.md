@@ -34,8 +34,9 @@ ported from them and here.
   served as one plain file, so the page needs no special player: a CMAF song is
   the init segment's FLAC header followed by every segment decrypted, in order,
   with a **synthesised SEEKTABLE** added to the header. Without it a browser
-  seeking in a FLAC it cannot index takes about 11 s to start a preview; with
-  it about 1.2 s. MP3 has no CMAF form and always uses the stream URL.
+  seeking in a FLAC it cannot index takes roughly 11 s to start a preview; with
+  it roughly 1.2 s (a range request at 0:30 timed with curl, before and after
+  the SEEKTABLE; approximate). MP3 has no CMAF form and always uses the stream URL.
 - **Two known fragilities.**
   - *The seed.* The CMAF session key is derived from an app seed in the web
     player's bundle. Probed on 2026-12-12 it is not a literal: the bundle
@@ -96,10 +97,26 @@ ported from them and here.
 - A reload of the page loses nothing the user cares about: the queue, the song
   and the position are saved in the browser and resumed (a click may be needed
   where the browser refuses audio without one).
-- 24/192 songs are large (about 460 MB decoded); Compare decodes and measures
+- 24/192 songs are large (about 460 MB decoded: 5 minutes x 192,000 samples a second x 2 channels x 4
+  bytes, a calculation, not a measurement); Compare decodes and measures
   one song at a time and keeps only results and a copy at the playback rate.
 - The audio is the user's own subscription's, on their machine, held in memory;
   nothing about it is kept, shared or sent anywhere else.
+
+## Not verified live
+
+Checked against the real account on 2026-12-12 (see the probe note in
+`qobuz-audio.ts`), with these gaps:
+
+- a song Qobuz offers only as a sample (the 422 path is covered by unit tests
+  only);
+- Firefox;
+- audible playback (headless Chromium did not advance time);
+- an address expiring mid-song.
+
+24/192 was not found in the per-path probe; it was checked through Compare (a
+24/192 song fetched through `/audio`, decoded at 192 kHz in about 3.5 to 4 s and
+played in the popup), not on each path.
 
 ## Alternatives considered
 

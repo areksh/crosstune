@@ -1809,8 +1809,9 @@ megabytes while it is measured). The popup shows, for each song:
 What the verdicts mean, and where they stop:
 
 - *Content stops at N kHz: likely a CD master* -- a file that claims a high
-  sample rate (24/96, say) but holds nothing above about the CD's limit. That
-  suggests it was made from a CD master. It is a hint, not proof: a quiet record
+  sample rate (24/96, say) but whose content stops below a quarter of that
+  rate, well under what the format could hold (a CD's content ends near 22
+  kHz). That suggests it was made from a CD master. It is a hint, not proof: a quiet record
   or a low-passed mix looks the same.
 - *Cliff at N kHz: a lossy source* -- the spectrum drops sharply below 20 kHz
   (an MP3 or similar leaves a shelf like that). A strong sign the file was
