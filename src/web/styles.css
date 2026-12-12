@@ -4508,20 +4508,46 @@ button[aria-pressed="true"].secondary {
   cursor: grabbing;
 }
 
-/* Play, Preview and "+ Compare" on a song row: under the text, quiet until the row is hovered or focused. */
-.song-btns {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
-  opacity: 0.55;
-  transition: opacity 0.12s;
+/* Play, Preview and "+ Compare" on a song row: out of flow, a compact group over the right end of the row,
+   shown on hover or focus (always on a touch screen), so a row's height is the same with or without them. */
+.track,
+.pl-row,
+.fav-row,
+.compare-col li,
+.suggest-row,
+.wp-card {
+  position: relative;
 }
 
-.track:hover .song-btns,
-.song-btns:focus-within,
-.song-btns:hover {
+.song-btns {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  gap: 6px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line-strong);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+  z-index: 1;
+}
+
+:is(.track, .pl-row, .fav-row, .compare-col li, .suggest-row, .wp-card):hover .song-btns,
+:is(.track, .pl-row, .fav-row, .compare-col li, .suggest-row, .wp-card):focus-within .song-btns,
+.song-btns:focus-within {
   opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .song-btns {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 button.song-btn {
@@ -4536,8 +4562,19 @@ button.song-btn.song-preview {
   padding: 0 6px;
 }
 
-.song-btns:has([aria-pressed="true"]) {
+.song-btns:has([aria-busy="true"]) {
   opacity: 1;
+  pointer-events: auto;
+}
+
+button.song-btn[aria-busy="true"] {
+  animation: song-busy 1s ease-in-out infinite;
+}
+
+@keyframes song-busy {
+  50% {
+    opacity: 0.35;
+  }
 }
 
 button.secondary.song-btn[aria-pressed="true"],

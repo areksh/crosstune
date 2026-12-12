@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { endedNext, formatTime, giveUpAfterErrors, holdsForInterruption, shownTimes, skipNext, skipPrevious } from "./controls.js";
+import { endedNext, formatTime, giveUpAfterErrors, holdsForInterruption, resumeAction, shownTimes, skipNext, skipPrevious } from "./controls.js";
 import { current, startQueue, type QueueItem, type RepeatMode } from "./queue.js";
 
 const item = (n: number): QueueItem => ({ id: `qobuz:${n}` as QueueItem["id"], title: `T${n}`, artistKey: `a${n}` });
@@ -75,5 +75,16 @@ describe("holdsForInterruption", () => {
     expect(holdsForInterruption(false, true)).toBe(true);
     expect(holdsForInterruption(true, false)).toBe(true);
     expect(holdsForInterruption(false, false)).toBe(false);
+  });
+});
+
+describe("resumeAction", () => {
+  it("does nothing when it was not playing or the song changed", () => {
+    expect(resumeAction(false, true, true)).toBe("none");
+    expect(resumeAction(true, false, true)).toBe("none");
+  });
+  it("plays once the ticket has arrived, else leaves it to the pending load", () => {
+    expect(resumeAction(true, true, true)).toBe("play");
+    expect(resumeAction(true, true, false)).toBe("let-load-play");
   });
 });

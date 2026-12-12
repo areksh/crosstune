@@ -19,9 +19,40 @@ let stepTimer: ReturnType<typeof setInterval> | undefined;
 /** Gives the main player back; kept across a replacing preview, so it fires once, at the very end. */
 let resumePlayer: (() => void) | undefined;
 let previewToken = 0;
+/** The Preview button waiting for its audio to start. */
+let busyButton: HTMLElement | undefined;
+let trayWatched = false;
+
+function setBusy(button: HTMLElement | undefined): void {
+  busyButton?.removeAttribute("aria-busy");
+  busyButton = button;
+  button?.setAttribute("aria-busy", "true");
+}
+
+/** Show the tray on a "+ Compare" button: its song is on `data-track-id`, its title on `data-title`. */
+function showTrayState(compare: HTMLElement): void {
+  const id = compare.dataset["trackId"] ?? "";
+  const title = compare.dataset["title"] ?? "";
+  const on = inTray(id);
+  const label = on ? `Remove ${title} from Compare` : `Add ${title} to Compare`;
+  compare.setAttribute("aria-pressed", String(on));
+  compare.textContent = on ? "In Compare" : "+ Compare";
+  compare.setAttribute("aria-label", label);
+  compare.title = label;
+}
+
+/** One subscription for every row: a tray change refreshes whichever "+ Compare" buttons are on the page. */
+function watchTray(): void {
+  if (trayWatched) return;
+  trayWatched = true;
+  onTrayChange(() => {
+    document.querySelectorAll<HTMLElement>(".song-compare").forEach(showTrayState);
+  });
+}
 
 function silence(): void {
   previewToken += 1;
+  setBusy(undefined);
   if (stepTimer !== undefined) clearInterval(stepTimer);
   stepTimer = undefined;
   if (previewAudio !== undefined) {
@@ -57,6 +88,7 @@ async function preview(track: Track, button: HTMLElement): Promise<void> {
   silence();
   resumePlayer ??= pauseForInterruption();
   const token = previewToken;
+  setBusy(button);
   const a = (previewAudio ??= new Audio());
   a.volume = 0;
   try {
@@ -73,6 +105,7 @@ async function preview(track: Track, button: HTMLElement): Promise<void> {
     a.currentTime = window.from;
     await a.play();
     if (token !== previewToken) return;
+    setBusy(undefined);
     const tick = (): void => {
       if (token !== previewToken) return;
       if (a.currentTime >= window.to || a.ended) {
@@ -132,19 +165,10 @@ export function songButtons(track: Track, list: () => Track[]): HTMLElement | un
     const refused = addToCompare(track);
     if (refused === "full") flash(self, `Compare holds ${MAX_COMPARE} songs`);
   });
-  const sync = (): void => {
-    const on = inTray(track.id);
-    compare.setAttribute("aria-pressed", String(on));
-    compare.textContent = on ? "In Compare" : "+ Compare";
-    compare.setAttribute("aria-label", on ? `Remove ${track.title} from Compare` : `Add ${track.title} to Compare`);
-    compare.title = compare.getAttribute("aria-label") ?? "";
-  };
-  sync();
-  onTrayChange(() => {
-    if (!compare.isConnected) return false;
-    sync();
-    return true;
-  });
+  compare.dataset["trackId"] = track.id;
+  compare.dataset["title"] = track.title;
+  showTrayState(compare);
+  watchTray();
   group.append(
     button("song-play", "▶︎", `Play ${track.title}`, () => {
       dropPreview();

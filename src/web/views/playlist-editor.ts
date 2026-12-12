@@ -714,6 +714,10 @@ function onListKey(event: KeyboardEvent): void {
   if (editor === undefined || isDragging()) {
     return;
   }
+  // A focused Play, Preview or Compare button keeps its own Space and Enter.
+  if ((event.target as HTMLElement | null)?.closest?.(".song-btns") != null) {
+    return;
+  }
   const state = current();
   const shown = shownIds();
   const at = state.focused === undefined ? -1 : shown.indexOf(state.focused);

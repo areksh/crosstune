@@ -59,3 +59,16 @@ export function shownTimes(
 export function holdsForInterruption(audioPlaying: boolean, openingToPlay: boolean): boolean {
   return audioPlaying || openingToPlay;
 }
+
+export type ResumeAction = "none" | "play" | "let-load-play";
+
+/**
+ * What giving the player back after an interruption does: nothing if it was
+ * not playing (or another song has been opened since); play now if the song's
+ * ticket has arrived (its src is the right one); else leave it to the load
+ * still waiting for its ticket, whose src is still the previous song's.
+ */
+export function resumeAction(wasPlaying: boolean, sameLoad: boolean, ticketArrived: boolean): ResumeAction {
+  if (!wasPlaying || !sameLoad) return "none";
+  return ticketArrived ? "play" : "let-load-play";
+}

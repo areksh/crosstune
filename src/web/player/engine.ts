@@ -8,7 +8,7 @@
 
 import { playerConfig, playerTicket, type Track } from "../api.js";
 import { artworkOn } from "../artwork.js";
-import { endedNext, giveUpAfterErrors, holdsForInterruption, shownTimes, skipNext, skipPrevious } from "../../ui/player/controls.js";
+import { endedNext, giveUpAfterErrors, holdsForInterruption, resumeAction, shownTimes, skipNext, skipPrevious } from "../../ui/player/controls.js";
 import { playable } from "../../ui/player/playable.js";
 import {
   clearUpcoming,
@@ -61,6 +61,8 @@ let restoreDone = false;
 let playIntended = false;
 /** An interruption (a preview) is holding the song being opened: it opens, but does not start until given back. */
 let holdOpening = false;
+/** Whether the song being opened has its ticket (its src set): before that the element still holds the previous song. */
+let ticketArrived = false;
 const listeners: Array<(view: PlayerView) => void> = [];
 
 function el(): HTMLAudioElement {
@@ -166,6 +168,7 @@ async function loadCurrent(startAt: number, play: boolean): Promise<void> {
   pendingStart = startAt;
   playIntended = play;
   holdOpening = false;
+  ticketArrived = false;
   format = undefined;
   error = undefined;
   setSession();
@@ -175,6 +178,7 @@ async function loadCurrent(startAt: number, play: boolean): Promise<void> {
     if (token !== loadToken) return;
     format = ticket.format.label;
     a.src = ticket.url;
+    ticketArrived = true;
     a.addEventListener(
       "loadedmetadata",
       () => {
@@ -331,10 +335,11 @@ export function pauseForInterruption(): () => void {
   return () => {
     if (resumed) return;
     resumed = true;
-    if (token !== loadToken || !wasPlaying) return;
+    const action = resumeAction(wasPlaying, token === loadToken, ticketArrived);
+    if (action === "none") return;
     holdOpening = false;
-    // Still waiting for the ticket: the load plays by itself now. Otherwise play from here.
-    if (a.getAttribute("src") !== null) void a.play().catch(() => undefined);
+    // "let-load-play": the load is still waiting for its ticket and plays by itself now.
+    if (action === "play") void a.play().catch(() => undefined);
   };
 }
 
