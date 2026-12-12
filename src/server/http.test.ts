@@ -9,6 +9,10 @@ describe("contentTypeFor", () => {
     expect(contentTypeFor("/styles.css")).toMatch(/text\/css/);
   });
 
+  it("serves Compare's analysis worker as a script", () => {
+    expect(contentTypeFor("/analysis-worker.js")).toMatch(/javascript/);
+  });
+
   it("serves the self-hosted fonts as woff2", () => {
     expect(contentTypeFor("/fonts/archivo-latin-wdth.woff2")).toBe("font/woff2");
     expect(contentTypeFor("/fonts/archivo-latin-ext-wdth.woff2")).toBe("font/woff2");

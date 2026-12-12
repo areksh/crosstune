@@ -4591,3 +4591,344 @@ button.song-btn.song-btn-note {
 .pb-compare {
   white-space: nowrap;
 }
+
+/* ---- Compare songs (src/web/views/compare-songs.ts) ---------------------- */
+
+/* Nearly the whole window: a head and the listening controls stay put while
+   the songs, the average spectrum, Difference and ABX scroll beneath them. */
+.dialog.compare-dialog {
+  width: calc(100vw - 48px);
+  max-width: 1600px;
+  height: calc(100vh - 48px);
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+}
+
+.dialog.compare-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.cs-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 24px 12px;
+}
+
+.cs-head h2 {
+  margin-bottom: 4px;
+}
+
+.cs-head .hint {
+  margin: 0;
+}
+
+.cs-listen {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px 24px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: var(--inset);
+}
+
+.cs-listen input[type="range"] {
+  flex: 1 1 240px;
+  min-width: 160px;
+  accent-color: var(--accent);
+}
+
+.cs-listen .checkbox {
+  min-height: 32px;
+  margin: 0;
+  font-size: 14px;
+}
+
+.cs-time {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cs-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 24px 24px;
+}
+
+.cs-songs {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* One song: its colour (--song, set inline) marks its key, legend and waveform. */
+.cs-song {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-1);
+}
+
+.cs-song.playing {
+  border-color: var(--song);
+}
+
+.cs-song-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.cs-key {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--song);
+  color: var(--on-accent);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.cs-song-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 220px;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.cs-song-title,
+.cs-song-text .hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cs-song .cs-claim {
+  margin: 6px 0 0 40px;
+  font-size: 13px;
+}
+
+.cs-song .cs-identical {
+  display: inline-block;
+  margin: 8px 0 0 40px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--ok-tint);
+  color: var(--ok);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cs-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 0 0 40px;
+}
+
+.cs-progress {
+  width: min(320px, 50%);
+  accent-color: var(--accent);
+}
+
+.cs-song .error {
+  margin: 10px 0 0 40px;
+}
+
+.cs-song .cs-verdicts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 0 40px;
+  padding: 0;
+  list-style: none;
+}
+
+.cs-verdicts li {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--notice-bg);
+  border: 1px solid var(--notice-line);
+  color: var(--notice-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cs-verdicts.quiet li {
+  background: var(--surface-2);
+  border-color: transparent;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.cs-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+@media (max-width: 900px) {
+  .cs-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.cs-visuals {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cs-spectrogram {
+  display: block;
+  width: 100%;
+  height: 240px;
+  border-radius: var(--radius-s);
+  background: var(--inset);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.cs-waveform {
+  display: block;
+  width: 100%;
+  height: 56px;
+  border-radius: var(--radius-s);
+  background: var(--inset);
+}
+
+.cs-chart-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.cs-chart-foot .hint {
+  font-size: 13px;
+}
+
+.cs-figures {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  align-content: start;
+  margin: 0;
+  font-size: 13px;
+}
+
+.cs-figures dt {
+  color: var(--muted);
+}
+
+.cs-figures dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.cs-song .cs-timing {
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+
+.cs-panel {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-1);
+}
+
+.cs-panel h3 {
+  margin-bottom: 8px;
+  font-size: 17px;
+}
+
+.cs-panel > .hint {
+  margin: 0 0 10px;
+}
+
+.cs-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  gap: 0 16px;
+}
+
+.cs-average {
+  display: block;
+  width: 100%;
+  height: 220px;
+  border-radius: var(--radius-s);
+  background: var(--inset);
+}
+
+.cs-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.cs-legend-item::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 3px;
+  margin-right: 6px;
+  vertical-align: middle;
+  border-radius: 2px;
+  background: var(--song);
+}
+
+.cs-pick {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cs-pick select {
+  flex: 1 1 140px;
+  min-width: 0;
+  min-height: 36px;
+}
+
+.cs-panel .cs-result {
+  margin: 10px 0 0;
+  font-size: 14px;
+}
+
+.cs-panel .cs-result:empty {
+  display: none;
+}
+
+.cs-diff-view {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.cs-abx-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}

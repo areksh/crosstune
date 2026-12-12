@@ -3065,6 +3065,80 @@
         <button id="pb-queue" class="secondary small" type="button" aria-expanded="false" aria-controls="player-queue">Queue</button>
       </div>
     </footer>
+    <!-- Compare songs (src/web/views/compare-songs.ts): 2 to 6 Qobuz songs, downloaded and analysed in the page. -->
+    <dialog id="compare-songs" class="dialog compare-dialog" aria-labelledby="cs-title">
+      <div class="cs-head">
+        <div class="cs-head-text">
+          <h2 id="cs-title">Compare songs</h2>
+          <p id="cs-status" class="hint" aria-live="polite"></p>
+        </div>
+        <button id="cs-close" class="secondary small" type="button">Close</button>
+      </div>
+      <div class="cs-listen" role="group" aria-label="Listening">
+        <button id="cs-stop" class="secondary small" type="button" disabled>Stop</button>
+        <input id="cs-seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="Position" />
+        <span id="cs-time" class="cs-time">0:00</span>
+        <label class="checkbox"><input id="cs-level" type="checkbox" checked /> Level match</label>
+        <label class="checkbox"><input id="cs-log" type="checkbox" /> Log frequency</label>
+        <span class="hint">Keys 1-6 switch songs at the same point in the music.</span>
+      </div>
+      <div class="cs-scroll">
+        <div id="cs-songs" class="cs-songs"></div>
+        <section class="cs-panel" aria-labelledby="cs-avg-title">
+          <h3 id="cs-avg-title">Average spectrum</h3>
+          <canvas id="cs-average" class="cs-average" aria-label="Average spectrum of every song"></canvas>
+          <div id="cs-legend" class="cs-legend"></div>
+        </section>
+        <div class="cs-panels">
+          <section class="cs-panel" aria-labelledby="cs-diff-title">
+            <h3 id="cs-diff-title">Difference</h3>
+            <p class="hint">
+              Lines two songs up in time, brings them to the same loudness and subtracts one from
+              the other: what remains is what differs. Compared at the playback rate
+              (<span id="cs-rate">?</span>).
+            </p>
+            <div class="cs-pick">
+              <select id="cs-diff-a" aria-label="Song to subtract from"></select>
+              <span aria-hidden="true">&minus;</span>
+              <select id="cs-diff-b" aria-label="Song to subtract"></select>
+              <button id="cs-diff-run" class="small" type="button" disabled>Subtract</button>
+            </div>
+            <p id="cs-diff-result" class="cs-result" aria-live="polite"></p>
+            <div id="cs-diff-view" class="cs-diff-view" hidden>
+              <canvas id="cs-diff-canvas" class="cs-spectrogram" aria-label="Spectrogram of the difference"></canvas>
+              <div class="cs-chart-foot">
+                <span id="cs-diff-caption" class="hint"></span>
+                <button id="cs-diff-play" class="secondary small" type="button">Play the difference</button>
+              </div>
+            </div>
+          </section>
+          <section class="cs-panel" aria-labelledby="cs-abx-title">
+            <h3 id="cs-abx-title">ABX</h3>
+            <p class="hint">
+              Choose two songs. In each of 16 trials X is one of them at random: listen to A, B
+              and X, then say which X is.
+            </p>
+            <div class="cs-pick">
+              <select id="cs-abx-a" aria-label="Song A"></select>
+              <span>and</span>
+              <select id="cs-abx-b" aria-label="Song B"></select>
+              <button id="cs-abx-start" class="small" type="button" disabled>Start 16 trials</button>
+            </div>
+            <div id="cs-abx-run" class="cs-abx-run" hidden>
+              <p id="cs-abx-trial" class="cs-result"></p>
+              <div class="cs-abx-buttons">
+                <button id="cs-abx-play-a" class="secondary small" type="button">Play A</button>
+                <button id="cs-abx-play-b" class="secondary small" type="button">Play B</button>
+                <button id="cs-abx-play-x" class="secondary small" type="button">Play X</button>
+                <button id="cs-abx-is-a" class="small" type="button">X is A</button>
+                <button id="cs-abx-is-b" class="small" type="button">X is B</button>
+              </div>
+            </div>
+            <p id="cs-abx-result" class="cs-result" aria-live="polite"></p>
+          </section>
+        </div>
+      </div>
+    </dialog>
     <script type="module" src="main.js"></script>
   </body>
 </html>

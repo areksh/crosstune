@@ -40,6 +40,8 @@ const STATIC_FILES: Record<string, string> = {
   "/": "text/html; charset=utf-8",
   "/index.html": "text/html; charset=utf-8",
   "/main.js": "text/javascript; charset=utf-8",
+  // Compare's measurements (src/web/analysis-worker.ts).
+  "/analysis-worker.js": "text/javascript; charset=utf-8",
   "/styles.css": "text/css; charset=utf-8",
   // Archivo, self-hosted so the page makes no third-party requests.
   "/fonts/archivo-latin-wdth.woff2": "font/woff2",

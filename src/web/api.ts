@@ -231,3 +231,37 @@ export function playerConfig(): Promise<PlayerConfig> {
 export function playerTicket(trackId: TrackId, best?: boolean): Promise<PlayerTicket> {
   return api<PlayerTicket>("POST", "/api/player/ticket", { trackId, ...(best === true && { best: true }) }, "qobuz");
 }
+
+/**
+ * A ticket's whole song, for Compare: `onProgress` gets the bytes so far and
+ * the total (0 when the server did not say). Into one buffer of the announced
+ * size when there is one, so the song is not held twice while it arrives.
+ */
+export async function fetchAudio(
+  url: string,
+  onProgress: (received: number, total: number) => void,
+  signal: AbortSignal,
+): Promise<Uint8Array> {
+  const response = await fetch(url, { headers: baseHeaders("qobuz"), signal });
+  if (!response.ok || response.body === null) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error(`The song could not be downloaded (HTTP ${response.status})`);
+  }
+  const total = Number(response.headers.get("Content-Length") ?? 0) || 0;
+  const reader = response.body.getReader();
+  let whole = new Uint8Array(total);
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (received + value.length > whole.length) {
+      const grown = new Uint8Array(Math.max(whole.length * 2, received + value.length));
+      grown.set(whole.subarray(0, received));
+      whole = grown;
+    }
+    whole.set(value, received);
+    received += value.length;
+    onProgress(received, total);
+  }
+  return received === whole.length ? whole : whole.slice(0, received);
+}
