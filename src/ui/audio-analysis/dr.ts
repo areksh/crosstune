@@ -2,7 +2,8 @@
  * Dynamic range, as the DR meter reports it: per channel, 3 s blocks with the
  * block RMS (times sqrt 2) and the block peak; DR is the second-highest peak
  * over the RMS of the loudest 20 % of blocks, in dB, averaged over channels and
- * rounded. Silence scores 0.
+ * rounded. Silence scores 0. A constant (DC or tiny) signal has peak equal to
+ * its RMS, so with the sqrt 2 factor it scores -3, not 0.
  */
 export function drScore(channels: Float32Array[], sampleRate: number): number {
   const size = Math.max(1, Math.round(sampleRate * 3));

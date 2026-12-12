@@ -24,7 +24,7 @@ describe("kWeighting", () => {
 });
 
 describe("loudness", () => {
-  for (const rate of [48000, 44100]) {
+  for (const rate of [48000, 44100, 192000]) {
     it(`reads -23 and -33 LUFS for stereo 1 kHz sines at ${rate} Hz`, () => {
       for (const level of [-23, -33]) {
         const s = sine(1000, rate, 20, dbfs(level));
@@ -42,6 +42,29 @@ describe("loudness", () => {
     const sampleDb = 20 * Math.log10(sample);
     const { truePeakDb } = loudness([s], 48000);
     expect(Math.abs(truePeakDb - (sampleDb + 3.01))).toBeLessThan(0.2);
+  });
+
+  it("still finds a late peak after a loud early transient (skip path)", () => {
+    const s = new Float32Array(48000 * 2);
+    s[100] = 0.9;
+    for (let i = 20000; i < s.length; i++) s[i] = 0.05 * Math.sin(i * 0.3);
+    // an inter-sample peak straddling a 16-sample block edge: two equal samples
+    s[60000] = 0.5;
+    s[60001] = 0.5;
+    const early = loudness([s.slice(0, 20000)], 48000).truePeakDb;
+    expect(early).toBeGreaterThanOrEqual(20 * Math.log10(0.9) - 1e-6);
+    const late = new Float32Array(48000);
+    late[500] = 0.2;
+    late[16 * 40 - 1] = 0.5;
+    late[16 * 40] = 0.5;
+    const tp = loudness([late], 48000).truePeakDb;
+    expect(tp).toBeGreaterThan(20 * Math.log10(0.5) + 0.5); // above the sample peak
+    expect(tp).toBeLessThan(20 * Math.log10(0.5) + 3.5);
+    // the loud transient comes first, quieter material after, peak still found
+    const mixed = new Float32Array(48000);
+    mixed[10] = 0.9;
+    mixed[40000] = 0.95;
+    expect(loudness([mixed], 48000).truePeakDb).toBeGreaterThanOrEqual(20 * Math.log10(0.95) - 1e-6);
   });
 
   it("measures a 10 LU range for 10 s at -20 dBFS then 10 s at -30 dBFS", () => {

@@ -139,27 +139,51 @@ const GAIN_BOUND = Math.max(...PHASES.map((h) => h.reduce((s, v) => s + Math.abs
 
 function truePeak(channels: Float32Array[]): number {
   let best = 0;
-  const block = 256;
+  const block = 8; // not narrower than the 5 + 6 sample reach of the taps allows for
+  const h1 = PHASES[0]!, h2 = PHASES[1]!, h3 = PHASES[2]!;
+  const kernel = new Float64Array(36);
+  kernel.set(h1, 0);
+  kernel.set(h2, 12);
+  kernel.set(h3, 24);
   for (const ch of channels) {
     const n = ch.length;
-    for (let start = 0; start < n; start += block) {
-      const end = Math.min(n, start + block);
-      let local = 0;
-      for (let i = Math.max(0, start - 5); i < Math.min(n, end + 6); i++) {
+    const blocks = Math.ceil(n / block);
+    const bm = new Float64Array(blocks);
+    for (let b = 0; b < blocks; b++) {
+      let m = 0;
+      for (let i = b * block, end = Math.min(n, i + block); i < end; i++) {
         const a = Math.abs(ch[i]!);
-        if (a > local) local = a;
+        if (a > m) m = a;
       }
+      bm[b] = m;
+      if (m > best) best = m;
+    }
+    for (let b = 0; b < blocks; b++) {
+      const local = Math.max(bm[b]!, bm[b - 1] ?? 0, bm[b + 1] ?? 0);
       if (local * GAIN_BOUND <= best) continue;
-      for (let i = start; i < end; i++) {
-        const a = Math.abs(ch[i]!);
-        if (a > best) best = a;
-        for (const h of PHASES) {
-          let acc = 0;
-          for (let j = 0; j < 12; j++) {
-            const k = i - 5 + j;
-            if (k >= 0 && k < n) acc += ch[k]! * h[j]!;
+      for (let i = b * block, end = Math.min(n, i + block); i < end; i++) {
+        if (i >= 5 && i + 6 < n) {
+          const o = i - 5;
+          // Phase 3 mirrors phase 1 and phase 2 is symmetric, so 18 products serve all three.
+          let a1 = 0, a2 = 0, a3 = 0;
+          for (let j = 0; j < 6; j++) {
+            const x = ch[o + j]!;
+            const y = ch[o + 11 - j]!;
+            a1 += x * h1[j]! + y * h1[11 - j]!;
+            a3 += y * h1[j]! + x * h1[11 - j]!;
+            a2 += (x + y) * h2[j]!;
           }
-          if (Math.abs(acc) > best) best = Math.abs(acc);
+          const m = Math.max(Math.abs(a1), Math.abs(a2), Math.abs(a3));
+          if (m > best) best = m;
+        } else {
+          for (let p = 0; p < 3; p++) {
+            let acc = 0;
+            for (let j = 0; j < 12; j++) {
+              const k = i - 5 + j;
+              if (k >= 0 && k < n) acc += ch[k]! * kernel[p * 12 + j]!;
+            }
+            if (Math.abs(acc) > best) best = Math.abs(acc);
+          }
         }
       }
     }
