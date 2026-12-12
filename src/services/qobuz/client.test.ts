@@ -1621,20 +1621,44 @@ describe("QobuzClient audio calls", () => {
     expect(req.headers.get("X-User-Auth-Token")).toBe("tok-session");
   });
 
-  it("maps 404 to an unavailable api-response, 429 to rate-limited, 401 to authentication", async () => {
-    for (const [status, kind, text] of [
-      [404, "api-response", "unavailable"],
-      [429, "rate-limited", ""],
-      [401, "authentication", ""],
-    ] as const) {
-      const { client } = await audioClient((r) =>
-        sessionResponse(r) ??
-        (r.url.pathname.endsWith("/track/getFileUrl") ? new Response("{}", { status }) : undefined),
+  it("maps 404 to an unavailable not-found, 429 to rate-limited, 401 to authentication, others to api-response", async () => {
+    for (const path of ["/track/getFileUrl", "/file/url"]) {
+      for (const [status, kind, text] of [
+        [404, "not-found", "unavailable"],
+        [429, "rate-limited", ""],
+        [401, "authentication", ""],
+        [500, "api-response", "HTTP 500"],
+        [403, "api-response", "HTTP 403"],
+      ] as const) {
+        const { client } = await audioClient((r) =>
+          sessionResponse(r) ?? (r.url.pathname.endsWith(path) ? new Response("{}", { status }) : undefined),
+        );
+        const call = path === "/file/url" ? client.cmafFileUrl(1, 6, "sid") : client.getFileUrl(1, 6);
+        const error = await call.catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(QobuzError);
+        expect((error as QobuzError).kind).toBe(kind);
+        expect((error as QobuzError).message).toContain(text);
+      }
+    }
+  });
+
+  it("does not take a 404 from session/start for an unavailable song", async () => {
+    const { client } = await audioClient((r) =>
+      sessionResponse(r) ?? (r.url.pathname.endsWith("/session/start") ? new Response("{}", { status: 404 }) : undefined),
+    );
+    const error = await client.startCmafSession().catch((e: unknown) => e);
+    expect((error as QobuzError).kind).toBe("api-response");
+  });
+
+  it("answers a 400 from either file call at once, without the backoff", async () => {
+    for (const path of ["/track/getFileUrl", "/file/url"]) {
+      const { client, recorded } = await audioClient((r) =>
+        sessionResponse(r) ?? (r.url.pathname.endsWith(path) ? new Response("{}", { status: 400 }) : undefined),
       );
-      const error = await client.getFileUrl(1, 6).catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(QobuzError);
-      expect((error as QobuzError).kind).toBe(kind);
-      expect((error as QobuzError).message).toContain(text);
+      const call = path === "/file/url" ? client.cmafFileUrl(1, 6, "sid") : client.getFileUrl(1, 6);
+      const error = await call.catch((e: unknown) => e);
+      expect((error as QobuzError).kind).toBe("api-response");
+      expect(recorded.filter((r) => r.url.pathname.endsWith(path))).toHaveLength(1);
     }
   });
 

@@ -78,8 +78,11 @@ export type PlaybackErrorKind = "sample-only" | "unavailable" | "failed";
 
 /**
  * Why a song cannot be played: Qobuz offers only its 30-second sample, no
- * format of it plays, or a call failed (Qobuz unreachable, an answer that
- * could not be read, a segment that did not decrypt to its length).
+ * format of it plays (every format answered a 404, or was restricted), or a
+ * call failed (Qobuz unreachable or refusing, an answer that could not be
+ * read, a segment that did not decrypt to its length). A sign-in Qobuz no
+ * longer accepts is not one of these: its `QobuzError` ("authentication")
+ * is thrown as it is.
  */
 export class PlaybackError extends Error {
   readonly kind: PlaybackErrorKind;
@@ -120,8 +123,6 @@ interface LegacyState {
   opened: OpenedAudio;
   openedAt: number;
   url: string;
-  /** Opened because the older path was forced, not because CMAF failed. */
-  forced?: boolean;
   refreshing?: Promise<void>;
 }
 
@@ -140,6 +141,24 @@ function unplayable(file: { restrictions: readonly string[] }): boolean {
   return file.restrictions.some((code) => UNPLAYABLE_RESTRICTIONS.has(code));
 }
 
+/** Where an opened song is remembered: the two routes' files of one format are not the same bytes. */
+function slot(key: string, path: "cmaf" | "legacy"): string {
+  return `${key}/${path}`;
+}
+
+function isAuthentication(error: unknown): boolean {
+  return error instanceof QobuzError && error.kind === "authentication";
+}
+
+/** Qobuz's 404 for one song: the only answer that says a format is unavailable. */
+function isUnavailable(error: unknown): boolean {
+  return error instanceof QobuzError && error.kind === "not-found";
+}
+
+function differentFile(): PlaybackError {
+  return new PlaybackError("failed", "Qobuz no longer serves this song as it did");
+}
+
 function isExpiredAddress(status: number): boolean {
   return status === 403 || status === 410;
 }
@@ -150,6 +169,18 @@ async function discard(response: Response): Promise<void> {
 
 async function bytesOf(response: Response): Promise<Uint8Array> {
   return new Uint8Array(await response.arrayBuffer());
+}
+
+/**
+ * Whether a stream-URL answer is bytes `start..end` of a file of `size` bytes:
+ * a 206 naming exactly that range and total, or a 200 (the whole file) when
+ * the chunk is the whole file.
+ */
+function answersPart(response: Response, length: number, start: number, end: number, size: number): boolean {
+  if (length !== end - start + 1) return false;
+  if (response.status === 200) return start === 0 && length === size;
+  const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec((response.headers.get("Content-Range") ?? "").trim());
+  return range !== null && Number(range[1]) === start && Number(range[2]) === end && Number(range[3]) === size;
 }
 
 function cdnFailure(status: number): PlaybackError {
@@ -183,6 +214,8 @@ export class QobuzAudio {
   readonly #fetching = new Map<string, Promise<Uint8Array>>();
   #session: Session | undefined;
   #starting: Promise<Session> | undefined;
+  /** Closed (signed out, or replaced): nothing is opened, remembered or cached any more. */
+  #closed = false;
 
   constructor(options: { client: AudioClient; cache: ByteCache; now?: () => number; segmentsAtOnce?: number }) {
     this.#client = options.client;
@@ -196,32 +229,34 @@ export class QobuzAudio {
    * else by the stream URL. A format answered as a sample or restricted is
    * passed over (a CMAF sample without asking the stream URL). Rejects with a
    * {@link PlaybackError}: "failed" when a call failed, else "sample-only" when
-   * some format was offered as a sample, else "unavailable". With `legacyOnly`
-   * CMAF is never tried and a remembered CMAF song is not reused; without it, a
-   * remembered song that was forced to the stream URL is not reused.
+   * some format was offered as a sample, else "unavailable"; or with the
+   * `QobuzError` itself when Qobuz no longer accepts the sign-in. With
+   * `legacyOnly` CMAF is never tried; only a song remembered by the same route
+   * choice (CMAF, or the stream URL with `legacyOnly`) is reused.
    */
   async open(trackId: number, highest: PlayerQuality, options: { legacyOnly?: boolean } = {}): Promise<OpenedAudio> {
+    this.#refuseClosed();
     const legacyOnly = options.legacyOnly === true;
     this.#forgetOld();
     let sample = false;
     let failure: unknown;
     for (const formatId of stepDown(highest)) {
-      const known = this.#opened.get(`${trackId}:${formatId}`);
-      if (known && (legacyOnly ? known.path === "legacy" : !(known.path === "legacy" && known.forced))) return { ...known.opened };
+      const known = this.#opened.get(slot(`${trackId}:${formatId}`, legacyOnly ? "legacy" : "cmaf"));
+      if (known) return { ...known.opened };
       let result: OpenState | Miss;
       try {
         result = await this.#openFormat(trackId, formatId, legacyOnly);
       } catch (error) {
-        // An answer Qobuz gave (a 404 among them) says the format is unavailable; anything else failed.
-        if (!(error instanceof QobuzError && error.kind === "api-response")) failure ??= error;
+        if (isAuthentication(error)) throw error;
+        // Only a 404 says the format is unavailable; anything else failed.
+        if (!isUnavailable(error)) failure ??= error;
         continue;
       }
       if (typeof result === "string") {
         sample ||= result === "sample";
         continue;
       }
-      if (legacyOnly && result.path === "legacy") result.forced = true;
-      this.#opened.set(result.opened.key, result);
+      this.#remember(result);
       return { ...result.opened };
     }
     if (failure !== undefined) {
@@ -231,6 +266,39 @@ export class QobuzAudio {
       throw new PlaybackError("sample-only", "Qobuz only offers a sample of this song");
     }
     throw new PlaybackError("unavailable", "Qobuz cannot play this song");
+  }
+
+  /**
+   * Make sure `opened` can still be read as the same file: the remembered
+   * state, or the song opened again by the same route in the same format.
+   * Never steps down. Rejects with a "failed" {@link PlaybackError} when it
+   * cannot be opened again or Qobuz now serves another file (another format,
+   * another size); or with the `QobuzError` when the sign-in is refused.
+   */
+  async reopen(opened: OpenedAudio): Promise<OpenedAudio> {
+    return { ...(await this.#stateFor(opened)).opened };
+  }
+
+  /**
+   * Let go of everything: the remembered songs (their addresses and keys), the
+   * session and the cached audio. A load still under way is not cached, and
+   * this object opens nothing more. Called when Qobuz is signed out or
+   * signed in again.
+   */
+  close(): void {
+    this.#closed = true;
+    this.#opened.clear();
+    this.#fetching.clear();
+    this.#session = undefined;
+    this.#cache.clear();
+  }
+
+  #refuseClosed(): void {
+    if (this.#closed) throw new PlaybackError("failed", "Qobuz was signed out");
+  }
+
+  #remember(state: OpenState): void {
+    if (!this.#closed) this.#opened.set(slot(state.opened.key, state.path), state);
   }
 
   /** The bytes `start..endInclusive` of an opened song, in order. */
@@ -266,29 +334,38 @@ export class QobuzAudio {
     }
   }
 
-  /** CMAF, and the stream URL when CMAF fails (only the stream URL when `legacyOnly`); a miss passes the format over. */
+  /**
+   * CMAF, and the stream URL when CMAF fails (only the stream URL when
+   * `legacyOnly`); a miss passes the format over. When CMAF failed for any
+   * reason but a 404, the stream URL's 404 does not make the format
+   * unavailable: CMAF's failure is thrown instead.
+   */
   async #openFormat(trackId: number, formatId: number, legacyOnly: boolean): Promise<OpenState | Miss> {
     if (legacyOnly) return this.#openLegacy(trackId, formatId);
+    let cmafError: unknown;
     try {
       return await this.#openCmaf(trackId, formatId);
-    } catch {
-      return this.#openLegacy(trackId, formatId);
+    } catch (error) {
+      if (isAuthentication(error)) throw error;
+      cmafError = error;
+    }
+    try {
+      return await this.#openLegacy(trackId, formatId);
+    } catch (error) {
+      if (isUnavailable(error) && !isUnavailable(cmafError)) throw cmafError;
+      throw error;
     }
   }
 
   /**
    * The opened song's state, opened again by the same route once it is
-   * forgotten, or when the key is now remembered by the other route (whose
-   * file is not the same bytes).
+   * forgotten. The answer must be the same format and size, or it is another
+   * file and the read fails.
    */
   async #stateFor(opened: OpenedAudio): Promise<OpenState> {
-    const known = this.#opened.get(opened.key);
-    if (
-      known &&
-      known.path === opened.path &&
-      known.opened.size === opened.size &&
-      this.#now() - known.openedAt < REMEMBER_SECONDS
-    ) {
+    this.#refuseClosed();
+    const known = this.#opened.get(slot(opened.key, opened.path));
+    if (known && known.opened.size === opened.size && this.#now() - known.openedAt < REMEMBER_SECONDS) {
       return known;
     }
     let result: OpenState | Miss;
@@ -297,13 +374,13 @@ export class QobuzAudio {
         ? await this.#openCmaf(opened.trackId, opened.formatId)
         : await this.#openLegacy(opened.trackId, opened.formatId);
     } catch (error) {
+      if (isAuthentication(error)) throw error;
       throw new PlaybackError("failed", "Qobuz could not open this song again", { cause: error });
     }
     if (typeof result === "string" || result.opened.key !== opened.key || result.opened.size !== opened.size) {
-      throw new PlaybackError("failed", "Qobuz no longer serves this song as it did");
+      throw differentFile();
     }
-    if (known?.path === "legacy" && known.forced && result.path === "legacy") result.forced = true;
-    this.#opened.set(result.opened.key, result);
+    this.#remember(result);
     return result;
   }
 
@@ -319,7 +396,7 @@ export class QobuzAudio {
           expiresAt: started.expiresAt,
           sessionKey: deriveSessionKey(this.#client.cmafSeed, started.infos),
         };
-        this.#session = session;
+        if (!this.#closed) this.#session = session;
         return session;
       } finally {
         this.#starting = undefined;
@@ -328,10 +405,23 @@ export class QobuzAudio {
     return this.#starting;
   }
 
-  /** The segment URL template and content key of one format, or why it is passed over. */
+  /**
+   * The segment URL template and content key of one format, or why it is
+   * passed over. A session Qobuz refuses (any answer but a 404, a 429 or a
+   * 401) is dropped, so the next call starts a fresh one rather than waiting
+   * for its expiry.
+   */
   async #cmafFile(trackId: number, formatId: number) {
     const session = await this.#ensureSession();
-    const file = await this.#client.cmafFileUrl(trackId, formatId, session.sessionId);
+    let file;
+    try {
+      file = await this.#client.cmafFileUrl(trackId, formatId, session.sessionId);
+    } catch (error) {
+      if (error instanceof QobuzError && error.kind === "api-response" && this.#session === session) {
+        this.#session = undefined;
+      }
+      throw error;
+    }
     if (file.sample) return "sample" as const;
     if (unplayable(file)) return "restricted" as const;
     return { file, contentKey: unwrapContentKey(session.sessionKey, file.key) };
@@ -413,7 +503,8 @@ export class QobuzAudio {
     if (under) return under;
     const loading = load()
       .then((bytes) => {
-        this.#cache.set(key, bytes);
+        // Closed meanwhile (a sign-out): the bytes go to this reader only.
+        if (!this.#closed) this.#cache.set(key, bytes);
         return bytes;
       })
       .finally(() => this.#fetching.delete(key));
@@ -460,7 +551,7 @@ export class QobuzAudio {
         undefined,
         async () => {
           const found = await this.#cmafFile(state.opened.trackId, state.opened.formatId);
-          if (typeof found === "string") throw new PlaybackError("failed", "Qobuz no longer serves this format");
+          if (typeof found === "string" || found.file.formatId !== state.opened.formatId) throw differentFile();
           state.urlTemplate = found.file.urlTemplate;
           state.contentKey = found.contentKey;
         },
@@ -480,18 +571,22 @@ export class QobuzAudio {
     });
   }
 
-  /** Chunk `c` of the stream URL's file: the aligned 1 MiB at `c * CHUNK_BYTES`. */
+  /**
+   * Chunk `c` of the stream URL's file: the aligned 1 MiB at `c * CHUNK_BYTES`.
+   * A renewed address must be the same format, neither a sample nor
+   * restricted; every answer must be this part of a file of the opened size.
+   */
   #chunk(state: LegacyState, c: number): Promise<Uint8Array> {
     return this.#cached(`${state.opened.key}@${c}`, async () => {
       const start = c * CHUNK_BYTES;
       const end = Math.min(state.opened.size, start + CHUNK_BYTES) - 1;
       const response = await this.#fetchFresh(state, () => state.url, { start, end }, async () => {
         const file = await this.#client.getFileUrl(state.opened.trackId, state.opened.formatId);
+        if (file.sample || unplayable(file) || file.formatId !== state.opened.formatId) throw differentFile();
         state.url = file.url;
       });
       const bytes = await bytesOf(response);
-      // A 200 is the whole file: right only when this chunk is the whole file.
-      if (bytes.byteLength !== end - start + 1 || (response.status === 200 && start !== 0)) {
+      if (!answersPart(response, bytes.byteLength, start, end, state.opened.size)) {
         throw new PlaybackError("failed", "The Qobuz audio server answered a different part of the file");
       }
       return bytes;

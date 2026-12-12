@@ -9,6 +9,12 @@ export class ByteCache {
     return this.total;
   }
 
+  /** Let go of everything held. */
+  clear(): void {
+    this.entries.clear();
+    this.total = 0;
+  }
+
   get(key: string): Uint8Array | undefined {
     const bytes = this.entries.get(key);
     if (!bytes) return undefined;

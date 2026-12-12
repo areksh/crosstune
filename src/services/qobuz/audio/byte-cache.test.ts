@@ -15,6 +15,16 @@ describe("ByteCache", () => {
     expect(c.get("c")).toBeDefined();
     expect(c.size).toBe(80);
   });
+  it("clears everything it holds", () => {
+    const c = new ByteCache(() => 100);
+    c.set("a", bytes(40));
+    c.set("b", bytes(30));
+    c.clear();
+    expect(c.size).toBe(0);
+    expect(c.get("a")).toBeUndefined();
+    c.set("c", bytes(90));
+    expect(c.size).toBe(90);
+  });
   it("does not keep an entry larger than the cap", () => {
     const c = new ByteCache(() => 100);
     c.set("a", bytes(40));

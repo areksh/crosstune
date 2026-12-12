@@ -67,7 +67,6 @@ const RELEASES_PAGE_SIZE = 100;
 /** The default cap on an artist's releases fetched (newest first). */
 const DEFAULT_MAX_RELEASES = 500;
 
-/** Split an array into consecutive slices of at most `size` items (size >= 1). */
 const CMAF_PROFILE = "qbz-1";
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -108,6 +107,7 @@ function audioFacts(
   return facts;
 }
 
+/** Split an array into consecutive slices of at most `size` items (size >= 1). */
 function chunk<T>(items: readonly T[], size: number): T[][] {
   const chunks: T[][] = [];
   for (let i = 0; i < items.length; i += size) {
@@ -1143,6 +1143,8 @@ export class QobuzClient {
         request_sig: signGetFileUrl(trackId, formatId, timestamp, this.#requireSecret()),
       },
       headers: this.#userHeaders(),
+      // A broken signature must fail now, not after 15 s of backoff while a song waits.
+      retryOn400: false,
     });
     this.#ensureAudioOk(response, "track/getFileUrl");
     const body = asRecord(await response.json());
@@ -1168,7 +1170,7 @@ export class QobuzClient {
       },
       body: form.toString(),
     });
-    this.#ensureAudioOk(response, "session/start");
+    this.#ensureAudioOk(response, "session/start", false);
     const body = asRecord(await response.json());
     const expiresAt = body["expires_at"];
     if (typeof expiresAt !== "number") {
@@ -1197,6 +1199,7 @@ export class QobuzClient {
       },
       headers: { ...this.#userHeaders(), "X-Session-Id": sessionId },
       judgesSecret: false,
+      retryOn400: false,
     });
     this.#ensureAudioOk(response, "file/url");
     const body = asRecord(await response.json());
@@ -1250,10 +1253,14 @@ export class QobuzClient {
     };
   }
 
-  /** {@link #ensureOk}, with a 404 meaning the song is unavailable and a 429 meaning slow down. */
-  #ensureAudioOk(response: Response, what: string): void {
-    if (response.status === 404) {
-      throw new QobuzError("api-response", `Qobuz says this song is unavailable (${what} failed with HTTP 404)`);
+  /**
+   * {@link #ensureOk}, with a 429 meaning slow down and, for a call about one
+   * song (`songLevel`), a 404 meaning the song is unavailable (kind
+   * `not-found`): the only answer that says so. Any other refusal is a failure.
+   */
+  #ensureAudioOk(response: Response, what: string, songLevel = true): void {
+    if (songLevel && response.status === 404) {
+      throw new QobuzError("not-found", `Qobuz says this song is unavailable (${what} failed with HTTP 404)`);
     }
     if (response.status === 429) {
       throw new QobuzError("rate-limited", "Qobuz is getting too many requests; try again later");

@@ -29,6 +29,7 @@ import type {
   UserId,
 } from "../model.js";
 import { CAN, type Account, type Capabilities, type MusicService, type PlaylistChanges, type PlaylistOptions } from "../service.js";
+import type { AudioClient } from "./audio/qobuz-audio.js";
 import type { QobuzClient } from "./client.js";
 import type * as Native from "./models.js";
 import type { Release as NativeRelease } from "./releases.js";
@@ -116,11 +117,20 @@ export class QobuzService implements MusicService {
   }
 
   /**
-   * The Qobuz client itself, for the player glue only (which builds its
-   * `QobuzAudio` over it); everything else goes through the service's methods.
+   * The client's playback calls only, for the player glue (which builds its
+   * `QobuzAudio` over them): nothing that writes to the account.
    */
-  audioClient(): QobuzClient {
-    return this.#client;
+  audioClient(): AudioClient {
+    const client = this.#client;
+    return {
+      getFileUrl: (trackId, formatId) => client.getFileUrl(trackId, formatId),
+      startCmafSession: () => client.startCmafSession(),
+      cmafFileUrl: (trackId, formatId, sessionId) => client.cmafFileUrl(trackId, formatId, sessionId),
+      fetchCdn: (url, range) => client.fetchCdn(url, range),
+      get cmafSeed() {
+        return client.cmafSeed;
+      },
+    };
   }
 
   account(): Account | undefined {

@@ -133,9 +133,27 @@ describe("QobuzService", () => {
     expect(adapter({ session: undefined }).account()).toBeUndefined();
   });
 
-  it("hands the player glue its client", () => {
-    const client = { session: undefined };
-    expect(new QobuzService(client as never).audioClient()).toBe(client);
+  it("hands the player glue the client's playback calls only", async () => {
+    const client = {
+      session: undefined,
+      cmafSeed: "seed-1",
+      getFileUrl: vi.fn(async () => "file"),
+      startCmafSession: vi.fn(async () => "session"),
+      cmafFileUrl: vi.fn(async () => "cmaf"),
+      fetchCdn: vi.fn(async () => "cdn"),
+      addTracksToPlaylist: vi.fn(),
+    };
+    const audio = new QobuzService(client as never).audioClient();
+    expect(Object.keys(audio).sort()).toEqual(["cmafFileUrl", "cmafSeed", "fetchCdn", "getFileUrl", "startCmafSession"]);
+    expect(await audio.getFileUrl(1, 6)).toBe("file");
+    expect(client.getFileUrl).toHaveBeenCalledWith(1, 6);
+    expect(await audio.startCmafSession()).toBe("session");
+    expect(await audio.cmafFileUrl(1, 6, "s")).toBe("cmaf");
+    expect(client.cmafFileUrl).toHaveBeenCalledWith(1, 6, "s");
+    expect(await audio.fetchCdn("u", { start: 0, end: 1 })).toBe("cdn");
+    expect(client.fetchCdn).toHaveBeenCalledWith("u", { start: 0, end: 1 });
+    client.cmafSeed = "seed-2";
+    expect(audio.cmafSeed).toBe("seed-2");
   });
 });
 

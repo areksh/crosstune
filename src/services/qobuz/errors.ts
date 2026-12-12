@@ -16,7 +16,9 @@ export type QobuzErrorKind =
   | "ineligible-user"
   | "network"
   | "rate-limited"
-  | "api-response";
+  | "api-response"
+  /** Only from the playback calls: a 404 for one song, which Qobuz cannot play. */
+  | "not-found";
 
 /**
  * An error originating from the Qobuz integration.

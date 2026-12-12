@@ -47,8 +47,10 @@ interface FakeOptions {
 }
 
 function notFound(what: string): QobuzError {
-  return new QobuzError("api-response", `Qobuz says this song is unavailable (${what} failed with HTTP 404)`);
+  return new QobuzError("not-found", `Qobuz says this song is unavailable (${what} failed with HTTP 404)`);
 }
+
+const RESTRICTED = { restrictions: ["FormatRestrictedByFormatAvailability"] };
 
 /** A fake client serving one CMAF song and one legacy file, counting calls. */
 function fakeClient(options: FakeOptions = {}) {
@@ -129,10 +131,10 @@ function fakeClient(options: FakeOptions = {}) {
   return { client: client satisfies AudioClient, clock, expireAll };
 }
 
-function audioOver(fake: ReturnType<typeof fakeClient>, segmentsAtOnce?: number): QobuzAudio {
+function audioOver(fake: ReturnType<typeof fakeClient>, segmentsAtOnce?: number, cache = new ByteCache(() => 64 * 2 ** 20)): QobuzAudio {
   return new QobuzAudio({
     client: fake.client,
-    cache: new ByteCache(() => 64 * 2 ** 20),
+    cache,
     now: () => fake.clock.now,
     ...(segmentsAtOnce !== undefined && { segmentsAtOnce }),
   });
@@ -282,16 +284,60 @@ describe("QobuzAudio.open", () => {
     expect(fake.client.cmafFileUrl).toHaveBeenCalledTimes(1);
   });
 
-  it("reuses a stream-URL song that is legacy only because CMAF failed", async () => {
+  it("tries CMAF again for a later open of a song that fell back to the stream URL", async () => {
+    const fake = fakeClient({ legacy: { 27: {} } });
+    fake.client.cmafFileUrl.mockRejectedValueOnce(new QobuzError("network", "Qobuz could not be reached"));
+    const audio = audioOver(fake);
+    expect((await audio.open(TRACK, "24/192")).path).toBe("legacy");
+    expect((await audio.open(TRACK, "24/192")).path).toBe("cmaf");
+    expect(fake.client.getFileUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it("is failed, not unavailable, when CMAF could not be reached and the stream URL answered 404", async () => {
     const offline = () => {
       throw new QobuzError("network", "Qobuz could not be reached");
     };
-    const fake = fakeClient({ cmaf: { 27: offline, 7: offline, 6: offline }, legacy: { 27: {}, 7: {}, 6: {} } });
+    const fake = fakeClient({ cmaf: { 27: offline, 7: offline, 6: offline, 5: offline }, legacy: {} });
+    const error = await rejection(audioOver(fake).open(TRACK, "24/192"));
+    expect(error.kind).toBe("failed");
+  });
+
+  it("is failed, not unavailable, when Qobuz answers anything but a 404", async () => {
+    const refused = () => {
+      throw new QobuzError("api-response", "file/url failed with HTTP 500");
+    };
+    const fake = fakeClient({ cmaf: { 27: refused, 7: refused, 6: refused, 5: refused } });
+    fake.client.getFileUrl.mockRejectedValue(new QobuzError("api-response", "track/getFileUrl failed with HTTP 400"));
+    expect((await rejection(audioOver(fake).open(TRACK, "24/192"))).kind).toBe("failed");
+  });
+
+  it("throws a refused sign-in as it is, without stepping down", async () => {
+    const fake = fakeClient({ legacy: {} });
+    const expired = new QobuzError("authentication", "Qobuz did not accept the sign-in");
+    fake.client.cmafFileUrl.mockRejectedValue(expired);
+    await expect(audioOver(fake).open(TRACK, "24/192")).rejects.toBe(expired);
+    expect(fake.client.cmafFileUrl).toHaveBeenCalledTimes(1);
+    expect(fake.client.getFileUrl).not.toHaveBeenCalled();
+  });
+
+  it("drops a session Qobuz refuses before it expires, so the next song starts a fresh one", async () => {
+    const fake = fakeClient({ legacy: { 27: {} } });
     const audio = audioOver(fake);
-    const first = await audio.open(TRACK, "24/192");
-    expect(first.path).toBe("legacy");
-    expect(await audio.open(TRACK, "24/192")).toEqual(first);
-    expect(fake.client.getFileUrl).toHaveBeenCalledTimes(1);
+    await audio.open(TRACK, "24/192");
+    fake.client.cmafFileUrl.mockRejectedValueOnce(new QobuzError("api-response", "file/url failed with HTTP 400"));
+    expect((await audio.open(456, "24/192")).path).toBe("legacy");
+    await audio.open(789, "24/192");
+    expect(fake.client.startCmafSession).toHaveBeenCalledTimes(2);
+    expect(fake.client.cmafFileUrl).toHaveBeenLastCalledWith(789, 27, "s2");
+  });
+
+  it("keeps the session when a song is only unavailable (404)", async () => {
+    const fake = fakeClient({ cmaf: { 27: {}, 7: {} }, legacy: {} });
+    const audio = audioOver(fake);
+    await audio.open(TRACK, "24/192");
+    await audio.open(456, "16/44.1").catch(() => undefined);
+    await audio.open(789, "24/192");
+    expect(fake.client.startCmafSession).toHaveBeenCalledTimes(1);
   });
 
   it("renews a session with under 60 s left before the next file call", async () => {
@@ -321,6 +367,99 @@ describe("QobuzAudio.open", () => {
     expect(a.path).toBe("cmaf");
     expect(b.path).toBe("cmaf");
     expect(fake.client.startCmafSession).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("QobuzAudio.reopen", () => {
+  it("never asks again for the formats above the one delivered", async () => {
+    const fake = fakeClient({ cmaf: { 27: RESTRICTED, 7: RESTRICTED, 6: {} } });
+    const audio = audioOver(fake);
+    const opened = await audio.open(TRACK, "24/192");
+    expect(opened.formatId).toBe(6);
+    const asked = () => fake.client.cmafFileUrl.mock.calls.map((c) => c[1]);
+    expect(asked()).toEqual([27, 7, 6]);
+    for (let i = 0; i < 3; i++) {
+      expect(await audio.reopen(opened)).toEqual(opened);
+      await readAll(audio, opened, HEADER.length + i * 100, HEADER.length + i * 100 + 50);
+    }
+    fake.clock.now += 601;
+    expect(await audio.reopen(opened)).toEqual(opened);
+    await readAll(audio, opened, 0, 9);
+    expect(asked()).toEqual([27, 7, 6, 6]);
+    expect(fake.client.getFileUrl).not.toHaveBeenCalled();
+  });
+
+  it("fails rather than serve another file: another size, or only the other route", async () => {
+    const options: FakeOptions = { legacy: { 27: {} } };
+    const fake = fakeClient(options);
+    const audio = audioOver(fake);
+    const opened = await audio.open(TRACK, "24/192");
+    fake.clock.now += 601;
+    options.initLengths = [700, 500, 900, 301];
+    expect((await rejection(audio.reopen(opened))).kind).toBe("failed");
+    options.initLengths = undefined;
+    fake.client.cmafFileUrl.mockRejectedValueOnce(new QobuzError("network", "Qobuz could not be reached"));
+    expect((await rejection(audio.reopen(opened))).kind).toBe("failed");
+    expect(fake.client.getFileUrl).not.toHaveBeenCalled();
+    expect(await audio.reopen(opened)).toEqual(opened);
+  });
+
+  it("fails when the same format comes back as another", async () => {
+    const fake = fakeClient({ cmaf: {}, legacy: { 27: {} } });
+    const audio = audioOver(fake);
+    const opened = await audio.open(TRACK, "24/192");
+    fake.clock.now += 601;
+    fake.client.getFileUrl.mockResolvedValueOnce({
+      url: "https://cdn.test/legacy/123/7?v=9", formatId: 7, mimeType: "audio/flac", sample: false, restrictions: [],
+    });
+    expect((await rejection(audio.reopen(opened))).kind).toBe("failed");
+  });
+
+  it("throws a refused sign-in as it is", async () => {
+    const fake = fakeClient();
+    const audio = audioOver(fake);
+    const opened = await audio.open(TRACK, "24/192");
+    fake.clock.now += 601;
+    const expired = new QobuzError("authentication", "Qobuz did not accept the sign-in");
+    fake.client.cmafFileUrl.mockRejectedValueOnce(expired);
+    await expect(audio.reopen(opened)).rejects.toBe(expired);
+  });
+});
+
+describe("QobuzAudio.close", () => {
+  it("lets go of the cache and opens nothing more", async () => {
+    const fake = fakeClient();
+    const cache = new ByteCache(() => 64 * 2 ** 20);
+    const audio = audioOver(fake, undefined, cache);
+    const opened = await audio.open(TRACK, "24/192");
+    await readAll(audio, opened, 0, opened.size - 1);
+    expect(cache.size).toBeGreaterThan(0);
+    audio.close();
+    expect(cache.size).toBe(0);
+    expect((await rejection(audio.open(TRACK, "24/192"))).kind).toBe("failed");
+    expect((await rejection(audio.reopen(opened))).kind).toBe("failed");
+  });
+
+  it("does not cache a load still under way when it closes", async () => {
+    const fake = fakeClient();
+    const cache = new ByteCache(() => 64 * 2 ** 20);
+    const audio = audioOver(fake, undefined, cache);
+    const opened = await audio.open(TRACK, "24/192");
+    const real = fake.client.fetchCdn.getMockImplementation()!;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fake.client.fetchCdn.mockImplementation(async (url, range) => {
+      await held;
+      return real(url, range);
+    });
+    const reading = readAll(audio, opened, HEADER.length, HEADER.length + 10);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    audio.close();
+    release();
+    expect((await reading).length).toBe(11);
+    expect(cache.size).toBe(0);
   });
 });
 
@@ -407,6 +546,16 @@ describe("QobuzAudio.read (CMAF)", () => {
     expect(fake.client.cmafFileUrl).toHaveBeenCalledTimes(2);
   });
 
+  it("refuses a renewed segment address of another format", async () => {
+    const fake = fakeClient();
+    const audio = audioOver(fake);
+    const opened = await audio.open(TRACK, "24/192");
+    fake.expireAll();
+    const real = fake.client.cmafFileUrl.getMockImplementation()!;
+    fake.client.cmafFileUrl.mockImplementationOnce(async (trackId, _formatId, sessionId) => real(trackId, 7, sessionId));
+    expect((await rejection(readAll(audio, opened, HEADER.length, HEADER.length + 10))).kind).toBe("failed");
+  });
+
   it("fails a segment whose decrypted length is not the table's", async () => {
     const fake = fakeClient({ initLengths: [700, 501, 900, 300] });
     const audio = audioOver(fake);
@@ -469,6 +618,42 @@ describe("QobuzAudio.read (stream URL)", () => {
     const part = await readAll(audio, opened, 10, 2 ** 20 + 10);
     expect(part.equals(LEGACY_FILE.subarray(10, 2 ** 20 + 11))).toBe(true);
     expect(fake.client.getFileUrl).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses a renewed address that is a sample, restricted or another format", async () => {
+    for (const renewal of [{ sample: true }, RESTRICTED, { formatId: 7 }]) {
+      const fake = legacyOnly();
+      const audio = audioOver(fake);
+      const opened = await audio.open(TRACK, "24/192");
+      fake.expireAll();
+      fake.client.getFileUrl.mockResolvedValueOnce({
+        url: "https://cdn.test/legacy/123/27?v=sample", formatId: 27, mimeType: "audio/flac", sample: false, restrictions: [], ...renewal,
+      });
+      const error = await rejection(readAll(audio, opened, 0, 10));
+      expect(error.kind).toBe("failed");
+      expect(fake.client.getFileUrl).toHaveBeenCalledTimes(2);
+      expect(fake.client.fetchCdn).not.toHaveBeenCalledWith("https://cdn.test/legacy/123/27?v=sample", expect.anything());
+    }
+  });
+
+  it("refuses a chunk of a file of another size", async () => {
+    const fake = legacyOnly();
+    const audio = audioOver(fake);
+    const opened = await audio.open(TRACK, "24/192");
+    fake.client.fetchCdn.mockImplementation(async (_url, range) =>
+      response(LEGACY_FILE.subarray(range!.start, range!.end + 1), 206, {
+        "Content-Range": `bytes ${range!.start}-${range!.end}/${LEGACY_FILE.length + 18}`,
+      }),
+    );
+    expect((await rejection(readAll(audio, opened, 0, 10))).kind).toBe("failed");
+  });
+
+  it("refuses a 200 that is not the whole file of the opened size", async () => {
+    const fake = legacyOnly();
+    const audio = audioOver(fake);
+    const opened = await audio.open(TRACK, "24/192");
+    fake.client.fetchCdn.mockImplementation(async () => response(LEGACY_FILE.subarray(0, 2 ** 20)));
+    expect((await rejection(readAll(audio, opened, 0, 10))).kind).toBe("failed");
   });
 
   it("fails when the fresh URL answers 403 too", async () => {
