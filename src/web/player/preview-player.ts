@@ -40,8 +40,8 @@ export interface PreviewHost {
   playlistId: string;
   /** The playlist is the user's own. */
   canRemove: boolean;
-  /** The entry is in the draft now. */
-  has(entryId: EntryId): boolean;
+  /** The entry is in the draft now, and is still this song. */
+  has(entryId: EntryId, trackId: string): boolean;
   remove(entryId: EntryId): void;
   highlight(entryId: EntryId | undefined): void;
 }
@@ -85,13 +85,13 @@ function hostOf(item: PreviewItem): PreviewHost | undefined {
 function skip(item: PreviewItem): boolean {
   if (failed.has(item)) return true;
   const h = hostOf(item);
-  return h !== undefined && item.entryId !== undefined && !h.has(item.entryId);
+  return h !== undefined && item.entryId !== undefined && !h.has(item.entryId, item.track.id);
 }
 
 /** Keep and Remove: only for a row of the user's own playlist, open now, still in its draft. */
 function canDecide(item: PreviewItem): boolean {
   const h = hostOf(item);
-  return h !== undefined && h.canRemove && item.entryId !== undefined && h.has(item.entryId);
+  return h !== undefined && h.canRemove && item.entryId !== undefined && h.has(item.entryId, item.track.id);
 }
 
 function currentItem(): PreviewItem | undefined {

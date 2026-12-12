@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Preview a playlist, and Play and Shuffle on a playlist.** A preview can now
+  be several snippets spread through a song (new *Player* preferences: snippets
+  per song, 1 by default, and how far apart they start, 30 s; a snippet can be
+  as short as 1 s). A playlist's page has **Play** and **Shuffle**, which play
+  the songs shown in the player, and **Preview all**, which previews them one
+  after another; **Preview selected** in the selection bar does the same for
+  the songs selected. While songs are previewed a small preview bar sits above
+  the player with previous, pause, stop and next, and, on your own playlists,
+  **Keep** (go on to the next song) and **Remove** (take the song out of the
+  unsaved draft, then go on); the song being previewed is marked in the list.
+  The player is paused for the whole run and comes back after it.
 - **Playback and Compare songs (Qobuz).** A player bar in the web UI plays Qobuz
   songs with a queue (reorder, remove, clear), shuffle, repeat one or all, an
   artist shuffle (one artist's songs, then the next), media keys and the system's

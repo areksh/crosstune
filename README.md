@@ -1769,7 +1769,20 @@ audio through their official APIs, so their songs have no Play button.
   at its place.
 - **Preview** (the note button beside Play) plays a short stretch with a fade in
   and out, 10 seconds from 0:30 by default, from 0 for a song shorter than
-  that. The player is paused meanwhile and comes back after.
+  that. With *Preview snippets per song* above 1 it plays several snippets
+  spread through the song instead (3 snippets of 10 seconds every 30 seconds:
+  0:30, 1:00 and 1:30); a snippet that would run past the end is left out. The
+  player is paused meanwhile and comes back after.
+- **A playlist's page** has **Play** (the songs shown, in order, shuffle off),
+  **Shuffle** (shuffle on, from a random song) and **Preview all** (each song
+  shown previewed in turn); the selection bar has **Preview selected**. While
+  songs are previewed, a small bar above the player shows which song and
+  snippet is playing, with previous song, pause, stop and next song. On your
+  own playlists it also has **Keep**, which goes on to the next song, and
+  **Remove**, which takes the song out of the playlist's draft and goes on:
+  nothing changes on Qobuz until you save, and undo puts it back. The song
+  being previewed is marked in the list. Stop, or the end of the list, gives
+  the player back as it was.
 - **Quality.** Play and Preview ask for the best format up to the *Highest
   quality* preference and step down until one plays. Compare always uses the best
   Qobuz has.

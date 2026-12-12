@@ -78,6 +78,8 @@ import { actionButton, actionLink, renderPlaylistHeader } from "../playlist-page
 import { openCompare } from "./compare-songs.js";
 import { playable } from "../../ui/player/playable.js";
 import { MAX_COMPARE } from "../../ui/player/compare-tray.js";
+import { onChange as onPlayerChange, playerAvailable, playList, setShuffle, view } from "../player/engine.js";
+import { setPreviewHost, startPreviewRun, type PreviewHost } from "../player/preview-player.js";
 import { routeHash } from "../../ui/routes.js";
 import { toolLabel, type SourceTool } from "../../ui/tools.js";
 import { createLink, knownLinks, LINKS_CHANGED } from "./links.js";
@@ -179,6 +181,7 @@ function confirmLeaving(): Promise<boolean> {
 /** Forget the open playlist (and any draft). */
 export function closeEditor(): void {
   editor = undefined;
+  setPreviewHost(undefined);
   request += 1;
   el("pl-songs").textContent = "";
 }
@@ -266,6 +269,84 @@ function show(opened: Opened, draft?: Draft): void {
   renderHead();
   renderMenus();
   render();
+  setPreviewHost(previewHost());
+}
+
+// ---- Playing and previewing ----------------------------------------------------
+
+/** The row whose song the preview bar is on, if it is in this playlist. */
+let previewing: EntryId | undefined;
+
+/** The open playlist, for the preview bar: its Remove takes a song out of the draft. */
+function previewHost(): PreviewHost {
+  const { playlist } = current();
+  return {
+    playlistId: playlist.id,
+    canRemove: playlist.owned,
+    // The same song at the same entry: an entry id read again after a Save could name another song.
+    has: (entryId, trackId) =>
+      editor?.playlist.id === playlist.id && editor.edits.now.order.includes(entryId) && editor.entries.get(entryId)?.id === trackId,
+    remove: (entryId) => {
+      const entry = editor?.entries.get(entryId);
+      if (editor === undefined || entry === undefined) return;
+      edit(takeOut(editor.edits.now, [entryId]), `Removed ${titleOf(entry)} from the draft.`);
+    },
+    highlight: (entryId) => {
+      if (editor === undefined) return;
+      if (previewing !== undefined) editor.rows.get(previewing)?.classList.remove("previewing");
+      previewing = entryId;
+      const row = entryId === undefined ? undefined : editor.rows.get(entryId);
+      row?.classList.add("previewing");
+      row?.scrollIntoView({ block: "nearest" });
+    },
+  };
+}
+
+/** The songs shown that play here (the search applied), in the draft's order. */
+function shownPlayable(): Entry[] {
+  const { entries } = current();
+  return shownIds()
+    .map((id) => entries.get(id))
+    .filter((entry): entry is Entry => entry !== undefined && playable(entry));
+}
+
+function previewEntries(list: Entry[]): void {
+  const { playlist } = current();
+  void startPreviewRun(list.map((entry) => ({ track: entry, playlistId: playlist.id, entryId: entry.playlistTrackId })));
+}
+
+/** Play the songs shown in the main player: in order from the first, or shuffled from a random one. */
+function playShown(shuffled: boolean): void {
+  const list = shownPlayable();
+  if (list.length === 0) return;
+  if (!shuffled) {
+    setShuffle("off");
+    playList(list, 0);
+    return;
+  }
+  // Artist shuffle is a shuffle too: kept when it is on.
+  if (view().state.shuffle === "off") setShuffle("songs");
+  playList(list, Math.floor(Math.random() * list.length));
+}
+
+/** Play, Shuffle and Preview all need a song that plays here; Preview selected a selected one. */
+function renderPlayButtons(): void {
+  const none = !playerAvailable()
+    ? "Playback is not available"
+    : shownPlayable().length === 0
+      ? "No song shown here can play"
+      : undefined;
+  for (const id of ["pl-play", "pl-shuffle", "pl-preview-all"]) {
+    const node = document.getElementById(id) as HTMLButtonElement | null;
+    if (node === null) continue;
+    node.disabled = none !== undefined;
+    node.title = none ?? "";
+  }
+  const selectedNode = document.getElementById("pl-preview-selected") as HTMLButtonElement | null;
+  if (selectedNode !== null) {
+    selectedNode.disabled = !playerAvailable() || selectedPlayable().length === 0;
+    selectedNode.title = selectedNode.disabled ? "Select a song that can play here" : "";
+  }
 }
 
 // ---- The draft --------------------------------------------------------------
@@ -501,6 +582,7 @@ function createRow(entry: Entry): HTMLElement {
       entry,
       // The playlist as it is ordered now.
       kept,
+      { playlistId: current().playlist.id, entryId: entry.playlistTrackId },
     ),
   );
 
@@ -546,6 +628,7 @@ function renderSelection(): void {
     row.classList.toggle("selected", on);
     row.setAttribute("aria-selected", String(on));
     row.classList.toggle("focused", id === state.focused);
+    row.classList.toggle("previewing", id === previewing);
   }
   const list = el("pl-songs");
   if (state.focused === undefined) {
@@ -565,6 +648,7 @@ function renderSelection(): void {
       (hidden > 0 ? ` (${hidden} hidden by the search)` : "");
   }
   renderCompareButton();
+  renderPlayButtons();
   renderBar();
 }
 
@@ -835,7 +919,9 @@ function renderMenus(): void {
   }
   const compare = button("Compare selected", compareSelected);
   compare.id = "pl-compare-selected";
-  actions.push(compare, button("Clear", () => selectOnly([])));
+  const previewSelected = button("Preview selected", () => previewEntries(selectedPlayable()));
+  previewSelected.id = "pl-preview-selected";
+  actions.push(previewSelected, compare, button("Clear", () => selectOnly([])));
   el("pl-selection-actions").replaceChildren(...actions);
 
   renderSelectMenu();
@@ -1428,7 +1514,15 @@ function renderActions(): void {
   const { id, owned } = current().playlist;
   // Links: leaving with a draft is asked about by guardUnsavedPlaylist, as for any address.
   const tool = (name: SourceTool): HTMLAnchorElement => actionLink(toolLabel(name), routeHash({ kind: "playlist", id, tool: name }));
+  const playButton = (text: string, buttonId: string, act: () => void): HTMLButtonElement => {
+    const node = actionButton(text, act);
+    node.id = buttonId;
+    return node;
+  };
   el("pl-actions").replaceChildren(
+    playButton("Play", "pl-play", () => playShown(false)),
+    playButton("Shuffle", "pl-shuffle", () => playShown(true)),
+    playButton("Preview all", "pl-preview-all", () => previewEntries(shownPlayable())),
     tool("repeats"),
     tool("upgrade"),
     actionButton("Copy to...", () => void copyToService()),
@@ -1719,6 +1813,13 @@ async function offerRebase(outcome: Extract<SaveOutcome, { status: "changed" }>,
 
 /** Wire up the editor. Call once on load. */
 export function initPlaylistEditor(): void {
+  // The player starts after the page: Play, Shuffle and the previews wait for it.
+  let couldPlay = playerAvailable();
+  onPlayerChange(() => {
+    if (couldPlay === playerAvailable()) return;
+    couldPlay = playerAvailable();
+    if (editor !== undefined) renderPlayButtons();
+  });
   window.addEventListener(LINKS_CHANGED, () => {
     if (editor !== undefined) {
       renderHead();
