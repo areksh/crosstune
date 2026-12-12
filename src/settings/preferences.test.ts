@@ -22,7 +22,15 @@ describe("preferences", () => {
       schedule: { jobAt: "06:00", jobWeekday: 1, digestWeekday: 1, digestHour: 8, remindDays: 7, failuresBeforeNotice: 3, signInWarnDays: 14 },
       kept: { snapshotAllDays: 7, snapshotDailyDays: 60, snapshotWeeklyDays: 365, runLogDays: 90 },
       advanced: { upgradeCeiling: "24/192", lengthSlackSeconds: 5, readsAtOnce: 5 },
-      player: { highestQuality: "24/192", previewStartSeconds: 30, previewLengthSeconds: 10, memoryCacheMb: 1024, legacyStream: false },
+      player: {
+        highestQuality: "24/192",
+        previewStartSeconds: 30,
+        previewLengthSeconds: 10,
+        previewCount: 1,
+        previewEverySeconds: 30,
+        memoryCacheMb: 1024,
+        legacyStream: false,
+      },
     });
     for (const g of PREFERENCE_GROUPS) {
       expect(Object.keys(PREFERENCE_LABELS[g])).toEqual(Object.keys(D[g]));
@@ -62,7 +70,12 @@ describe("preferences", () => {
     expect(toStoredPreferences(changed)).toEqual({ player: { highestQuality: "16/44.1", memoryCacheMb: 512 } });
     expect(resetPreferences(changed, "player")).toEqual(D);
     expect(() => applyPreferencesChange(D, { player: { highestQuality: "flac" } })).toThrow("Highest quality: one of mp3, 16/44.1, 24/96, 24/192");
-    expect(() => applyPreferencesChange(D, { player: { previewLengthSeconds: 2 } })).toThrow("Preview length (seconds)");
+    expect(applyPreferencesChange(D, { player: { previewLengthSeconds: 2 } }).player.previewLengthSeconds).toBe(2);
+    expect(() => applyPreferencesChange(D, { player: { previewLengthSeconds: 0 } })).toThrow("Preview snippet length (seconds)");
+    expect(() => applyPreferencesChange(D, { player: { previewCount: 21 } })).toThrow("Preview snippets per song");
+    expect(() => applyPreferencesChange(D, { player: { previewEverySeconds: 0 } })).toThrow("Preview snippets every (seconds)");
+    // Spacing below the length is accepted: the snippets then play back to back.
+    expect(applyPreferencesChange(D, { player: { previewEverySeconds: 5 } }).player.previewEverySeconds).toBe(5);
     expect(() => applyPreferencesChange(D, { player: { memoryCacheMb: 64 } })).toThrow("Memory for audio (MB)");
     expect(() => applyPreferencesChange(D, { player: { legacyStream: "yes" } })).toThrow("Use the older stream path");
     const forced = applyPreferencesChange(D, { player: { legacyStream: true } });

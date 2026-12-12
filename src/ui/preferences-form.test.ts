@@ -20,8 +20,8 @@ describe("preferences-form", () => {
 
   it("builds the player change, the quality as chosen and the seconds as numbers", () => {
     expect(AREAS.find((a) => a.group === "player")?.fields[0]).toEqual({ name: "highestQuality", kind: "quality" });
-    expect(changeFromForm("player", { highestQuality: "24/96", previewStartSeconds: "20", previewLengthSeconds: "x", memoryCacheMb: "512", legacyStream: true })).toEqual({
-      player: { highestQuality: "24/96", previewStartSeconds: 20, previewLengthSeconds: "x", memoryCacheMb: 512, legacyStream: true },
+    expect(changeFromForm("player", { highestQuality: "24/96", previewStartSeconds: "20", previewLengthSeconds: "x", previewCount: "3", previewEverySeconds: "20", memoryCacheMb: "512", legacyStream: true })).toEqual({
+      player: { highestQuality: "24/96", previewStartSeconds: 20, previewLengthSeconds: "x", previewCount: 3, previewEverySeconds: 20, memoryCacheMb: 512, legacyStream: true },
     });
   });
 

@@ -1776,7 +1776,8 @@ audio through their official APIs, so their songs have no Play button.
 - **A song Qobuz only offers as a 30-second sample** (some accounts do not have
   the rights to the whole song) is not played: you are told so instead.
 - Settings: the *Player* group of [Preferences](#preferences) (highest quality,
-  where a preview starts and how long it is, how much memory audio may use,
+  how many snippets a preview plays, where the first starts, how long each is
+  and how far apart, how much memory audio may use,
   and *Use the older stream path*: skips Qobuz's newer encrypted-segment
   delivery (CMAF) and plays every song by the plain stream URL; use it when
   playback through the newer path fails; seeking may be slower. It applies to
@@ -1867,8 +1868,10 @@ command line always wins over a preference.
 | | `advanced length-slack-seconds` | 5 | 0 to 30; two copies are the same recording if their lengths differ by no more |
 | | `advanced reads-at-once` | 5 | 1 to 10; the tools' reads from the services that run together |
 | `player`, *Player* | `player highest-quality` | `24/192` | `mp3`, `16/44.1`, `24/96` or `24/192`; the best format Play and Preview ask for |
-| | `player preview-start-seconds` | 30 | 0 to 600; where a preview starts |
-| | `player preview-length-seconds` | 10 | 3 to 60 |
+| | `player preview-start-seconds` | 30 | 0 to 600; where a preview's first snippet starts |
+| | `player preview-length-seconds` | 10 | 1 to 60; how long each snippet is |
+| | `player preview-count` | 1 | 1 to 20; snippets per song |
+| | `player preview-every-seconds` | 30 | 1 to 600; from one snippet's start to the next (below the length, they play back to back) |
 | | `player memory-cache-mb` | 1024 | 128 to 8192; memory for audio already fetched |
 | | `player legacy-stream` | off | `on` or `off`; *Use the older stream path*: every song by the plain stream URL, never the newer encrypted segments (CMAF), from the next song played |
 

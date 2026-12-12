@@ -18,7 +18,7 @@ export interface Preferences {
   };
   kept: { snapshotAllDays: number; snapshotDailyDays: number; snapshotWeeklyDays: number; runLogDays: number };
   advanced: { upgradeCeiling: "16/44.1" | "24/48" | "24/96" | "24/192"; lengthSlackSeconds: number; readsAtOnce: number };
-  player: { highestQuality: "mp3" | "16/44.1" | "24/96" | "24/192"; previewStartSeconds: number; previewLengthSeconds: number; memoryCacheMb: number; legacyStream: boolean };
+  player: { highestQuality: "mp3" | "16/44.1" | "24/96" | "24/192"; previewStartSeconds: number; previewLengthSeconds: number; previewCount: number; previewEverySeconds: number; memoryCacheMb: number; legacyStream: boolean };
 }
 
 export const PREFERENCE_DEFAULTS: Preferences = {
@@ -26,7 +26,7 @@ export const PREFERENCE_DEFAULTS: Preferences = {
   schedule: { jobAt: "06:00", jobWeekday: 1, digestWeekday: 1, digestHour: 8, remindDays: 7, failuresBeforeNotice: 3, signInWarnDays: 14 },
   kept: { snapshotAllDays: 7, snapshotDailyDays: 60, snapshotWeeklyDays: 365, runLogDays: 90 },
   advanced: { upgradeCeiling: "24/192", lengthSlackSeconds: 5, readsAtOnce: 5 },
-  player: { highestQuality: "24/192", previewStartSeconds: 30, previewLengthSeconds: 10, memoryCacheMb: 1024, legacyStream: false },
+  player: { highestQuality: "24/192", previewStartSeconds: 30, previewLengthSeconds: 10, previewCount: 1, previewEverySeconds: 30, memoryCacheMb: 1024, legacyStream: false },
 };
 
 export const PREFERENCE_GROUPS = ["ui", "schedule", "kept", "advanced", "player"] as const;
@@ -53,7 +53,9 @@ export const PREFERENCE_LABELS: { [G in PreferenceGroup]: Record<keyof Preferenc
   player: {
     highestQuality: "Highest quality",
     previewStartSeconds: "Preview starts at (seconds)",
-    previewLengthSeconds: "Preview length (seconds)",
+    previewLengthSeconds: "Preview snippet length (seconds)",
+    previewCount: "Preview snippets per song",
+    previewEverySeconds: "Preview snippets every (seconds)",
     memoryCacheMb: "Memory for audio (MB)",
     legacyStream: "Use the older stream path",
   },
@@ -116,7 +118,9 @@ const RULES: { [G in PreferenceGroup]: Record<keyof Preferences[G], Rule> } = {
       expects: `one of ${PLAYER_QUALITY_CHOICES.join(", ")}`,
     },
     previewStartSeconds: { valid: wholeIn(0, 600), expects: "whole seconds from 0 to 600" },
-    previewLengthSeconds: { valid: wholeIn(3, 60), expects: "whole seconds from 3 to 60" },
+    previewLengthSeconds: { valid: wholeIn(1, 60), expects: "whole seconds from 1 to 60" },
+    previewCount: { valid: wholeIn(1, 20), expects: "a whole number from 1 to 20" },
+    previewEverySeconds: { valid: wholeIn(1, 600), expects: "whole seconds from 1 to 600" },
     memoryCacheMb: { valid: wholeIn(128, 8192), expects: "whole megabytes from 128 to 8192" },
     legacyStream: { valid: (v) => typeof v === "boolean", expects: "on or off" },
   },

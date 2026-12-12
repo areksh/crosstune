@@ -26,6 +26,8 @@ export async function playerRoutes(req: ApiRequest, deps: PlayerDeps, preference
         available: deps.audio() !== undefined,
         previewStartSeconds: preferences.player.previewStartSeconds,
         previewLengthSeconds: preferences.player.previewLengthSeconds,
+        previewCount: preferences.player.previewCount,
+        previewEverySeconds: preferences.player.previewEverySeconds,
       },
     };
   }

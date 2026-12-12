@@ -79,6 +79,8 @@ export const AREAS: readonly Area[] = [
       { name: "highestQuality", kind: "quality" },
       { name: "previewStartSeconds", kind: "number" },
       { name: "previewLengthSeconds", kind: "number" },
+      { name: "previewCount", kind: "number" },
+      { name: "previewEverySeconds", kind: "number" },
       { name: "memoryCacheMb", kind: "number" },
       { name: "legacyStream", kind: "bool" },
     ],

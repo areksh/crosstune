@@ -209,6 +209,8 @@ export interface PlayerConfig {
   available: boolean;
   previewStartSeconds: number;
   previewLengthSeconds: number;
+  previewCount: number;
+  previewEverySeconds: number;
 }
 
 export interface PlayerTicket {

@@ -20,7 +20,7 @@ function setup(open: () => Promise<unknown> = async () => OPENED, connected = tr
 
 describe("playerRoutes", () => {
   it("says whether Qobuz can play and how a preview is cut", async () => {
-    expect((await setup().call("GET", "config"))?.body).toEqual({ available: true, previewStartSeconds: 30, previewLengthSeconds: 10 });
+    expect((await setup().call("GET", "config"))?.body).toEqual({ available: true, previewStartSeconds: 30, previewLengthSeconds: 10, previewCount: 1, previewEverySeconds: 30 });
     expect((await setup(undefined, false).call("GET", "config"))?.body).toMatchObject({ available: false });
   });
 
