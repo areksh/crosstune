@@ -9,7 +9,7 @@ import { playerConfig, playerTicket, type Track } from "../api.js";
 import { previewGain, previewWindow, type PreviewWindow } from "../../ui/player/preview.js";
 import { playable } from "../../ui/player/playable.js";
 import { MAX_COMPARE } from "../../ui/player/compare-tray.js";
-import { pauseForInterruption, playList, view } from "./engine.js";
+import { onTakeBack, pauseForInterruption, playList, view } from "./engine.js";
 import { addToCompare, inTray, onTrayChange, removeFromCompare } from "./tray.js";
 
 const STEP_MS = 50;
@@ -62,8 +62,12 @@ function silence(): void {
   }
 }
 
-/** Stop a running preview and give the player back (when the user has not replaced it). */
-function endPreview(): void {
+/**
+ * Stop a running preview and let go of its hold on the player: the player is
+ * given back unless something else (Compare) holds it too, which then gives
+ * it back when it closes.
+ */
+export function endPreview(): void {
   silence();
   const resume = resumePlayer;
   resumePlayer = undefined;
@@ -75,6 +79,9 @@ function dropPreview(): void {
   silence();
   resumePlayer = undefined;
 }
+
+// The bar's Play, Next and Previous, Space and the media keys take the player back: the preview stops.
+onTakeBack(dropPreview);
 
 function mainVolume(): number {
   try {

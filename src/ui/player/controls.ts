@@ -35,9 +35,33 @@ export function skipPrevious(state: QueueState, position: number): PreviousResul
   return { restart: false, state: previous(state) };
 }
 
-/** Consecutive songs that failed to open: stop once every song has had its turn. */
-export function giveUpAfterErrors(failures: number, songs: number): boolean {
-  return failures >= Math.max(1, songs);
+/** Consecutive failures after which a failure of Qobuz itself (not of one song) stops the player. */
+export const SERVICE_FAILURES_TO_GIVE_UP = 3;
+
+/**
+ * Whether a failed song stops the player rather than skipping on, after
+ * `failures` in a row (a ticket refused, or a song that would not play once
+ * opened; reset only once a song plays): once every song has had its turn,
+ * or sooner, after {@link SERVICE_FAILURES_TO_GIVE_UP}, when the last
+ * failure was Qobuz's own (see {@link serviceWide}) and would fail any song.
+ */
+export function giveUpAfterErrors(failures: number, songs: number, serviceFailure = false): boolean {
+  const every = Math.max(1, songs);
+  return failures >= (serviceFailure ? Math.min(every, SERVICE_FAILURES_TO_GIVE_UP) : every);
+}
+
+/** A ticket refused for a reason no other song would escape: Qobuz unreachable (502) or not connected (503). */
+export function serviceWide(status: number | undefined): boolean {
+  return status === 502 || status === 503;
+}
+
+/**
+ * Whether the bar shows the player as playing. While a song opens, what it
+ * is meant to do once open (unless an interruption holds it); after, what
+ * the audio element does.
+ */
+export function shownPlaying(s: { opening: boolean; intendsToPlay: boolean; held: boolean; audioPlaying: boolean }): boolean {
+  return s.opening ? s.intendsToPlay && !s.held : s.audioPlaying;
 }
 
 /**

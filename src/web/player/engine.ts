@@ -8,7 +8,19 @@
 
 import { playerConfig, playerTicket, type Track } from "../api.js";
 import { artworkOn } from "../artwork.js";
-import { endedNext, giveUpAfterErrors, holdsForInterruption, resumeAction, shownTimes, skipNext, skipPrevious, spaceToggles } from "../../ui/player/controls.js";
+import {
+  endedNext,
+  giveUpAfterErrors,
+  holdsForInterruption,
+  resumeAction,
+  serviceWide,
+  shownPlaying,
+  shownTimes,
+  skipNext,
+  skipPrevious,
+  spaceToggles,
+} from "../../ui/player/controls.js";
+import { NO_HOLDS, releaseHold, savedPlaying, takeBack, takeHold, type Holds } from "../../ui/player/interruptions.js";
 import { playable } from "../../ui/player/playable.js";
 import {
   clearUpcoming,
@@ -63,7 +75,12 @@ let playIntended = false;
 let holdOpening = false;
 /** Whether the song being opened has its ticket (its src set): before that the element still holds the previous song. */
 let ticketArrived = false;
+/** The interruptions (a preview, Compare) holding the player, and the load the first was taken on. */
+let holds: Holds = NO_HOLDS;
+let heldLoad = 0;
 const listeners: Array<(view: PlayerView) => void> = [];
+/** Told when the user takes the player back from an interruption (the preview stops). */
+const takeBackListeners: Array<() => void> = [];
 
 function el(): HTMLAudioElement {
   if (audio === undefined) throw new Error("the player is not started");
@@ -90,7 +107,12 @@ export function view(): PlayerView {
   );
   const out: PlayerView = {
     state,
-    playing: !a.paused && loaded && pendingStart === undefined,
+    playing: shownPlaying({
+      opening: pendingStart !== undefined,
+      intendsToPlay: playIntended,
+      held: holdOpening,
+      audioPlaying: !a.paused && loaded,
+    }),
     position: times.position,
     duration: times.duration,
     volume: a.volume,
@@ -113,7 +135,8 @@ function save(): void {
       return;
     }
     const v = view();
-    localStorage.setItem(SAVE_KEY, JSON.stringify(toSaved(state, v.position, v.playing || (pendingStart !== undefined && playIntended), Date.now())));
+    const playing = savedPlaying(holds, heldLoad === loadToken, v.playing);
+    localStorage.setItem(SAVE_KEY, JSON.stringify(toSaved(state, v.position, playing, Date.now())));
   } catch {
     // Storage full or refused: the player works, it just does not resume.
   }
@@ -190,25 +213,30 @@ async function loadCurrent(startAt: number, play: boolean): Promise<void> {
       },
       { once: true },
     );
-    if (play && !holdOpening) {
+    // Pressing Play or Pause while it opened changed what it is meant to do.
+    if (playIntended && !holdOpening) {
       await a.play().catch(() => {
         // The browser wants a click first (autoplay rules): paused at the position.
       });
     }
-    failures = 0;
     changed();
   } catch (cause) {
     if (token !== loadToken) return;
-    failed(token, cause instanceof Error ? cause.message : "The song could not be played");
+    const status = (cause as { status?: unknown }).status;
+    failed(token, cause instanceof Error ? cause.message : "The song could not be played", serviceWide(typeof status === "number" ? status : undefined));
   }
 }
 
-/** Show why, and move on after 2 s, unless every song has failed in a row. */
-function failed(token: number, message: string): void {
+/**
+ * Show why, and move on after 2 s, unless too many have failed in a row (the
+ * count is reset only once a song plays): every song, or a few when Qobuz
+ * itself failed.
+ */
+function failed(token: number, message: string, serviceFailure = false): void {
   error = message;
   failures += 1;
   changed();
-  if (giveUpAfterErrors(failures, state.items.length)) {
+  if (giveUpAfterErrors(failures, state.items.length, serviceFailure)) {
     failures = 0;
     return;
   }
@@ -223,14 +251,26 @@ export function playList(tracks: Track[], startIndex: number): void {
   const list = tracks.filter(playable);
   const before = tracks.slice(0, Math.max(0, startIndex)).filter(playable).length;
   if (list.length === 0) return;
+  takePlayerBack();
   failures = 0;
   state = startQueue(list.map(queueItemOf), before, state.shuffle, state.repeat, Math.random);
   void loadCurrent(0, true);
 }
 
+/** Play or pause, as the bar shows it; ends any preview (the user takes the player back). */
 export function toggle(): void {
   if (!available || current(state) === undefined) return;
+  const shown = view().playing;
+  takePlayerBack();
   const a = el();
+  if (pendingStart !== undefined) {
+    // Opening: change what it does once open. Until its ticket is in, the element holds the previous song.
+    playIntended = !shown;
+    if (!playIntended) a.pause();
+    else if (ticketArrived) void a.play().catch(() => undefined);
+    changed();
+    return;
+  }
   if (lazyPosition !== undefined || a.getAttribute("src") === null) {
     void loadCurrent(lazyPosition ?? 0, true);
     return;
@@ -241,6 +281,7 @@ export function toggle(): void {
 
 export function skip(direction: 1 | -1): void {
   if (!available || current(state) === undefined) return;
+  takePlayerBack();
   const a = el();
   if (direction === 1) {
     const moved = skipNext(state, Math.random);
@@ -319,27 +360,50 @@ export function removePlaying(): void {
   void loadCurrent(0, wasPlaying);
 }
 
+/** Call `listener` when the user takes the player back from an interruption. */
+export function onTakeBack(listener: () => void): void {
+  takeBackListeners.push(listener);
+}
+
+/** The user plays, pauses or skips: every interruption ends, and none gives the player back later. */
+function takePlayerBack(): void {
+  if (holds.count === 0) return;
+  holds = takeBack(holds);
+  holdOpening = false;
+  for (const listener of takeBackListeners) listener();
+}
+
 /**
  * A preview or a compare takes the sound: pauses the player and returns what
- * puts it back, once, where it was (only if it was playing).
+ * gives it back. Holds nest: the player is given back once, when the last
+ * lets go, where it was before the first (only if it was playing then).
  */
 export function pauseForInterruption(): () => void {
   if (audio === undefined) return () => undefined;
   const a = audio;
-  const opening = pendingStart !== undefined && playIntended;
-  const wasPlaying = holdsForInterruption(!a.paused, opening);
-  const token = loadToken;
-  if (opening) holdOpening = true;
+  let playingNow = false;
+  if (holds.count === 0) {
+    const opening = pendingStart !== undefined && playIntended;
+    playingNow = holdsForInterruption(!a.paused, opening);
+    heldLoad = loadToken;
+    if (opening) holdOpening = true;
+  }
+  holds = takeHold(holds, playingNow);
+  const generation = holds.generation;
   a.pause();
-  let resumed = false;
+  let released = false;
   return () => {
-    if (resumed) return;
-    resumed = true;
-    const action = resumeAction(wasPlaying, token === loadToken, ticketArrived);
+    if (released) return;
+    released = true;
+    const release = releaseHold(holds, generation);
+    holds = release.holds;
+    if (holds.count > 0) return;
+    const action = resumeAction(release.resume, heldLoad === loadToken, ticketArrived);
     if (action === "none") return;
     holdOpening = false;
     // "let-load-play": the load is still waiting for its ticket and plays by itself now.
     if (action === "play") void a.play().catch(() => undefined);
+    changed();
   };
 }
 
@@ -378,9 +442,11 @@ function wireMediaSession(): void {
     }
   };
   set("play", () => {
-    if (el().paused) toggle();
+    if (!view().playing) toggle();
   });
-  set("pause", () => el().pause());
+  set("pause", () => {
+    if (view().playing) toggle();
+  });
   set("previoustrack", () => skip(-1));
   set("nexttrack", () => skip(1));
   set("seekto", (details) => {
@@ -416,6 +482,10 @@ export async function startEngine(): Promise<void> {
   a.addEventListener("durationchange", () => {
     emit();
     updatePositionState();
+  });
+  a.addEventListener("playing", () => {
+    // A song plays: the failures in a row are over.
+    failures = 0;
   });
   a.addEventListener("play", () => {
     if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
@@ -460,6 +530,8 @@ export async function startEngine(): Promise<void> {
   } catch {
     available = false;
   }
+  // The song buttons show only while Qobuz can play (styles.css).
+  document.body.classList.toggle("player-on", available);
   if (!available) return;
   try {
     const raw: unknown = JSON.parse(localStorage.getItem(SAVE_KEY) ?? "null");

@@ -10,6 +10,7 @@
 import { fetchAudio, playerConfig, playerTicket, type Track } from "../api.js";
 import { openDialog } from "../dialog.js";
 import { el } from "../dom.js";
+import { endPreview } from "../player/buttons.js";
 import { pauseForInterruption } from "../player/engine.js";
 import { titleOf } from "../tracks.js";
 import type { DifferenceResult, SongAnalysis } from "../../ui/audio-analysis/analyse.js";
@@ -553,8 +554,10 @@ export function openCompare(tracks: Track[]): void {
     dialog.close();
     throw error;
   }
-  // Paused only once the session can give it back.
+  // Paused only once the session can give it back. A preview still running stops, and its hold
+  // gives way to Compare's: the player comes back once, when Compare closes, as it was before the preview.
   created.resume = pauseForInterruption();
+  endPreview();
   session = created;
   void created.run();
 }

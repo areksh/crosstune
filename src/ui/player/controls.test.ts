@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { endedNext, formatTime, giveUpAfterErrors, holdsForInterruption, resumeAction, shownTimes, skipNext, skipPrevious, spaceToggles } from "./controls.js";
+import {
+  endedNext,
+  formatTime,
+  giveUpAfterErrors,
+  holdsForInterruption,
+  resumeAction,
+  serviceWide,
+  shownPlaying,
+  shownTimes,
+  skipNext,
+  skipPrevious,
+  spaceToggles,
+} from "./controls.js";
 import { current, startQueue, type QueueItem, type RepeatMode } from "./queue.js";
 
 const item = (n: number): QueueItem => ({ id: `qobuz:${n}` as QueueItem["id"], title: `T${n}`, artistKey: `a${n}` });
@@ -57,6 +69,34 @@ describe("giveUpAfterErrors", () => {
     expect(giveUpAfterErrors(2, 3)).toBe(false);
     expect(giveUpAfterErrors(3, 3)).toBe(true);
     expect(giveUpAfterErrors(1, 0)).toBe(true);
+  });
+  it("gives up after 3 in a row when Qobuz itself failed, not after the whole queue", () => {
+    expect(giveUpAfterErrors(2, 50, true)).toBe(false);
+    expect(giveUpAfterErrors(3, 50, true)).toBe(true);
+    expect(giveUpAfterErrors(3, 50, false)).toBe(false);
+    expect(giveUpAfterErrors(2, 2, true)).toBe(true);
+  });
+});
+
+describe("serviceWide", () => {
+  it("is a 502 or a 503, not a song's own refusal", () => {
+    expect(serviceWide(502)).toBe(true);
+    expect(serviceWide(503)).toBe(true);
+    expect(serviceWide(422)).toBe(false);
+    expect(serviceWide(undefined)).toBe(false);
+  });
+});
+
+describe("shownPlaying", () => {
+  const base = { opening: false, intendsToPlay: false, held: false, audioPlaying: false };
+  it("shows what an opening song is meant to do, unless an interruption holds it", () => {
+    expect(shownPlaying({ ...base, opening: true, intendsToPlay: true })).toBe(true);
+    expect(shownPlaying({ ...base, opening: true, intendsToPlay: true, held: true })).toBe(false);
+    expect(shownPlaying({ ...base, opening: true, audioPlaying: true })).toBe(false);
+  });
+  it("shows the audio element once the song is open", () => {
+    expect(shownPlaying({ ...base, audioPlaying: true })).toBe(true);
+    expect(shownPlaying({ ...base, intendsToPlay: true })).toBe(false);
   });
 });
 

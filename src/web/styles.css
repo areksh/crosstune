@@ -4550,6 +4550,12 @@ button[aria-pressed="true"].secondary {
   }
 }
 
+/* Set by the player once Qobuz can play: without it, nothing would play or compare. */
+body:not(.player-on) .song-btns,
+body:not(.player-on) #pl-compare-selected {
+  display: none;
+}
+
 button.song-btn {
   min-height: 26px;
   padding: 0 9px;
