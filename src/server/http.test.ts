@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { contentTypeFor, encodeResponse, extractHeaders, injectNonce } from "./http.js";
+import { contentTypeFor, encodeResponse, extractHeaders, injectNonce, SECURITY_HEADERS } from "./http.js";
+
+describe("SECURITY_HEADERS", () => {
+  it("lets media come from the server only and workers from its own scripts", () => {
+    const policy = SECURITY_HEADERS["Content-Security-Policy"];
+    expect(policy).toContain("media-src 'self';");
+    expect(policy).toContain("worker-src 'self';");
+    expect(policy).not.toMatch(/media-src[^;]*blob:/);
+  });
+});
 
 describe("contentTypeFor", () => {
   it("maps allowed static paths to content types", () => {

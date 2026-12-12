@@ -65,7 +65,7 @@ export const SECURITY_HEADERS = {
   "Content-Security-Policy":
     "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; " +
     "img-src 'self' https: data: blob:; connect-src 'self'; " +
-    "media-src 'self' blob:; worker-src 'self'; " +
+    "media-src 'self'; worker-src 'self'; " +
     "base-uri 'none'; object-src 'none'; form-action 'none'; frame-ancestors 'none'",
 } as const;
 
