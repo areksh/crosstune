@@ -6,6 +6,11 @@ describe("abxPValue", () => {
     expect(abxPValue(12, 16)).toBeCloseTo(0.0384, 4);
     expect(abxPValue(8, 16)).toBeCloseTo(0.598, 3);
   });
+  it("rejects bad trial counts and rounds correct", () => {
+    expect(() => abxPValue(1, -1)).toThrow(RangeError);
+    expect(() => abxPValue(1, 2.5)).toThrow(RangeError);
+    expect(abxPValue(11.6, 16)).toBeCloseTo(abxPValue(12, 16), 12);
+  });
   it("edges and large trial counts", () => {
     expect(abxPValue(0, 10)).toBe(1);
     expect(abxPValue(11, 10)).toBe(0);

@@ -4,7 +4,9 @@ export function abxTrials(n: number, random: () => number): ("A" | "B")[] {
 }
 
 /** P(X ≥ correct) for X ~ Binomial(trials, 0.5), summed in log space. */
-export function abxPValue(correct: number, trials: number): number {
+export function abxPValue(correctIn: number, trials: number): number {
+  if (!Number.isInteger(trials) || trials < 0) throw new RangeError(`trials must be a non-negative integer, got ${trials}`);
+  const correct = Math.round(correctIn);
   if (correct <= 0) return 1;
   if (correct > trials) return 0;
   const logFact = new Float64Array(trials + 1);

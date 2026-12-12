@@ -45,11 +45,14 @@ function fftLag(a: Float32Array, b: Float32Array, maxLag: number): number {
     im[i] = -pi;
   }
   fft.transform(re, im);
+  // Only lags where the signals overlap, and ties go to the smaller |lag|.
+  const lo = Math.max(-maxLag, -(a.length - 1));
+  const hi = Math.min(maxLag, b.length - 1);
   let best = 0;
-  let bestValue = -Infinity;
-  for (let lag = -maxLag; lag <= maxLag; lag++) {
+  let bestValue = 0;
+  for (let lag = lo; lag <= hi; lag++) {
     const v = re[lag >= 0 ? lag : size + lag]!;
-    if (v > bestValue) {
+    if (v > bestValue || (v === bestValue && v > 0 && Math.abs(lag) < Math.abs(best))) {
       bestValue = v;
       best = lag;
     }
@@ -71,15 +74,15 @@ export function findOffset(a: Float32Array, b: Float32Array, sampleRate: number,
   if (k === 1) return coarse;
   const centre = coarse * k;
   const n = Math.min(ha.length, hb.length, Math.floor(REFINE_SECONDS * sampleRate));
-  let best = centre;
-  let bestValue = -Infinity;
+  let best = 0;
+  let bestValue = 0;
   for (let lag = centre - k; lag <= centre + k; lag++) {
     if (Math.abs(lag) > maxLag) continue;
     let s = 0;
     const from = Math.max(0, -lag);
     const to = Math.min(n, hb.length - lag, ha.length);
     for (let i = from; i < to; i++) s += ha[i]! * hb[i + lag]!;
-    if (s > bestValue) {
+    if (s > bestValue || (s === bestValue && s > 0 && Math.abs(lag) < Math.abs(best))) {
       bestValue = s;
       best = lag;
     }

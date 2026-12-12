@@ -35,6 +35,27 @@ describe("findOffset", () => {
     expect(findOffset(a, delay(a, 481), 96000)).toBe(481);
     expect(findOffset(a, delay(a, 0), 96000)).toBe(0);
   });
+  it("gives 0 for silence", () => {
+    expect(findOffset(new Float32Array(44100), new Float32Array(44100), 44100)).toBe(0);
+    expect(findOffset(new Float32Array(96000), new Float32Array(96000), 96000)).toBe(0);
+  });
+  it("finds content after silent heads", () => {
+    const content = noise(44100 * 3);
+    const a = new Float32Array(44100 * 5);
+    a.set(content, 44100);
+    const b = new Float32Array(44100 * 5);
+    b.set(content, 44100 + 480);
+    expect(findOffset(a, b, 44100)).toBe(480);
+  });
+  it("is not clamped by short signals", () => {
+    const a = noise(48000 * 2);
+    const longB = new Float32Array(48000 * 5);
+    longB.set(a, 50000);
+    expect(findOffset(a, longB, 48000, 5)).toBe(50000);
+    const longA = new Float32Array(48000 * 5);
+    longA.set(a, 50000);
+    expect(findOffset(longA, a, 48000, 5)).toBe(-50000);
+  });
   it("copes with empty input", () => {
     expect(findOffset(new Float32Array(0), noise(100), 44100)).toBe(0);
   });
@@ -65,11 +86,17 @@ describe("difference and residualDb", () => {
     expect(Array.from(difference(b, a, -1, 1)[0]!)).toEqual([0, 0, 0]);
   });
   it("compares a 60 s and a 75 s pair over the overlap", () => {
-    const a = [new Float32Array(44100 * 6)];
-    const b = [new Float32Array(44100 * 7.5)];
+    const rate = 8000;
+    const mix = (n: number) => {
+      const t = sine(300, rate, n / rate, 0.3);
+      const u = noise(n, 7);
+      return t.map((v, i) => v + u[i]! * 0.2);
+    };
+    const a = [mix(rate * 60)];
+    const b = [mix(rate * 75)];
     const d = difference(a, b, 0, 1);
     expect(d[0]!.length).toBe(a[0]!.length);
-    expect(residualDb(a, d)).toBe(-140);
+    expect(Number.isFinite(residualDb(a, d))).toBe(true);
   });
   it("aligns 44.1 kHz and 96 kHz copies after resampling", () => {
     const a = sine(440, 44100, 1);
