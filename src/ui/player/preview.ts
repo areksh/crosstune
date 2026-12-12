@@ -19,3 +19,23 @@ export function previewGain(t: number, w: PreviewWindow): number {
   const fade = Math.min(PREVIEW_FADE_SECONDS, (w.to - w.from) / 2);
   return Math.min(1, (t - w.from) / fade, (w.to - t) / fade);
 }
+
+/**
+ * Where a preview of `count` snippets plays: each `length` seconds, the first
+ * at `start`, each next one `every` seconds after the one before starts
+ * (snippets never overlap: below the length, they play back to back).
+ * Snippets that would end past the song are left out; when none fits, one
+ * snippet from 0, cut to the song. Never empty.
+ */
+export function previewWindows(duration: number | undefined, start: number, length: number, count: number, every: number): PreviewWindow[] {
+  const known = duration !== undefined && Number.isFinite(duration);
+  const step = Math.max(every, length);
+  const windows: PreviewWindow[] = [];
+  for (let i = 0; i < Math.max(1, count); i += 1) {
+    const from = start + i * step;
+    if (known && from + length > duration) break;
+    windows.push({ from, to: from + length });
+  }
+  if (windows.length > 0) return windows;
+  return [{ from: 0, to: known ? Math.min(length, duration) : length }];
+}
