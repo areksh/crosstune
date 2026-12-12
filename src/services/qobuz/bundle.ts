@@ -152,14 +152,33 @@ export function extractPrivateKey(bundle: string): string | undefined {
 }
 
 /**
- * Extract the 32-hex app seed for CMAF streams (`cmafSeed:"<hex>"`, or the same
- * assigned with `=`). Tolerant by design: the live shape is not yet confirmed,
- * so anything unrecognised gives `undefined`, never an error, and the client
- * falls back to the known seed.
+ * Extract the 32-hex app seed for CMAF streams. Probed live 2026-12-12: the
+ * bundle holds no literal seed. The web player rebuilds it from
+ * `initialSeed("<base64 head>", utimezone.berlin)`, which joins the head with
+ * the `info` and `extras` of that zone's entry in a table, and decodes all but
+ * the last 44 characters. The same rebuild is done here. A bundle with
+ * `cmafSeed:"<hex>"` (or `=`) is also read. Anything unrecognised gives
+ * `undefined`, never an error, and the client falls back to the known seed.
  */
 export function extractCmafSeed(bundle: string): string | undefined {
-  const match = bundle.match(/cmafSeed["']?\s*[:=]\s*["']([a-fA-F0-9]{32})["']/);
-  return match?.[1];
+  return seedFromZoneTable(bundle) ?? bundle.match(/cmafSeed["']?\s*[:=]\s*["']([a-fA-F0-9]{32})["']/)?.[1];
+}
+
+function seedFromZoneTable(bundle: string): string | undefined {
+  const head = bundle.match(/initialSeed\("([A-Za-z0-9+/=_-]+)",\s*window\.utimezone\.berlin\)/)?.[1];
+  const zone = bundle.match(/\bberlin:(\d+),/)?.[1];
+  if (head === undefined || zone === undefined) {
+    return undefined;
+  }
+  const table = bundle.slice(bundle.indexOf("timezones:[", bundle.indexOf(`berlin:${zone},`)));
+  const entries = [...table.matchAll(/\{offset:"[^"]*",name:"[^"]*"(?:,info:"([^"]*)",extras:"([^"]*)")?\}/g)];
+  const entry = entries[Number(zone)];
+  if (entry?.[1] === undefined || entry[2] === undefined) {
+    return undefined;
+  }
+  const joined = head + entry[1] + entry[2];
+  const seed = Buffer.from(joined.slice(0, joined.length - 44), "base64").toString("latin1");
+  return /^[a-f0-9]{32}$/i.test(seed) ? seed : undefined;
 }
 
 /** Parse app id, secrets and (optional) private key and CMAF seed out of bundle content. */

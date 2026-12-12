@@ -131,6 +131,29 @@ describe("extractCmafSeed", () => {
     expect(extractCmafSeed(`a:1,cmafSeed:"${SEED32}",b:2`)).toBe(SEED32);
   });
 
+  // The live shape (probed 2026-12-12): no literal. The web player joins a base64 head, the
+  // zone table's `info` and `extras` for the production zone, and decodes all but the last 44.
+  function liveShaped(seed: string, zone = 1): string {
+    const real = Buffer.from(seed).toString("base64");
+    const head = real.slice(0, 30);
+    const info = real.slice(30) + "ZWI4MDU5YWEyNT";
+    const extras = "RlNDZjNTkyNTAzYjdkZGMwOGI5MGQ=";
+    return (
+      `c.initialization=function(){return"beta"!==r?c.initialSeed("ODA2MzMxYzNiMGI2NDFkYTkyM2I4OT",window.utimezone.abidjan):` +
+      `c.initialSeed("${head}",window.utimezone.berlin)};` +
+      `16242:(e,t)=>{t.default={abidjan:0,berlin:${zone},timezones:[{offset:"GMT+00:00",name:"Africa/Abidjan",info:"x",extras:"y"},` +
+      `{offset:"GMT+02:00",name:"Europe/Berlin",info:"${info}",extras:"${extras}"}]}}`
+    );
+  }
+
+  it("rebuilds the seed the way the live web player does", () => {
+    expect(extractCmafSeed(liveShaped(SEED32))).toBe(SEED32);
+  });
+
+  it("gives undefined when the zone table lacks the production zone", () => {
+    expect(extractCmafSeed(liveShaped(SEED32, 9))).toBeUndefined();
+  });
+
   it("returns undefined, never throws, when the bundle has none", () => {
     expect(extractCmafSeed(`production:{api:{appId:"100200300"}}`)).toBeUndefined();
     expect(extractCmafSeed(`cmafSeed:"tooshort"`)).toBeUndefined();
