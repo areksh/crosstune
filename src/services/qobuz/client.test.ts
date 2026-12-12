@@ -1570,6 +1570,19 @@ describe("QobuzClient audio calls", () => {
     expect(cached.credentials.cmafSeed).toBe(SEED32);
   });
 
+  it("getFileUrl reads a sampling rate given in Hz as kHz", async () => {
+    const { client } = await audioClient((r) =>
+      sessionResponse(r) ??
+      (r.url.pathname.endsWith("/track/getFileUrl")
+        ? new Response(
+            JSON.stringify({ url: "https://cdn/x.flac", format_id: 6, mime_type: "audio/flac", bit_depth: 16, sampling_rate: 44100 }),
+            { status: 200 },
+          )
+        : undefined),
+    );
+    expect((await client.getFileUrl(123, 6)).samplingRate).toBe(44.1);
+  });
+
   it("getFileUrl signs the legacy request and parses the answer", async () => {
     const { client, recorded } = await audioClient((r) =>
       sessionResponse(r) ??

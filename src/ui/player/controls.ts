@@ -39,3 +39,18 @@ export function skipPrevious(state: QueueState, position: number): PreviousResul
 export function giveUpAfterErrors(failures: number, songs: number): boolean {
   return failures >= Math.max(1, songs);
 }
+
+/**
+ * What the bar shows as the position and length while a song is opening (its
+ * ticket asked, or its metadata not yet in): the position it will start at and
+ * the length the queue knows, never the audio element's, which still holds the
+ * previous song's.
+ */
+export function shownTimes(
+  pendingStart: number | undefined,
+  actual: { position: number; duration: number },
+  knownDuration: number | undefined,
+): { position: number; duration: number } {
+  if (pendingStart === undefined) return actual;
+  return { position: pendingStart, duration: knownDuration ?? 0 };
+}

@@ -8,7 +8,7 @@
 
 import { playerConfig, playerTicket, type Track } from "../api.js";
 import { artworkOn } from "../artwork.js";
-import { endedNext, giveUpAfterErrors, skipNext, skipPrevious } from "../../ui/player/controls.js";
+import { endedNext, giveUpAfterErrors, shownTimes, skipNext, skipPrevious } from "../../ui/player/controls.js";
 import { playable } from "../../ui/player/playable.js";
 import {
   clearUpcoming,
@@ -53,6 +53,12 @@ let loadToken = 0;
 /** Restored paused: the song is opened (and sought to this) on the first play. */
 let lazyPosition: number | undefined;
 let failures = 0;
+/** Where the song being opened will start: until its metadata is in, the audio element's time is the previous song's. */
+let pendingStart: number | undefined;
+/** Set once the saved queue has been looked at: before that, nothing is saved (an empty state must not erase it). */
+let restoreDone = false;
+/** Whether the song being opened is to play once open: a reload meanwhile still resumes playing. */
+let playIntended = false;
 const listeners: Array<(view: PlayerView) => void> = [];
 
 function el(): HTMLAudioElement {
@@ -73,11 +79,16 @@ export function view(): PlayerView {
   const item = current(state);
   const loaded = a.getAttribute("src") !== null;
   const duration = loaded && Number.isFinite(a.duration) && a.duration > 0 ? a.duration : (item?.duration ?? 0);
+  const times = shownTimes(
+    pendingStart,
+    { position: loaded ? a.currentTime : (lazyPosition ?? 0), duration },
+    item?.duration,
+  );
   const out: PlayerView = {
     state,
-    playing: !a.paused && loaded,
-    position: loaded ? a.currentTime : (lazyPosition ?? 0),
-    duration,
+    playing: !a.paused && loaded && pendingStart === undefined,
+    position: times.position,
+    duration: times.duration,
     volume: a.volume,
   };
   if (format !== undefined) out.format = format;
@@ -91,13 +102,14 @@ function emit(): void {
 }
 
 function save(): void {
+  if (!restoreDone) return;
   try {
     if (state.at < 0) {
       localStorage.removeItem(SAVE_KEY);
       return;
     }
     const v = view();
-    localStorage.setItem(SAVE_KEY, JSON.stringify(toSaved(state, v.position, v.playing, Date.now())));
+    localStorage.setItem(SAVE_KEY, JSON.stringify(toSaved(state, v.position, v.playing || (pendingStart !== undefined && playIntended), Date.now())));
   } catch {
     // Storage full or refused: the player works, it just does not resume.
   }
@@ -126,6 +138,7 @@ function setSession(): void {
 
 function stop(): void {
   loadToken += 1;
+  pendingStart = undefined;
   const a = el();
   a.pause();
   a.removeAttribute("src");
@@ -148,6 +161,8 @@ async function loadCurrent(startAt: number, play: boolean): Promise<void> {
   const a = el();
   a.pause();
   lazyPosition = undefined;
+  pendingStart = startAt;
+  playIntended = play;
   format = undefined;
   error = undefined;
   setSession();
@@ -157,15 +172,17 @@ async function loadCurrent(startAt: number, play: boolean): Promise<void> {
     if (token !== loadToken) return;
     format = ticket.format.label;
     a.src = ticket.url;
-    if (startAt > 0) {
-      a.addEventListener(
-        "loadedmetadata",
-        () => {
-          if (token === loadToken) a.currentTime = startAt;
-        },
-        { once: true },
-      );
-    }
+    a.addEventListener(
+      "loadedmetadata",
+      () => {
+        if (token !== loadToken) return;
+        const at = pendingStart ?? 0;
+        pendingStart = undefined;
+        if (at > 0) a.currentTime = at;
+        changed();
+      },
+      { once: true },
+    );
     if (play) {
       await a.play().catch(() => {
         // The browser wants a click first (autoplay rules): paused at the position.
@@ -230,7 +247,7 @@ export function skip(direction: 1 | -1): void {
     void loadCurrent(0, true);
     return;
   }
-  const result = skipPrevious(state, lazyPosition !== undefined ? 0 : a.currentTime);
+  const result = skipPrevious(state, view().position);
   if (result.restart) {
     seek(0);
     return;
@@ -242,7 +259,9 @@ export function skip(direction: 1 | -1): void {
 export function seek(seconds: number): void {
   if (current(state) === undefined) return;
   const a = el();
-  if (lazyPosition !== undefined || a.getAttribute("src") === null) {
+  if (pendingStart !== undefined) {
+    pendingStart = Math.max(0, seconds);
+  } else if (lazyPosition !== undefined || a.getAttribute("src") === null) {
     lazyPosition = Math.max(0, seconds);
   } else {
     a.currentTime = Math.max(0, seconds);
@@ -426,6 +445,7 @@ export async function startEngine(): Promise<void> {
     const saved = fromSaved(raw, Date.now());
     if (saved !== undefined && saved.state.at >= 0) {
       state = saved.state;
+      restoreDone = true;
       if (saved.playing) {
         void loadCurrent(saved.position, true);
       } else {
@@ -438,5 +458,6 @@ export async function startEngine(): Promise<void> {
   } catch {
     // Unreadable: start empty.
   }
+  restoreDone = true;
   emit();
 }

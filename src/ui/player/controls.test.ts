@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { endedNext, formatTime, giveUpAfterErrors, skipNext, skipPrevious } from "./controls.js";
+import { endedNext, formatTime, giveUpAfterErrors, shownTimes, skipNext, skipPrevious } from "./controls.js";
 import { current, startQueue, type QueueItem, type RepeatMode } from "./queue.js";
 
 const item = (n: number): QueueItem => ({ id: `qobuz:${n}` as QueueItem["id"], title: `T${n}`, artistKey: `a${n}` });
@@ -57,5 +57,15 @@ describe("giveUpAfterErrors", () => {
     expect(giveUpAfterErrors(2, 3)).toBe(false);
     expect(giveUpAfterErrors(3, 3)).toBe(true);
     expect(giveUpAfterErrors(1, 0)).toBe(true);
+  });
+});
+
+describe("shownTimes", () => {
+  it("shows the start position and the known length while a song opens", () => {
+    expect(shownTimes(42, { position: 0, duration: 99 }, 250)).toEqual({ position: 42, duration: 250 });
+    expect(shownTimes(0, { position: 7, duration: 99 }, undefined)).toEqual({ position: 0, duration: 0 });
+  });
+  it("shows the audio element's own once the song is open", () => {
+    expect(shownTimes(undefined, { position: 7, duration: 99 }, 250)).toEqual({ position: 7, duration: 99 });
   });
 });

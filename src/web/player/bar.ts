@@ -33,7 +33,9 @@ const REPEAT_TEXT: Record<RepeatMode, string> = { off: "Repeat", queue: "Repeat:
 /** Whether the bar has ever had a song this page: once shown it stays, saying nothing plays. */
 let shown = false;
 let scrubbing = false;
-let lastQueued: unknown;
+/** What was last drawn, so a timeupdate does not redraw the cover or the queue. */
+let lastItemId: string | undefined;
+let lastState: unknown;
 
 function render(view: PlayerView): void {
   const bar = el("player-bar");
@@ -49,7 +51,7 @@ function render(view: PlayerView): void {
   el("pb-title").textContent = item?.title ?? "Nothing playing";
   el("pb-meta").textContent = [item?.artist, item?.album].filter((part) => part !== undefined && part !== "").join(" · ");
   const cover = el("pb-cover");
-  if (lastQueued !== item) {
+  if (lastItemId !== item?.id) {
     cover.replaceChildren(coverSlot(item?.image, item?.album ?? item?.title));
   }
   const format = el("pb-format");
@@ -77,8 +79,9 @@ function render(view: PlayerView): void {
   repeat.setAttribute("aria-pressed", String(view.state.repeat !== "off"));
   for (const id of ["pb-prev", "pb-play", "pb-next"]) el<HTMLButtonElement>(id).disabled = item === undefined;
 
-  if (lastQueued !== view.state) renderQueue(view);
-  lastQueued = view.state;
+  lastItemId = item?.id;
+  if (lastState !== view.state) renderQueue(view);
+  lastState = view.state;
 }
 
 function renderQueue(view: PlayerView): void {

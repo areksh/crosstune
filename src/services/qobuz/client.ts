@@ -101,7 +101,9 @@ function audioFacts(
     facts.bitDepth = body["bit_depth"];
   }
   if (typeof body["sampling_rate"] === "number") {
-    facts.samplingRate = body["sampling_rate"];
+    // Always kHz: the CMAF answer says Hz (44100), the legacy one kHz (44.1).
+    const rate = body["sampling_rate"];
+    facts.samplingRate = rate > 1000 ? rate / 1000 : rate;
   }
   return facts;
 }
