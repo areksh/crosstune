@@ -275,6 +275,12 @@ async function handle(
       return;
     }
     const range = single(req.headers.range);
+    // Tracked before the await: opening a song takes seconds and the client
+    // may leave meanwhile, its "close" already gone by the time we write.
+    const gone = { value: res.destroyed };
+    res.once("close", () => {
+      gone.value = true;
+    });
     const response = await audioResponse(
       {
         path,
@@ -285,7 +291,7 @@ async function handle(
       },
       options.player,
     );
-    await writeAudio(res, response);
+    await writeAudio(res, response, gone);
     return;
   }
 
@@ -302,23 +308,30 @@ async function handle(
  * client goes away the iterator is closed; an error in the body after the
  * headers are out ends the connection and nothing else (no address is logged).
  */
-async function writeAudio(res: http.ServerResponse, response: AudioResponse): Promise<void> {
+async function writeAudio(
+  res: http.ServerResponse,
+  response: AudioResponse,
+  gone: { value: boolean },
+): Promise<void> {
+  const iterator = response.body?.[Symbol.asyncIterator]();
+  const stop = (): void => {
+    void Promise.resolve(iterator?.return?.()).catch(() => undefined);
+  };
+  if (gone.value || res.destroyed) {
+    stop();
+    return;
+  }
   res.writeHead(response.status, { ...SECURITY_HEADERS, ...response.headers });
-  if (response.body === undefined) {
+  if (iterator === undefined) {
     res.end();
     return;
   }
-  const iterator = response.body[Symbol.asyncIterator]();
-  let closed = false;
-  res.on("close", () => {
-    closed = true;
-    void Promise.resolve(iterator.return?.()).catch(() => undefined);
-  });
+  res.once("close", stop);
   try {
-    for (;;) {
+    while (!gone.value) {
       const next = await iterator.next();
-      if (next.done === true || closed) break;
-      if (!res.write(next.value)) {
+      if (next.done === true || gone.value) break;
+      if (!res.write(next.value) && !gone.value) {
         await new Promise<void>((resume) => {
           const done = (): void => {
             res.off("drain", done);
@@ -327,11 +340,11 @@ async function writeAudio(res: http.ServerResponse, response: AudioResponse): Pr
           };
           res.once("drain", done);
           res.once("close", done);
+          if (gone.value) done();
         });
       }
-      if (closed) break;
     }
-    if (!closed) res.end();
+    if (!gone.value) res.end();
   } catch (error) {
     console.error(`audio stream ended early: ${error instanceof Error ? error.name : "error"}`);
     res.destroy();
