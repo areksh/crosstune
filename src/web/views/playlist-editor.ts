@@ -288,8 +288,9 @@ function previewHost(): PreviewHost {
       editor?.playlist.id === playlist.id && editor.edits.now.order.includes(entryId) && editor.entries.get(entryId)?.id === trackId,
     remove: (entryId) => {
       const entry = editor?.entries.get(entryId);
-      if (editor === undefined || entry === undefined) return;
+      if (editor === undefined || entry === undefined || !canEdit()) return false;
       edit(takeOut(editor.edits.now, [entryId]), `Removed ${titleOf(entry)} from the draft.`);
+      return true;
     },
     highlight: (entryId) => {
       if (editor === undefined) return;

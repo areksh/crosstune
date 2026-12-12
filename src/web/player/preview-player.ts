@@ -42,7 +42,8 @@ export interface PreviewHost {
   canRemove: boolean;
   /** The entry is in the draft now, and is still this song. */
   has(entryId: EntryId, trackId: string): boolean;
-  remove(entryId: EntryId): void;
+  /** Whether it was taken out (not while the editor is busy). */
+  remove(entryId: EntryId): boolean;
   highlight(entryId: EntryId | undefined): void;
 }
 
@@ -54,7 +55,17 @@ interface Deck {
   snippet?: number;
   url?: string;
   ready?: Promise<void>;
+  /** Bumped by every prepare and clear: an older prepare that finds it changed leaves the element alone. */
+  generation: number;
+  /** Takes the listeners of the prepare under way off the element. */
+  abort?: AbortController;
 }
+
+/** What an outdated prepare rejects with: not a failure of the song. */
+const STALE = new Error("stale");
+
+/** Set once the current snippet has started to play (a pause before then reopens it on resume). */
+let started = false;
 
 let run: RunState<PreviewItem> | undefined;
 let config: PlayerConfig | undefined;
@@ -107,10 +118,16 @@ function mainVolume(): number {
 }
 
 function deckPair(): [Deck, Deck] {
-  return (decks ??= [{ audio: new Audio() }, { audio: new Audio() }]);
+  return (decks ??= [
+    { audio: new Audio(), generation: 0 },
+    { audio: new Audio(), generation: 0 },
+  ]);
 }
 
 function clear(deck: Deck): void {
+  deck.generation += 1;
+  deck.abort?.abort();
+  deck.abort = undefined;
   deck.audio.pause();
   deck.audio.removeAttribute("src");
   deck.audio.load();
@@ -148,17 +165,26 @@ function prepare(deck: Deck, song: number, snippet: number): Promise<void> {
   const item = run!.items[song]!;
   deck.song = song;
   deck.snippet = snippet;
+  const generation = ++deck.generation;
+  deck.abort?.abort();
+  const abort = new AbortController();
+  deck.abort = abort;
   deck.ready = (async () => {
     const url = await ticketFor(item.track);
+    if (generation !== deck.generation) throw STALE;
     const a = deck.audio;
     a.volume = 0;
     if (deck.url !== url) {
       deck.url = url;
       a.src = url;
       await new Promise<void>((resolve, reject) => {
-        a.addEventListener("loadedmetadata", () => resolve(), { once: true });
-        a.addEventListener("error", () => reject(new Error("The preview could not be read")), { once: true });
+        const { signal } = abort;
+        signal.addEventListener("abort", () => reject(STALE), { once: true });
+        a.addEventListener("loadedmetadata", () => resolve(), { once: true, signal });
+        a.addEventListener("error", () => reject(new Error("The preview could not be read")), { once: true, signal });
       });
+      abort.abort();
+      if (generation !== deck.generation) throw STALE;
     }
     const duration = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : undefined;
     const ws = windowsFor(item, duration);
@@ -172,6 +198,8 @@ async function playCurrent(): Promise<void> {
   if (run === undefined) return;
   stopTimer();
   const mine = ++token;
+  started = false;
+  snippetWindow = undefined;
   const item = currentItem()!;
   const setAt = (d: Deck): boolean => d.song === run!.song && d.snippet === run!.snippet && d.ready !== undefined;
   // The deck set ahead at this very snippet takes over; otherwise the one playing opens it.
@@ -197,11 +225,17 @@ async function playCurrent(): Promise<void> {
     if (run.paused) return;
     await a2.play();
     if (mine !== token) return;
+    started = true;
     origin?.removeAttribute("aria-busy");
     startTimer(mine, deck);
     void loadAhead(mine);
   } catch (cause) {
-    if (mine !== token || run === undefined) return;
+    if (mine !== token || run === undefined || cause === STALE) return;
+    // Paused while it was starting: the song is fine, it starts again on resume.
+    if (run.paused || (cause instanceof DOMException && cause.name === "AbortError")) {
+      render();
+      return;
+    }
     failed.add(item);
     const message = cause instanceof Error ? cause.message : "The preview could not be played";
     note(`${item.track.title}: ${message}`);
@@ -233,9 +267,9 @@ async function loadAhead(mine: number): Promise<void> {
   if (idle.song === next.song && idle.snippet === next.snippet) return;
   try {
     await prepare(idle, next.song, next.snippet);
-  } catch {
-    // Tried again when it is reached; it is skipped then if it still fails.
-    if (mine === token) clear(idle);
+  } catch (cause) {
+    // Tried again when it is reached; it is skipped then if it still fails. A stale prepare leaves the deck to the newer one.
+    if (cause !== STALE && mine === token) clear(idle);
   }
 }
 
@@ -384,7 +418,7 @@ function togglePause(): void {
   const deck = deckPair()[playing];
   if (run.paused) {
     run = setPaused(run, false);
-    if (snippetWindow === undefined || deck.audio.getAttribute("src") === null) {
+    if (!started || snippetWindow === undefined || deck.audio.getAttribute("src") === null) {
       void playCurrent();
     } else {
       const mine = token;
@@ -402,7 +436,11 @@ function decide(remove: boolean): void {
   const item = currentItem();
   if (run === undefined || item === undefined || !canDecide(item)) return;
   const next = nextSong(run, (other) => other === item || skip(other));
-  if (remove) hostOf(item)!.remove(item.entryId!);
+  // The editor may be busy (saving, copying): then nothing was removed, and the song stays.
+  if (remove && !hostOf(item)!.remove(item.entryId!)) {
+    note("The playlist is busy: try Remove again in a moment");
+    return;
+  }
   advance(next);
 }
 
