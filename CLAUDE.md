@@ -109,6 +109,16 @@ Layers, dependencies pointing downwards only:
   `node:async_hooks` to `src/web/shims/async-hooks.ts`. Nothing that writes may run in
   `withSavedPlaylists`. Folders: `$XDG_CACHE_HOME/crosstune/services/<service>/<account hash>/`
   (`src/cli/service-cache-store.ts`), removed on sign-out.
+- `src/services/qobuz/audio/` -- Qobuz playback (ADR-0025). `QobuzAudio`
+  (`qobuz-audio.ts`) opens a song from `player.highestQuality` down by CMAF
+  (`cmaf-crypto.ts`, `cmaf-parser.ts`, ported from qbz, MIT, (c) 2024
+  blitzkriegfc, credited in each file), else by the stream URL, and reads byte
+  ranges (`segment-map.ts`); `flac-header.ts` synthesises a SEEKTABLE;
+  `byte-cache.ts` is a memory-only LRU capped by `player.memoryCacheMb`;
+  `PlaybackError` is sample-only | unavailable | failed. Nothing decrypted is
+  written to disk. The seed is read by `extractCmafSeed` (`bundle.ts`, the
+  live shape is a rebuild, not a literal) with a fallback; probe notes at the
+  top of `qobuz-audio.ts`.
 - `src/accounts/` -- signing in and out, one account per service (ADR-0011).
 - `src/features/` -- the tools themselves, as pure functions. Each declares the
   minimal client interface it needs; services satisfy these structurally, and
@@ -175,6 +185,18 @@ Layers, dependencies pointing downwards only:
   Origin, and a per-run nonce injected into the served page (header
   `X-Crosstune-Nonce`); `http.ts` is thin socket glue. The page names the
   service it is on in `X-Music-Service` (`all` where a view can show them all).
+- `/audio/<ticket>` and the player routes -- `src/server/audio-route.ts`
+  (byte ranges, 206/416), `audio-tickets.ts` (32 random bytes, 12 h, at most
+  1000), `byte-range.ts` and `player-routes.ts` (`GET /api/player/config`,
+  `POST /api/player/ticket`). The page reads audio only from here; the CSP has
+  `media-src 'self' blob:` and `worker-src 'self'`.
+- `src/ui/player/` (queue with shuffle, repeat and artist shuffle, saved state,
+  controls, preview window, the compare tray, at most 6 songs) and
+  `src/ui/audio-analysis/` (FLAC header, FFT and spectrum, cutoff, levels,
+  BS.1770-4 loudness with oversampled true peak, DR, alignment, ABX, the
+  analysis in `analyse.ts`, verdicts and listening helpers) are DOM-free and
+  tested; `src/web/player/` (engine, bar, row buttons, tray),
+  `src/web/views/compare-*.ts` and `src/web/analysis-worker.ts` are the glue.
 - `src/ui/` -- DOM-free, tested logic for the web page: the hash routes
   (`routes.ts`: `#/` library, `#/p/<id>[/<tool>]` a playlist and a tool on it,
   `#/favourites|all/<service>[/<tool>]`, `#/new/<tool>`, `#/jobs`; old

@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Playback and Compare songs (Qobuz).** A player bar in the web UI plays Qobuz
+  songs with a queue (reorder, remove, clear), shuffle, repeat one or all, an
+  artist shuffle (one artist's songs, then the next), media keys and the system's
+  now-playing panel, and picks up the queue, song and position after a page
+  reload. **Preview** plays a faded stretch of any song (10 s from 0:30 by
+  default). **+ Compare** collects two to six songs and opens a popup that
+  shows, for each: the delivered format, the frequency where the content stops,
+  loudness, true peak, dynamic range, the bits that carry sound, clipping,
+  balance and mono-ness, and whether two songs are bit-identical; it aligns two
+  versions and shows their difference, and runs a level-matched ABX test. It
+  says what was measured, never which version is better. Songs play by Qobuz's
+  newer segmented route, and by the older stream address when that fails or for
+  MP3, stepping down from the highest quality allowed to one that plays; a song
+  Qobuz only offers as a sample is refused, not played as if whole. Nothing is
+  written to disk and there is no download: audio sits in a memory cache and the
+  page never talks to Qobuz. New *Player* preferences: highest quality (24/192),
+  preview start (30 s) and length (10 s), memory for audio (1024 MB). See
+  ADR-0025. The Qobuz stream route is ported from qbz (MIT, (c) 2024
+  blitzkriegfc).
+
 - **More settings.** Values that were fixed can be changed in *Settings* and
   with `settings ui|schedule|kept|advanced <setting> <value>` (each group also
   `reset`; `settings preferences` shows them): the web UI's port and whether

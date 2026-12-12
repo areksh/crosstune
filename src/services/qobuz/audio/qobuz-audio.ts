@@ -12,6 +12,29 @@
  *
  * Decrypted audio is held only in the memory cache it is given; nothing is
  * written to disk. No error message carries a CDN address (they hold tokens).
+ *
+ * Probed live on 2026-12-12 (read-only; one Qobuz account, three albums' songs):
+ *
+ *  - The web player's CMAF seed is not a literal in the bundle: it is rebuilt
+ *    from `initialSeed("<head>", utimezone.berlin)` plus that zone's table
+ *    entry (bundle.ts `extractCmafSeed`). It equalled the fallback seed.
+ *  - Every FLAC format opened by CMAF (`session/start` with `profile=qbz-1`,
+ *    then `file/url`) and, with CMAF forced to fail, by the stream URL. Each
+ *    plays whole through ffmpeg's FLAC decoder (per-frame CRC) with no error:
+ *    16/44.1 (28 MB) and 24/48 (64 MB) read from the CMAF route.
+ *  - MP3 has no CMAF form: "mp3" always opens by the stream URL (MP3 320).
+ *  - Asking for a higher format than the song has delivers its own: 24/96 and
+ *    24/192 asked of a 24/88.2 song both gave 24/88.2, of a 16/44.1 song both
+ *    gave 16/44.1. No song tried had a 24/192 file.
+ *  - The same song's FLAC is 18 bytes larger by CMAF than by the stream URL
+ *    (the synthesised SEEKTABLE), so the two routes' sizes are never mixed.
+ *  - A range at 15% of the file answered in 0.2 to 0.5 s from either route;
+ *    the last ten bytes and a range past the end behave as the route tests say
+ *    (206, 416). One stream-URL open of a 133 MB file took 12.8 s once, 0.2 to
+ *    0.4 s otherwise.
+ *  - Songs flagged unstreamable (29 tried) were all "unavailable". Not seen: a
+ *    song Qobuz offers only as a 30-second sample (this account has the rights
+ *    to what it tried), and an address that expired mid-song.
  */
 
 import type { QobuzClient } from "../client.js";

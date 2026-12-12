@@ -78,6 +78,11 @@ each item labelled with its service.
   brown fox / jumped / over / ..."), or titles from your favourites or a
   playlist whose first letters spell a word or run from A to Z. Available on
   the CLI and in the web UI.
+- **Playback and Compare songs** -- play Qobuz songs in the web UI (a player bar
+  with a queue, shuffle, repeat and an artist shuffle), preview any song for a
+  few seconds, and put two to six songs side by side to see what each really
+  contains and hear them level-matched. Qobuz songs only. In the web UI (see
+  [Playback](#playback)).
 - **Playlists** -- open any of your playlists to select many songs at once and
   remove, move, copy, reorder or favourite them, drag them into order, sort or
   shuffle, and remove every song by a list of artists -- in one playlist or
@@ -1747,6 +1752,81 @@ signing out of or forgetting a service removes that service's cache. It is not
 in backups, and deleting it loses nothing. When it grows past its limit the
 least recently used files go first. `doctor` has a *Cache* line.
 
+#### Playback
+
+Qobuz songs can be played in the web UI. TIDAL and Spotify do not give out their
+audio through their official APIs, so their songs have no Play button.
+
+- **Play** on a song row plays it and queues the rest of the list it is in. The
+  bar along the bottom has play and pause, previous and next, a seek bar, the
+  volume, the format Qobuz actually delivered (which can be below what was asked
+  for: a 16-bit song stays 16-bit), shuffle, repeat and the queue. Shuffle is
+  off, on, or **artist shuffle**: one artist's songs in random order, then
+  another artist, until every artist has played. Repeat is off, the queue or one
+  song. The keyboard's media keys and the system's now-playing panel work. The
+  queue, the song and its position survive the page's reloads; if the browser
+  will not start audio without a click after one, the bar shows the song paused
+  at its place.
+- **Preview** (the note button beside Play) plays a short stretch with a fade in
+  and out, 10 seconds from 0:30 by default, from 0 for a song shorter than
+  that. The player is paused meanwhile and comes back after.
+- **Quality.** Play and Preview ask for the best format up to the *Highest
+  quality* preference and step down until one plays. Compare always uses the best
+  Qobuz has.
+- **A song Qobuz only offers as a 30-second sample** (some accounts do not have
+  the rights to the whole song) is not played: you are told so instead.
+- Settings: the *Player* group of [Preferences](#preferences) (highest quality,
+  where a preview starts and how long it is, how much memory audio may use).
+
+**What is not stored.** crosstune writes no audio to disk, and there is no
+download button: what is fetched is decrypted in memory and kept only in a cache
+of the size set by *Memory for audio* (1 GB by default), which is gone when
+crosstune stops. The page never talks to Qobuz and never sees an address or a
+key: it reads each song from your own crosstune server, which holds the sign-in.
+Playing writes nothing to Qobuz, your library or History.
+
+If Qobuz changes its web player, playing can stop until crosstune is updated, as
+the rest of the Qobuz support can; the tools that do not play audio are not
+affected.
+
+##### Compare songs
+
+Tick two to six Qobuz songs with **+ Compare** (a tray in the player bar counts
+them) and open Compare. Each song is fetched whole at the best format Qobuz has
+and measured on your machine, one at a time (a 24/192 song takes a few hundred
+megabytes while it is measured). The popup shows, for each song:
+
+- the format Qobuz delivered, from the file's own header, and whether two songs
+  are **bit-identical** (the same audio data);
+- a spectrum chart and **where the content stops**;
+- loudness (LUFS), loudness range, true peak, sample peak and dynamic range;
+- how many of the bits carry sound, clipping, left-right balance, DC offset and
+  how mono it is;
+- the songs aligned and, for two versions, the **difference** between them;
+- a level-matched **ABX test** (16 trials) to find out whether you can hear a
+  difference.
+
+What the verdicts mean, and where they stop:
+
+- *Content stops at N kHz: likely a CD master* -- a file that claims a high
+  sample rate (24/96, say) but holds nothing above about the CD's limit. That
+  suggests it was made from a CD master. It is a hint, not proof: a quiet record
+  or a low-passed mix looks the same.
+- *Cliff at N kHz: a lossy source* -- the spectrum drops sharply below 20 kHz
+  (an MP3 or similar leaves a shelf like that). A strong sign the file was
+  made from a lossy source, though some old recordings are genuinely limited
+  that way.
+- *Only N of M bits carry sound* -- the low bits are always zero: a 24-bit file
+  that is really 16-bit with padding.
+- *Clipped in N places* -- runs of samples at full scale; mastering loudness, not
+  necessarily damage.
+- *Near mono* -- the two channels are almost the same.
+
+Compare reports what it measured and never says which version is better. The
+verdicts depend on the song's content as well as on the file, and loudness
+differences between masters make an unlevelled listening comparison unfair,
+which is why ABX and the A/B switch match levels.
+
 #### Preferences
 
 Fixed values that you might want different are settings, shown and changed in
@@ -1777,6 +1857,10 @@ command line always wins over a preference.
 | `advanced`, *Advanced* (collapsed, last) | `advanced upgrade-ceiling` | `24/192` | `16/44.1`, `24/48`, `24/96` or `24/192` |
 | | `advanced length-slack-seconds` | 5 | 0 to 30; two copies are the same recording if their lengths differ by no more |
 | | `advanced reads-at-once` | 5 | 1 to 10; the tools' reads from the services that run together |
+| `player`, *Player* | `player highest-quality` | `24/192` | `mp3`, `16/44.1`, `24/96` or `24/192`; the best format Play and Preview ask for |
+| | `player preview-start-seconds` | 30 | 0 to 600; where a preview starts |
+| | `player preview-length-seconds` | 10 | 3 to 60 |
+| | `player memory-cache-mb` | 1024 | 128 to 8192; memory for audio already fetched |
 
 ```sh
 npm run dev -- settings preferences                        # every value
@@ -2134,6 +2218,8 @@ concerns one service.
 | `upkeep-state.json` | what the scheduled backup last did and when it is next due (the backup's own settings are in `settings.json`) |
 | `history.jsonl` | History, for undo |
 | `last-pass.json` | when a scheduled pass last ran, so `doctor` can tell passes are running (see [Checking your setup](#checking-your-setup)) |
+
+Played audio is not kept anywhere: it is held in memory only (see [Playback](#playback)).
 
 The caches of Last.fm, ListenBrainz and MusicBrainz are not in this folder: they
 are in `$XDG_CACHE_HOME/crosstune/lastfm/` (and `listenbrainz/`, `musicbrainz/`;
