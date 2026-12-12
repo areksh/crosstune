@@ -80,6 +80,23 @@ function requireString(value: unknown, what: string, field: string): string {
   return value;
 }
 
+/**
+ * The file a file call answered: its address, or -- when Qobuz names a
+ * restriction instead of giving one (a 200 with no address, as it answers a
+ * song the account may not stream) -- a `not-found` error: the song is
+ * unavailable, as with a 404. Without an address or a restriction the answer
+ * could not be read (`api-response`).
+ */
+function fileAddress(body: Record<string, unknown>, what: string, field: string): string {
+  const value = body[field];
+  if (typeof value === "string" && value !== "") return value;
+  const restrictions = Array.isArray(body["restrictions"]) ? body["restrictions"] : [];
+  if (restrictions.length > 0) {
+    throw new QobuzError("not-found", `Qobuz says this song is unavailable (${what} answered a restriction, no file)`);
+  }
+  return requireString(value, what, field);
+}
+
 /** The fields the two file calls share, read tolerantly. */
 function audioFacts(
   body: Record<string, unknown>,
@@ -1149,7 +1166,7 @@ export class QobuzClient {
     this.#ensureAudioOk(response, "track/getFileUrl");
     const body = asRecord(await response.json());
     return {
-      url: requireString(body["url"], "track/getFileUrl", "url"),
+      url: fileAddress(body, "track/getFileUrl", "url"),
       ...audioFacts(body, formatId),
     };
   }
@@ -1203,12 +1220,13 @@ export class QobuzClient {
     });
     this.#ensureAudioOk(response, "file/url");
     const body = asRecord(await response.json());
+    const urlTemplate = fileAddress(body, "file/url", "url_template");
     const segments = body["n_segments"];
     if (typeof segments !== "number") {
       throw new QobuzError("api-response", "file/url answered without a segment count");
     }
     return {
-      urlTemplate: requireString(body["url_template"], "file/url", "url_template"),
+      urlTemplate,
       key: requireString(body["key"], "file/url", "key"),
       segmentCount: segments,
       ...audioFacts(body, formatId),

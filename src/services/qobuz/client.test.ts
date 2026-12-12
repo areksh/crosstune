@@ -1642,6 +1642,21 @@ describe("QobuzClient audio calls", () => {
     }
   });
 
+  it("takes a restriction with no file for an unavailable song, and no file without one for a failure", async () => {
+    // As Qobuz answered a song the account may not stream, probed live 2026-12-12.
+    const restricted = { track_id: 1, restrictions: [{ code: "SampleRestrictedByRightHolders" }], sampling_rate: 44.1, bit_depth: 16 };
+    for (const [body, kind] of [[restricted, "not-found"], [{ track_id: 1 }, "api-response"]] as const) {
+      for (const path of ["/track/getFileUrl", "/file/url"]) {
+        const { client } = await audioClient((r) =>
+          sessionResponse(r) ??
+          (r.url.pathname.endsWith(path) ? new Response(JSON.stringify(body), { status: 200 }) : undefined),
+        );
+        const call = path === "/file/url" ? client.cmafFileUrl(1, 6, "sid") : client.getFileUrl(1, 6);
+        expect(((await call.catch((e: unknown) => e)) as QobuzError).kind).toBe(kind);
+      }
+    }
+  });
+
   it("does not take a 404 from session/start for an unavailable song", async () => {
     const { client } = await audioClient((r) =>
       sessionResponse(r) ?? (r.url.pathname.endsWith("/session/start") ? new Response("{}", { status: 404 }) : undefined),
