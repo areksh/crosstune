@@ -120,6 +120,8 @@ interface LegacyState {
   opened: OpenedAudio;
   openedAt: number;
   url: string;
+  /** Opened because the older path was forced, not because CMAF failed. */
+  forced?: boolean;
   refreshing?: Promise<void>;
 }
 
@@ -195,7 +197,8 @@ export class QobuzAudio {
    * passed over (a CMAF sample without asking the stream URL). Rejects with a
    * {@link PlaybackError}: "failed" when a call failed, else "sample-only" when
    * some format was offered as a sample, else "unavailable". With `legacyOnly`
-   * CMAF is never tried, and a song remembered as opened by CMAF is not reused.
+   * CMAF is never tried and a remembered CMAF song is not reused; without it, a
+   * remembered song that was forced to the stream URL is not reused.
    */
   async open(trackId: number, highest: PlayerQuality, options: { legacyOnly?: boolean } = {}): Promise<OpenedAudio> {
     const legacyOnly = options.legacyOnly === true;
@@ -204,7 +207,7 @@ export class QobuzAudio {
     let failure: unknown;
     for (const formatId of stepDown(highest)) {
       const known = this.#opened.get(`${trackId}:${formatId}`);
-      if (known && (!legacyOnly || known.path === "legacy")) return { ...known.opened };
+      if (known && (legacyOnly ? known.path === "legacy" : !(known.path === "legacy" && known.forced))) return { ...known.opened };
       let result: OpenState | Miss;
       try {
         result = await this.#openFormat(trackId, formatId, legacyOnly);
@@ -217,6 +220,7 @@ export class QobuzAudio {
         sample ||= result === "sample";
         continue;
       }
+      if (legacyOnly && result.path === "legacy") result.forced = true;
       this.#opened.set(result.opened.key, result);
       return { ...result.opened };
     }
@@ -298,6 +302,7 @@ export class QobuzAudio {
     if (typeof result === "string" || result.opened.key !== opened.key || result.opened.size !== opened.size) {
       throw new PlaybackError("failed", "Qobuz no longer serves this song as it did");
     }
+    if (known?.path === "legacy" && known.forced && result.path === "legacy") result.forced = true;
     this.#opened.set(result.opened.key, result);
     return result;
   }

@@ -263,19 +263,35 @@ describe("QobuzAudio.open", () => {
     expect((await rejection(audioOver(fakeClient({ legacy: {} })).open(TRACK, "24/192", { legacyOnly: true }))).kind).toBe("unavailable");
   });
 
-  it("does not reuse a remembered CMAF song once legacyOnly is on, and not the reverse", async () => {
+  it("does not reuse a remembered CMAF song once legacyOnly is on", async () => {
     const fake = fakeClient({ legacy: { 27: {}, 7: {}, 6: {} } });
     const audio = audioOver(fake);
-    const cmaf = await audio.open(TRACK, "24/192");
-    expect(cmaf.path).toBe("cmaf");
+    expect((await audio.open(TRACK, "24/192")).path).toBe("cmaf");
     const legacy = await audio.open(TRACK, "24/192", { legacyOnly: true });
     expect(legacy.path).toBe("legacy");
     expect(fake.client.getFileUrl).toHaveBeenCalledTimes(1);
-    // The legacy entry is now the remembered one; the switch off reuses it as is (unchanged behaviour).
-    expect(await audio.open(TRACK, "24/192")).toEqual(legacy);
-    expect(fake.client.cmafFileUrl).toHaveBeenCalledTimes(1);
-    // And a legacy read still works by its own route.
     expect((await readAll(audio, legacy, 0, 9)).length).toBe(10);
+  });
+
+  it("does not reuse a song forced to the stream URL once legacyOnly is off", async () => {
+    const fake = fakeClient({ legacy: { 27: {}, 7: {}, 6: {} } });
+    const audio = audioOver(fake);
+    expect((await audio.open(TRACK, "24/192", { legacyOnly: true })).path).toBe("legacy");
+    expect(fake.client.cmafFileUrl).not.toHaveBeenCalled();
+    expect((await audio.open(TRACK, "24/192")).path).toBe("cmaf");
+    expect(fake.client.cmafFileUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it("reuses a stream-URL song that is legacy only because CMAF failed", async () => {
+    const offline = () => {
+      throw new QobuzError("network", "Qobuz could not be reached");
+    };
+    const fake = fakeClient({ cmaf: { 27: offline, 7: offline, 6: offline }, legacy: { 27: {}, 7: {}, 6: {} } });
+    const audio = audioOver(fake);
+    const first = await audio.open(TRACK, "24/192");
+    expect(first.path).toBe("legacy");
+    expect(await audio.open(TRACK, "24/192")).toEqual(first);
+    expect(fake.client.getFileUrl).toHaveBeenCalledTimes(1);
   });
 
   it("renews a session with under 60 s left before the next file call", async () => {

@@ -80,6 +80,11 @@ describe("audioResponse", () => {
     await call();
     expect(audio.open).toHaveBeenCalledWith(5, "24/192", { legacyOnly: true });
   });
+  it("reopens by the ticket's own choice even when the ticket says off", async () => {
+    const { call, audio } = setup({ legacy: false });
+    await call();
+    expect(audio.open).toHaveBeenCalledWith(5, "24/192", { legacyOnly: false });
+  });
   it("serves a range with 206 and the bytes of that range", async () => {
     const { call } = setup();
     const r = await call({ range: "bytes=100-199" });

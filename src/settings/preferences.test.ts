@@ -28,6 +28,7 @@ describe("preferences", () => {
       expect(Object.keys(PREFERENCE_LABELS[g])).toEqual(Object.keys(D[g]));
     }
     expect(readPreferences(undefined)).toEqual(D);
+    expect(readPreferences({ player: { highestQuality: "16/44.1", memoryCacheMb: 512 } }).player.legacyStream).toBe(false);
   });
 
   it("read each field on its own, falling back for what is unusable", () => {
