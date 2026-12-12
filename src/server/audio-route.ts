@@ -60,7 +60,7 @@ export async function audioResponse(input: AudioRequest, deps: PlayerDeps): Prom
 
   let opened;
   try {
-    opened = await audio.open(entry.trackId, entry.highest);
+    opened = await audio.open(entry.trackId, entry.highest, { legacyOnly: entry.legacyOnly });
   } catch (error) {
     if (error instanceof PlaybackError) {
       return plain(error.kind === "failed" ? 502 : 422, error.message, !head);

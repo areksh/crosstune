@@ -37,9 +37,10 @@ export async function playerRoutes(req: ApiRequest, deps: PlayerDeps, preference
     if (audio === undefined) return fail(503, "Qobuz is not connected");
     const trackId = Number(parsed.native);
     const highest: PlayerQuality = body?.best === true ? "24/192" : preferences.player.highestQuality;
+    const legacyOnly = preferences.player.legacyStream;
     try {
-      const opened = await audio.open(trackId, highest);
-      const ticket = deps.tickets.issue({ trackId, highest });
+      const opened = await audio.open(trackId, highest, { legacyOnly });
+      const ticket = deps.tickets.issue({ trackId, highest, legacyOnly });
       return {
         status: 200,
         body: {

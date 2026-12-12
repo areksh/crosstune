@@ -194,18 +194,20 @@ export class QobuzAudio {
    * else by the stream URL. A format answered as a sample or restricted is
    * passed over (a CMAF sample without asking the stream URL). Rejects with a
    * {@link PlaybackError}: "failed" when a call failed, else "sample-only" when
-   * some format was offered as a sample, else "unavailable".
+   * some format was offered as a sample, else "unavailable". With `legacyOnly`
+   * CMAF is never tried, and a song remembered as opened by CMAF is not reused.
    */
-  async open(trackId: number, highest: PlayerQuality): Promise<OpenedAudio> {
+  async open(trackId: number, highest: PlayerQuality, options: { legacyOnly?: boolean } = {}): Promise<OpenedAudio> {
+    const legacyOnly = options.legacyOnly === true;
     this.#forgetOld();
     let sample = false;
     let failure: unknown;
     for (const formatId of stepDown(highest)) {
       const known = this.#opened.get(`${trackId}:${formatId}`);
-      if (known) return { ...known.opened };
+      if (known && (!legacyOnly || known.path === "legacy")) return { ...known.opened };
       let result: OpenState | Miss;
       try {
-        result = await this.#openFormat(trackId, formatId);
+        result = await this.#openFormat(trackId, formatId, legacyOnly);
       } catch (error) {
         // An answer Qobuz gave (a 404 among them) says the format is unavailable; anything else failed.
         if (!(error instanceof QobuzError && error.kind === "api-response")) failure ??= error;
@@ -260,8 +262,9 @@ export class QobuzAudio {
     }
   }
 
-  /** CMAF, and the stream URL when CMAF fails; a miss passes the format over. */
-  async #openFormat(trackId: number, formatId: number): Promise<OpenState | Miss> {
+  /** CMAF, and the stream URL when CMAF fails (only the stream URL when `legacyOnly`); a miss passes the format over. */
+  async #openFormat(trackId: number, formatId: number, legacyOnly: boolean): Promise<OpenState | Miss> {
+    if (legacyOnly) return this.#openLegacy(trackId, formatId);
     try {
       return await this.#openCmaf(trackId, formatId);
     } catch {

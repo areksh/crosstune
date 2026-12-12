@@ -25,7 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Qobuz only offers as a sample is refused, not played as if whole. Nothing is
   written to disk and there is no download: audio sits in a memory cache and the
   page never talks to Qobuz. New *Player* preferences: highest quality (24/192),
-  preview start (30 s) and length (10 s), memory for audio (1024 MB). See
+  preview start (30 s) and length (10 s), memory for audio (1024 MB), and *Use
+  the older stream path* (off), which skips the newer encrypted-segment delivery
+  (CMAF) and plays every song by the plain stream URL, for when playback by the
+  newer path fails. See
   ADR-0025. The Qobuz stream route is ported from qbz (MIT, (c) 2024
   blitzkriegfc).
 

@@ -1776,7 +1776,11 @@ audio through their official APIs, so their songs have no Play button.
 - **A song Qobuz only offers as a 30-second sample** (some accounts do not have
   the rights to the whole song) is not played: you are told so instead.
 - Settings: the *Player* group of [Preferences](#preferences) (highest quality,
-  where a preview starts and how long it is, how much memory audio may use).
+  where a preview starts and how long it is, how much memory audio may use,
+  and *Use the older stream path*: skips Qobuz's newer encrypted-segment
+  delivery (CMAF) and plays every song by the plain stream URL; use it when
+  playback through the newer path fails; seeking may be slower. It applies to
+  Play, Preview and Compare, and takes effect on the next song).
 
 **What is not stored.** crosstune writes no audio to disk, and there is no
 download button: what is fetched is decrypted in memory and kept only in a cache

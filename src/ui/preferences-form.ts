@@ -80,6 +80,7 @@ export const AREAS: readonly Area[] = [
       { name: "previewStartSeconds", kind: "number" },
       { name: "previewLengthSeconds", kind: "number" },
       { name: "memoryCacheMb", kind: "number" },
+      { name: "legacyStream", kind: "bool" },
     ],
   },
 ];

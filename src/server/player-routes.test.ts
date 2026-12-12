@@ -31,8 +31,8 @@ describe("playerRoutes", () => {
     expect(body.format).toEqual({ label: "FLAC 24/96", contentType: "audio/flac", bitDepth: 24, samplingRate: 96, path: "cmaf" });
     expect(body.url.startsWith(AUDIO_PREFIX)).toBe(true);
     expect(openSpy).toHaveBeenCalledOnce();
-    expect(openSpy).toHaveBeenCalledWith(5, "24/192");
-    expect(tickets.redeem(body.url.slice(AUDIO_PREFIX.length))).toEqual({ trackId: 5, highest: "24/192" });
+    expect(openSpy).toHaveBeenCalledWith(5, "24/192", { legacyOnly: false });
+    expect(tickets.redeem(body.url.slice(AUDIO_PREFIX.length))).toEqual({ trackId: 5, highest: "24/192", legacyOnly: false });
   });
 
   it("uses the preference, and 24/192 when best is asked", async () => {
@@ -40,7 +40,17 @@ describe("playerRoutes", () => {
     const { call, openSpy } = setup(undefined, true, prefs);
     await call("POST", "ticket", { trackId: "qobuz:5" });
     await call("POST", "ticket", { trackId: "qobuz:6", best: true });
-    expect(openSpy.mock.calls).toEqual([[5, "16/44.1"], [6, "24/192"]]);
+    expect(openSpy.mock.calls).toEqual([[5, "16/44.1", { legacyOnly: false }], [6, "24/192", { legacyOnly: false }]]);
+  });
+
+  it("with the older stream path on, opens legacy-only (best too) and the ticket remembers it", async () => {
+    const prefs = { ...PREFERENCE_DEFAULTS, player: { ...PREFERENCE_DEFAULTS.player, legacyStream: true } };
+    const { call, openSpy, tickets } = setup(undefined, true, prefs);
+    const plain = (await call("POST", "ticket", { trackId: "qobuz:5" }))?.body as { url: string };
+    const best = (await call("POST", "ticket", { trackId: "qobuz:6", best: true }))?.body as { url: string };
+    expect(openSpy.mock.calls).toEqual([[5, "24/192", { legacyOnly: true }], [6, "24/192", { legacyOnly: true }]]);
+    expect(tickets.redeem(plain.url.slice(AUDIO_PREFIX.length))?.legacyOnly).toBe(true);
+    expect(tickets.redeem(best.url.slice(AUDIO_PREFIX.length))?.legacyOnly).toBe(true);
   });
 
   it("refuses a non-Qobuz or malformed id with 400", async () => {

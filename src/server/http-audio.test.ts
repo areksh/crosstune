@@ -27,7 +27,7 @@ describe("/audio over a real server", () => {
       read: () => ({ [Symbol.asyncIterator]: () => ({ next, return: ret }) }),
     } as unknown as QobuzAudio;
     const tickets = new AudioTickets();
-    const ticket = tickets.issue({ trackId: 5, highest: "24/192" });
+    const ticket = tickets.issue({ trackId: 5, highest: "24/192", legacyOnly: false });
     server = await startServer({ port: 0, player: { audio: () => audio, tickets } });
 
     const req = http.get(`${server.url}/audio/${ticket}`);
@@ -50,7 +50,7 @@ describe("/audio over a real server", () => {
       },
     } as unknown as QobuzAudio;
     const tickets = new AudioTickets();
-    const ticket = tickets.issue({ trackId: 5, highest: "24/192" });
+    const ticket = tickets.issue({ trackId: 5, highest: "24/192", legacyOnly: false });
     server = await startServer({ port: 0, player: { audio: () => audio, tickets } });
     const body = await new Promise<number[]>((resolve, reject) => {
       http.get(`${server!.url}/audio/${ticket}`, (res) => {

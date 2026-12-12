@@ -15,9 +15,9 @@ const opened: OpenedAudio = {
   label: "FLAC 24/192",
 };
 
-function setup(over: { open?: () => Promise<OpenedAudio>; connected?: boolean } = {}) {
+function setup(over: { open?: () => Promise<OpenedAudio>; connected?: boolean; legacy?: boolean } = {}) {
   const tickets = new AudioTickets();
-  const ticket = tickets.issue({ trackId: 5, highest: "24/192" });
+  const ticket = tickets.issue({ trackId: 5, highest: "24/192", legacyOnly: over.legacy === true });
   const read = vi.fn(async function* (_o: OpenedAudio, start: number, end: number) {
     yield Uint8Array.from([start, end]);
   });
@@ -74,6 +74,11 @@ describe("audioResponse", () => {
     expect(r.headers["Content-Range"]).toBeUndefined();
     await collect(r.body);
     expect(read).toHaveBeenCalledWith(opened, 0, 999);
+  });
+  it("reopens by the path choice the ticket carries", async () => {
+    const { call, audio } = setup({ legacy: true });
+    await call();
+    expect(audio.open).toHaveBeenCalledWith(5, "24/192", { legacyOnly: true });
   });
   it("serves a range with 206 and the bytes of that range", async () => {
     const { call } = setup();

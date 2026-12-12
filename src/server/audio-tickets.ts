@@ -11,6 +11,8 @@ import type { PlayerQuality } from "../services/qobuz/audio/formats.js";
 export interface TicketEntry {
   trackId: number;
   highest: PlayerQuality;
+  /** Opened by the plain stream URL only (the "older stream path" preference at the time). */
+  legacyOnly: boolean;
 }
 
 const LIFETIME_MS = 12 * 60 * 60 * 1000;

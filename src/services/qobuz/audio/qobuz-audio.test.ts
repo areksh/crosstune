@@ -245,6 +245,39 @@ describe("QobuzAudio.open", () => {
     expect(fake.client.cmafFileUrl).toHaveBeenCalledTimes(2);
   });
 
+  it("with legacyOnly never touches CMAF and steps down by the stream URL", async () => {
+    const fake = fakeClient({ legacy: { 27: { restrictions: ["FormatRestrictedByFormatAvailability"] }, 7: {}, 6: {} } });
+    const opened = await audioOver(fake).open(TRACK, "24/192", { legacyOnly: true });
+    expect(opened).toMatchObject({ key: "123:7", path: "legacy", size: LEGACY_FILE.length });
+    expect(fake.client.startCmafSession).not.toHaveBeenCalled();
+    expect(fake.client.cmafFileUrl).not.toHaveBeenCalled();
+    expect(fake.client.getFileUrl.mock.calls.map((c) => c[1])).toEqual([27, 7]);
+  });
+
+  it("with legacyOnly keeps the sample-only and unavailable errors", async () => {
+    const sample = fakeClient({ legacy: { 27: { sample: true }, 7: {}, 6: {}, 5: {} } });
+    sample.client.getFileUrl.mockImplementation(async (trackId, formatId) => ({
+      url: `https://cdn.test/legacy/${trackId}/${formatId}`, formatId, mimeType: "audio/flac", sample: true, restrictions: [],
+    }));
+    expect((await rejection(audioOver(sample).open(TRACK, "24/192", { legacyOnly: true }))).kind).toBe("sample-only");
+    expect((await rejection(audioOver(fakeClient({ legacy: {} })).open(TRACK, "24/192", { legacyOnly: true }))).kind).toBe("unavailable");
+  });
+
+  it("does not reuse a remembered CMAF song once legacyOnly is on, and not the reverse", async () => {
+    const fake = fakeClient({ legacy: { 27: {}, 7: {}, 6: {} } });
+    const audio = audioOver(fake);
+    const cmaf = await audio.open(TRACK, "24/192");
+    expect(cmaf.path).toBe("cmaf");
+    const legacy = await audio.open(TRACK, "24/192", { legacyOnly: true });
+    expect(legacy.path).toBe("legacy");
+    expect(fake.client.getFileUrl).toHaveBeenCalledTimes(1);
+    // The legacy entry is now the remembered one; the switch off reuses it as is (unchanged behaviour).
+    expect(await audio.open(TRACK, "24/192")).toEqual(legacy);
+    expect(fake.client.cmafFileUrl).toHaveBeenCalledTimes(1);
+    // And a legacy read still works by its own route.
+    expect((await readAll(audio, legacy, 0, 9)).length).toBe(10);
+  });
+
   it("renews a session with under 60 s left before the next file call", async () => {
     const fake = fakeClient();
     const audio = audioOver(fake);
