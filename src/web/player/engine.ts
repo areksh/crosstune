@@ -8,7 +8,7 @@
 
 import { playerConfig, playerTicket, type Track } from "../api.js";
 import { artworkOn } from "../artwork.js";
-import { endedNext, giveUpAfterErrors, holdsForInterruption, resumeAction, shownTimes, skipNext, skipPrevious } from "../../ui/player/controls.js";
+import { endedNext, giveUpAfterErrors, holdsForInterruption, resumeAction, shownTimes, skipNext, skipPrevious, spaceToggles } from "../../ui/player/controls.js";
 import { playable } from "../../ui/player/playable.js";
 import {
   clearUpcoming,
@@ -438,7 +438,14 @@ export async function startEngine(): Promise<void> {
   a.addEventListener("volumechange", emit);
   wireMediaSession();
   document.addEventListener("keydown", (event) => {
-    if (event.code === "Space" && !event.ctrlKey && !event.metaKey && !event.altKey && !typing(event.target) && current(state) !== undefined) {
+    const toggles = spaceToggles({
+      code: event.code,
+      modifier: event.ctrlKey || event.metaKey || event.altKey,
+      typing: typing(event.target),
+      hasSong: current(state) !== undefined,
+      dialogOpen: document.querySelector("dialog[open]") !== null,
+    });
+    if (toggles) {
       event.preventDefault();
       toggle();
     }

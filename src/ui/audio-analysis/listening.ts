@@ -61,3 +61,20 @@ export function abxScore(s: AbxState): { trial: number; trials: number; correct:
   const out = { trial: Math.min(trials, s.given.length + 1), trials, correct, done };
   return done ? { ...out, p: abxPValue(correct, trials) } : out;
 }
+
+/**
+ * A key in Compare: 1-6 switch to that song, Space plays or stops. Nothing
+ * with a modifier or in a field; Space on a focused button stays the button's.
+ */
+export function compareKey(k: {
+  key: string;
+  code: string;
+  modifier: boolean;
+  inField: boolean;
+  onButton: boolean;
+}): { kind: "switch"; index: number } | { kind: "toggle" } | undefined {
+  if (k.modifier || k.inField) return undefined;
+  if (/^[1-6]$/.test(k.key)) return { kind: "switch", index: Number(k.key) - 1 };
+  if (k.code === "Space" && !k.onButton) return { kind: "toggle" };
+  return undefined;
+}

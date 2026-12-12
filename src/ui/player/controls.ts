@@ -72,3 +72,12 @@ export function resumeAction(wasPlaying: boolean, sameLoad: boolean, ticketArriv
   if (!wasPlaying || !sameLoad) return "none";
   return ticketArrived ? "play" : "let-load-play";
 }
+
+/**
+ * Whether Space toggles the player: a bare Space, not typed into a field or
+ * pressed on a control, with a song to play, and no modal dialog over the
+ * page (Compare has its own listening, and the player is paused under it).
+ */
+export function spaceToggles(k: { code: string; modifier: boolean; typing: boolean; hasSong: boolean; dialogOpen: boolean }): boolean {
+  return k.code === "Space" && !k.modifier && !k.typing && k.hasSong && !k.dialogOpen;
+}

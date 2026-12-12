@@ -29,6 +29,8 @@ interface Running {
   offset: number;
   /** Not shown on the songs' cards (an ABX X). */
   hidden: boolean;
+  /** Level-matched whatever the switch says (ABX). */
+  matched: boolean;
 }
 
 let shared: AudioContext | undefined;
@@ -44,11 +46,14 @@ export class Listening {
   private running: Running | undefined;
   /** Where playing stopped, on the reference clock. */
   private stoppedAt = 0;
+  /** The song last played (not an ABX X): what Space starts again. */
+  private last: { index: number; matched: boolean } | undefined;
   private readonly listeners: Array<() => void> = [];
 
   constructor(
     private readonly songs: () => Array<Playable | undefined>,
-    private readonly gainOf: (index: number) => number,
+    /** The song's gain: level-matched when `matched`, else as the switch says. */
+    private readonly gainOf: (index: number, matched: boolean) => number,
   ) {}
 
   onChange(listener: () => void): void {
@@ -82,12 +87,14 @@ export class Listening {
   }
 
   /** Play song `index` from the reference clock's `at` (default: where things are now). */
-  play(index: number, options: { at?: number; hidden?: boolean } = {}): void {
+  play(index: number, options: { at?: number; hidden?: boolean; matched?: boolean } = {}): void {
     const song = this.songs()[index];
     if (song === undefined) return;
     const at = options.at ?? this.position();
     const from = alignedPosition(at, 0, song.offset, song.buffer.duration);
-    this.start(song.buffer, from, this.gainOf(index), { index, offset: song.offset, hidden: options.hidden === true });
+    const matched = options.matched === true;
+    if (options.hidden !== true) this.last = { index, matched };
+    this.start(song.buffer, from, this.gainOf(index, matched), { index, offset: song.offset, hidden: options.hidden === true, matched });
   }
 
   /** The preview window of song `index`, faded in and out. */
@@ -95,18 +102,28 @@ export class Listening {
     const song = this.songs()[index];
     if (song === undefined) return;
     const w = previewWindow(song.buffer.duration, startSeconds, lengthSeconds);
-    this.start(song.buffer, w.from, this.gainOf(index), {
+    this.start(song.buffer, w.from, this.gainOf(index, false), {
       index,
       offset: song.offset,
       hidden: false,
+      matched: false,
       length: Math.min(w.to, song.buffer.duration) - w.from,
       fade: PREVIEW_FADE_SECONDS,
     });
   }
 
+  /** Space: stop what plays, or play the last song played (else the first) from where things are. */
+  toggle(fallback: number): void {
+    if (this.running !== undefined) {
+      this.stop();
+      return;
+    }
+    this.play(this.last?.index ?? fallback, { matched: this.last?.matched ?? false });
+  }
+
   /** Play any buffer at the context's rate (the difference) from its start. */
   playBuffer(buffer: AudioBuffer): void {
-    this.start(buffer, 0, 1, { index: -1, offset: 0, hidden: false });
+    this.start(buffer, 0, 1, { index: -1, offset: 0, hidden: false, matched: false });
   }
 
   /** Move to `at` on the reference clock, carrying on with what plays. */
@@ -117,14 +134,14 @@ export class Listening {
       this.changed();
       return;
     }
-    this.play(r.index, { at, hidden: r.hidden });
+    this.play(r.index, { at, hidden: r.hidden, matched: r.matched });
   }
 
   /** Apply a changed gain to what plays. */
   refreshGain(): void {
     const r = this.running;
     if (r === undefined || r.index < 0) return;
-    r.gain.gain.setTargetAtTime(this.gainOf(r.index), this.context.currentTime, RAMP_SECONDS);
+    r.gain.gain.setTargetAtTime(this.gainOf(r.index, r.matched), this.context.currentTime, RAMP_SECONDS);
   }
 
   stop(): void {
@@ -149,7 +166,7 @@ export class Listening {
     buffer: AudioBuffer,
     from: number,
     level: number,
-    options: { index: number; offset: number; hidden: boolean; length?: number; fade?: number },
+    options: { index: number; offset: number; hidden: boolean; matched: boolean; length?: number; fade?: number },
   ): void {
     void this.context.resume();
     if (this.running !== undefined) this.release(this.running);
@@ -169,7 +186,7 @@ export class Listening {
     } else {
       source.start(now, Math.min(from, buffer.duration));
     }
-    const running: Running = { source, gain, index: options.index, startedAt: now, from, offset: options.offset, hidden: options.hidden };
+    const running: Running = { source, gain, index: options.index, startedAt: now, from, offset: options.offset, hidden: options.hidden, matched: options.matched };
     source.onended = () => {
       if (this.running !== running) return;
       this.stoppedAt = running.index >= 0 ? Math.max(0, this.position()) : this.stoppedAt;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { abxAnswer, abxCurrent, abxDone, abxScore, alignedPosition, levelGains, startAbx } from "./listening.js";
+import { abxAnswer, abxCurrent, abxDone, abxScore, alignedPosition, compareKey, levelGains, startAbx } from "./listening.js";
 
 describe("alignedPosition", () => {
   it("moves to the same point in the music", () => {
@@ -58,5 +58,23 @@ describe("ABX", () => {
     let s = startAbx(1, () => 0.9);
     s = abxAnswer(s, "B");
     expect(abxAnswer(s, "A")).toBe(s);
+  });
+});
+
+describe("compareKey", () => {
+  const base = { key: "1", code: "Digit1", modifier: false, inField: false, onButton: false };
+  it("switches to song n on keys 1-6", () => {
+    expect(compareKey(base)).toEqual({ kind: "switch", index: 0 });
+    expect(compareKey({ ...base, key: "6", code: "Digit6" })).toEqual({ kind: "switch", index: 5 });
+    expect(compareKey({ ...base, key: "7", code: "Digit7" })).toBeUndefined();
+  });
+  it("plays or stops on Space, but leaves Space to a focused button", () => {
+    expect(compareKey({ ...base, key: " ", code: "Space" })).toEqual({ kind: "toggle" });
+    expect(compareKey({ ...base, key: " ", code: "Space", onButton: true })).toBeUndefined();
+  });
+  it("ignores keys in a field or with a modifier", () => {
+    expect(compareKey({ ...base, inField: true })).toBeUndefined();
+    expect(compareKey({ ...base, modifier: true })).toBeUndefined();
+    expect(compareKey({ ...base, key: " ", code: "Space", inField: true })).toBeUndefined();
   });
 });

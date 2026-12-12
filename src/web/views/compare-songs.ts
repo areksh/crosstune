@@ -8,12 +8,13 @@
  */
 
 import { fetchAudio, playerConfig, playerTicket, type Track } from "../api.js";
+import { openDialog } from "../dialog.js";
 import { el } from "../dom.js";
 import { pauseForInterruption } from "../player/engine.js";
 import { titleOf } from "../tracks.js";
 import type { DifferenceResult, SongAnalysis } from "../../ui/audio-analysis/analyse.js";
 import { readFlacInfo, type FlacInfo } from "../../ui/audio-analysis/flac-info.js";
-import { abxAnswer, abxCurrent, abxScore, levelGains, startAbx, type AbxState } from "../../ui/audio-analysis/listening.js";
+import { abxAnswer, abxCurrent, abxScore, compareKey, levelGains, startAbx, type AbxState } from "../../ui/audio-analysis/listening.js";
 import { SONG_COLOURS } from "../../ui/audio-analysis/plot.js";
 import { bitIdenticalGroups, verdicts } from "../../ui/audio-analysis/verdicts.js";
 import { MAX_COMPARE } from "../../ui/player/compare-tray.js";
@@ -57,9 +58,11 @@ class Session {
 
   private diffChart: SpectrogramChart | undefined;
 
+  /** Gives the player back on close; set once the session exists (so a failed start never leaves it paused). */
+  resume: () => void = () => undefined;
+
   constructor(
     tracks: Track[],
-    private readonly resume: () => void,
     /** Said with the outcome: songs left out. */
     private readonly note: string,
   ) {
@@ -69,7 +72,7 @@ class Session {
     });
     this.listening = new Listening(
       () => this.songs.map((s) => s.listen),
-      (i) => (el<HTMLInputElement>("cs-level").checked ? (this.gains[i] ?? 1) : 1),
+      (i, matched) => (matched || el<HTMLInputElement>("cs-level").checked ? (this.gains[i] ?? 1) : 1),
     );
     this.listening.onChange(() => this.showListening());
     el("cs-songs").replaceChildren(...this.songs.map((s) => s.card.root));
@@ -80,7 +83,12 @@ class Session {
       });
       song.card.preview.addEventListener("click", () => this.listening.preview(i, this.preview.start, this.preview.length));
     });
+    // Nothing of the last session may show: its curves, legend, difference or enabled buttons.
+    resetPanels();
+    this.drawAverages();
+    this.fillPickers();
     el("cs-rate").textContent = kHz(this.listening.context.sampleRate);
+    this.showListening();
     this.timer = setInterval(() => this.showTime(), 200);
     void playerConfig()
       .then((c) => (this.preview = { start: c.previewStartSeconds, length: c.previewLengthSeconds }))
@@ -126,6 +134,7 @@ class Session {
         ),
       this.abort.signal,
     );
+    if (this.closed) return;
     const t1 = performance.now();
     const info = readFlacInfo(bytes);
     if (info !== undefined) song.info = info;
@@ -136,18 +145,29 @@ class Session {
     if (this.closed) return;
     const t2 = performance.now();
     // Hand the samples over and let go of them here: the worker holds the only copy.
+    // (If the browser refuses the transfer, they are copied; nothing here keeps them meanwhile.)
     let channels: Float32Array[] | undefined = channelsOf(full);
-    const transfer = channels.map((c) => c.buffer).filter((b): b is ArrayBuffer => b instanceof ArrayBuffer);
-    const analysed = this.worker.send({ kind: "analyse", channels, sampleRate: full.sampleRate, claimedBits: bits }, transfer, (step) =>
-      card.step(step),
-    );
+    const analysed = this.worker
+      .send(
+        { kind: "analyse", channels, sampleRate: full.sampleRate, claimedBits: bits },
+        channels.map((c) => c.buffer).filter((b): b is ArrayBuffer => b instanceof ArrayBuffer),
+        (step) => card.step(step),
+      )
+      // Handled at once, so a failure while the listening copy decodes is not reported as unhandled.
+      .then(
+        (reply) => ({ reply }),
+        (error: unknown) => ({ error }),
+      );
     channels = undefined;
     full = undefined;
     // Meanwhile, the copy to listen to, at the playback rate.
     const listenCopy = await this.listening.context.decodeAudioData(exactBuffer(bytes)).catch(() => undefined);
     bytes = undefined;
-    const reply = await analysed;
-    if (this.closed || reply.kind !== "analysed") return;
+    const outcome = await analysed;
+    if (this.closed) return;
+    if ("error" in outcome) throw outcome.error;
+    const reply = outcome.reply;
+    if (reply.kind !== "analysed") return;
     const t3 = performance.now();
     song.analysis = reply.analysis;
     const said = verdicts(reply.analysis, { claimedRate: info?.sampleRate ?? rate, claimedBits: bits });
@@ -249,6 +269,13 @@ class Session {
   }
 
   /* -- Listening -- */
+
+  /** Space: stop, or play the last song played (else the first that can) from where things are. */
+  toggle(): void {
+    const first = this.listenable()[0];
+    if (first === undefined && !this.listening.isPlaying()) return;
+    this.listening.toggle(first ?? 0);
+  }
 
   key(index: number): void {
     if (this.songs[index]?.listen === undefined) return;
@@ -369,7 +396,8 @@ class Session {
     const x = abxCurrent(run.state);
     if (which === "X" && x === undefined) return;
     const pick = which === "X" ? x : which;
-    this.listening.play(pick === "A" ? run.a : run.b, { hidden: which === "X" });
+    // Always level-matched: otherwise the louder one gives itself away.
+    this.listening.play(pick === "A" ? run.a : run.b, { hidden: which === "X", matched: true });
   }
 
   abxSay(choice: "A" | "B"): void {
@@ -409,17 +437,30 @@ class Session {
     this.difference = undefined;
     this.diffChart = undefined;
     el("cs-songs").replaceChildren();
-    el("cs-diff-result").textContent = "";
-    el("cs-diff-view").hidden = true;
-    el("cs-abx-run").hidden = true;
-    el("cs-abx-result").textContent = "";
-    el("cs-abx-start").textContent = `Start ${ABX_TRIALS} trials`;
-    for (const id of ["cs-diff-a", "cs-diff-b", "cs-abx-a", "cs-abx-b"]) {
-      el<HTMLSelectElement>(id).replaceChildren();
-      delete el(id).dataset["chosen"];
-    }
+    resetPanels();
     this.resume();
   }
+}
+
+/** Empty the shared panels: the average chart and legend, Difference, ABX and the pickers. */
+function resetPanels(): void {
+  const average = el<HTMLCanvasElement>("cs-average");
+  average.getContext("2d")?.clearRect(0, 0, average.width, average.height);
+  el("cs-legend").replaceChildren();
+  el("cs-diff-result").textContent = "";
+  el("cs-diff-view").hidden = true;
+  // A fresh canvas lets go of the last difference (its zoom handlers hold its spectrogram).
+  const diff = el<HTMLCanvasElement>("cs-diff-canvas");
+  diff.replaceWith(diff.cloneNode());
+  el("cs-abx-run").hidden = true;
+  el("cs-abx-result").textContent = "";
+  el("cs-abx-start").textContent = `Start ${ABX_TRIALS} trials`;
+  for (const id of ["cs-diff-a", "cs-diff-b", "cs-abx-a", "cs-abx-b"]) {
+    el<HTMLSelectElement>(id).replaceChildren();
+    delete el(id).dataset["chosen"];
+  }
+  el<HTMLButtonElement>("cs-diff-run").disabled = true;
+  el<HTMLButtonElement>("cs-abx-start").disabled = true;
 }
 
 /* ---- Wiring -------------------------------------------------------------- */
@@ -431,6 +472,10 @@ function inField(target: EventTarget | null): boolean {
   return target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && target.type === "text");
 }
 
+function onControl(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.closest("button, a, summary, input") !== null;
+}
+
 function wire(dialog: HTMLDialogElement): void {
   if (wired) return;
   wired = true;
@@ -439,12 +484,22 @@ function wire(dialog: HTMLDialogElement): void {
     session = undefined;
   });
   el("cs-close").addEventListener("click", () => dialog.close());
-  dialog.addEventListener("keydown", (event) => {
-    if (event.ctrlKey || event.metaKey || event.altKey || inField(event.target)) return;
-    if (/^[1-6]$/.test(event.key)) {
-      event.preventDefault();
-      session?.key(Number(event.key) - 1);
-    }
+  // On the document, not the dialog: after a click on a canvas the focus is on the body, outside it.
+  document.addEventListener("keydown", (event) => {
+    if (!dialog.open) return;
+    const action = compareKey({
+      key: event.key,
+      code: event.code,
+      modifier: event.ctrlKey || event.metaKey || event.altKey,
+      inField: inField(event.target),
+      onButton: onControl(event.target),
+    });
+    if (action === undefined) return;
+    // Compare's own: never the paused player's behind it.
+    event.preventDefault();
+    event.stopPropagation();
+    if (action.kind === "switch") session?.key(action.index);
+    else session?.toggle();
   });
   el("cs-stop").addEventListener("click", () => session?.listening.stop());
   el("cs-seek").addEventListener("input", () => session?.seekInput());
@@ -476,9 +531,30 @@ export function openCompare(tracks: Track[]): void {
   // Modal: nothing behind it can open another while it is open.
   if (dialog.open) return;
   const songs = tracks.filter(playable).slice(0, MAX_COMPARE);
+  if (songs.length < 2) {
+    void openDialog({
+      title: "Compare songs",
+      body: [
+        `Compare needs at least 2 Qobuz songs that can play; ${songs.length === 0 ? "none" : "only 1"} of the ` +
+          `${tracks.length === 1 ? "song" : `${tracks.length} songs`} chosen can.`,
+      ],
+      confirm: "Close",
+      cancel: null,
+    });
+    return;
+  }
   const left = tracks.length - songs.length;
   const note = left > 0 ? `${left} left out: only Qobuz songs that play, up to ${MAX_COMPARE}` : "";
-  session = new Session(songs, pauseForInterruption(), note);
   dialog.showModal();
-  void session.run();
+  let created: Session;
+  try {
+    created = new Session(songs, note);
+  } catch (error) {
+    dialog.close();
+    throw error;
+  }
+  // Paused only once the session can give it back.
+  created.resume = pauseForInterruption();
+  session = created;
+  void created.run();
 }

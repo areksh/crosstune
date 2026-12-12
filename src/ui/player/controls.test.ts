@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { endedNext, formatTime, giveUpAfterErrors, holdsForInterruption, resumeAction, shownTimes, skipNext, skipPrevious } from "./controls.js";
+import { endedNext, formatTime, giveUpAfterErrors, holdsForInterruption, resumeAction, shownTimes, skipNext, skipPrevious, spaceToggles } from "./controls.js";
 import { current, startQueue, type QueueItem, type RepeatMode } from "./queue.js";
 
 const item = (n: number): QueueItem => ({ id: `qobuz:${n}` as QueueItem["id"], title: `T${n}`, artistKey: `a${n}` });
@@ -86,5 +86,19 @@ describe("resumeAction", () => {
   it("plays once the ticket has arrived, else leaves it to the pending load", () => {
     expect(resumeAction(true, true, true)).toBe("play");
     expect(resumeAction(true, true, false)).toBe("let-load-play");
+  });
+});
+
+describe("spaceToggles", () => {
+  const base = { code: "Space", modifier: false, typing: false, hasSong: true, dialogOpen: false };
+  it("toggles the player on a bare Space with a song and nothing over the page", () => {
+    expect(spaceToggles(base)).toBe(true);
+  });
+  it("leaves Space alone in a field, with a modifier, without a song or under an open dialog", () => {
+    expect(spaceToggles({ ...base, typing: true })).toBe(false);
+    expect(spaceToggles({ ...base, modifier: true })).toBe(false);
+    expect(spaceToggles({ ...base, hasSong: false })).toBe(false);
+    expect(spaceToggles({ ...base, dialogOpen: true })).toBe(false);
+    expect(spaceToggles({ ...base, code: "KeyK" })).toBe(false);
   });
 });
