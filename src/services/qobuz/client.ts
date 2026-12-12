@@ -1186,6 +1186,8 @@ export class QobuzClient {
         "Content-Type": "application/x-www-form-urlencoded",
       },
       body: form.toString(),
+      // A 400 here is a refused seed or signature: retrying only delays the stream-URL fallback.
+      retryOn400: false,
     });
     this.#ensureAudioOk(response, "session/start", false);
     const body = asRecord(await response.json());

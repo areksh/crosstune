@@ -1665,12 +1665,15 @@ describe("QobuzClient audio calls", () => {
     expect((error as QobuzError).kind).toBe("api-response");
   });
 
-  it("answers a 400 from either file call at once, without the backoff", async () => {
-    for (const path of ["/track/getFileUrl", "/file/url"]) {
+  it("answers a 400 from either file call or session/start at once, without the backoff", async () => {
+    for (const path of ["/track/getFileUrl", "/file/url", "/session/start"]) {
       const { client, recorded } = await audioClient((r) =>
         sessionResponse(r) ?? (r.url.pathname.endsWith(path) ? new Response("{}", { status: 400 }) : undefined),
       );
-      const call = path === "/file/url" ? client.cmafFileUrl(1, 6, "sid") : client.getFileUrl(1, 6);
+      const call =
+        path === "/file/url" ? client.cmafFileUrl(1, 6, "sid")
+        : path === "/session/start" ? client.startCmafSession()
+        : client.getFileUrl(1, 6);
       const error = await call.catch((e: unknown) => e);
       expect((error as QobuzError).kind).toBe("api-response");
       expect(recorded.filter((r) => r.url.pathname.endsWith(path))).toHaveLength(1);
