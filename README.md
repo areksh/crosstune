@@ -1814,9 +1814,13 @@ What the verdicts mean, and where they stop:
 
 - *Content stops at N kHz: likely a CD master* -- a file that claims a high
   sample rate (24/96, say) but whose content stops below a quarter of that
-  rate, well under what the format could hold (a CD's content ends near 22
-  kHz). That suggests it was made from a CD master. It is a hint, not proof: a quiet record
-  or a low-passed mix looks the same.
+  rate, well under what the format could hold, and within what a CD or a 48
+  kHz master carries (24 kHz or below; a CD's content ends near 22 kHz). That
+  suggests it was made from a CD master. It is a hint, not proof: a quiet
+  record or a low-passed mix looks the same.
+- *Content stops at N kHz: likely a lower-rate master* -- the same, but the
+  content goes past 24 kHz: a 24/192 file whose content stops at 40 kHz, say,
+  was likely made from an 88.2 or 96 kHz master, not a CD.
 - *Cliff at N kHz: a lossy source* -- the spectrum drops sharply below 20 kHz
   (an MP3 or similar leaves a shelf like that). A strong sign the file was
   made from a lossy source, though some old recordings are genuinely limited

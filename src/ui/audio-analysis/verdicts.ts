@@ -7,10 +7,16 @@ import type { SongAnalysis } from "./analyse.js";
 
 const kHz = (hz: number): string => (hz / 1000).toFixed(1);
 
+/** The highest a CD (44.1 kHz) or 48 kHz master can carry, in Hz. */
+const CD_BAND_HZ = 24000;
+
 /**
  * The verdicts that apply, in a fixed order. A cliff below 20 kHz is called a
- * lossy source and then not also a CD master: the cliff is the more telling.
- * `claimedRate` is in Hz.
+ * lossy source and then not also a master of a lower rate: the cliff is the
+ * more telling. A file claiming more than 48 kHz whose content stops below a
+ * quarter of its rate was likely made from a CD master when the content
+ * stops within the CD band (24 kHz), else from some lower-rate master (a
+ * 176.4 or 192 kHz file stopping at 40 kHz, say). `claimedRate` is in Hz.
  */
 export function verdicts(a: SongAnalysis, info: { claimedRate: number; claimedBits: number }): string[] {
   const out: string[] = [];
@@ -18,8 +24,8 @@ export function verdicts(a: SongAnalysis, info: { claimedRate: number; claimedBi
   const lossy = cliff && hz > 0 && hz < 20000;
   if (lossy) {
     out.push(`Cliff at ${kHz(hz)} kHz: a lossy source`);
-  } else if (hz > 0 && info.claimedRate > 48000 && hz < 0.5 * (info.claimedRate / 2)) {
-    out.push(`Content stops at ${kHz(hz)} kHz: likely a CD master`);
+  } else if (hz > 0 && info.claimedRate > 48000 && hz < info.claimedRate / 4) {
+    out.push(`Content stops at ${kHz(hz)} kHz: likely a ${hz <= CD_BAND_HZ ? "CD" : "lower-rate"} master`);
   }
   if (a.realBits < info.claimedBits) out.push(`Only ${a.realBits} of ${info.claimedBits} bits carry sound`);
   if (a.clipping.runs > 0) out.push(`Clipped in ${a.clipping.runs} ${a.clipping.runs === 1 ? "place" : "places"}`);

@@ -576,17 +576,23 @@ function selectedPlayable(): Entry[] {
     .filter((entry): entry is Entry => entry !== undefined && playable(entry));
 }
 
+/** Every selected song goes to Compare, which takes up to 6 Qobuz songs that play and notes how many it left out. */
 function compareSelected(): void {
-  openCompare(selectedPlayable());
+  const { entries } = current();
+  openCompare(selectedInOrder().flatMap((id) => entries.get(id) ?? []));
 }
 
-/** Compare takes 2 to 6 Qobuz songs. */
+/** Compare needs at least 2 Qobuz songs that play. */
 function renderCompareButton(): void {
   const node = document.getElementById("pl-compare-selected") as HTMLButtonElement | null;
   if (node === null) return;
   const count = selectedPlayable().length;
-  node.disabled = count < 2 || count > MAX_COMPARE;
-  node.title = node.disabled ? `Select 2 to ${MAX_COMPARE} Qobuz songs to compare them` : "";
+  node.disabled = count < 2;
+  node.title = node.disabled
+    ? `Select at least 2 Qobuz songs to compare them`
+    : count > MAX_COMPARE
+      ? `Compares the first ${MAX_COMPARE} Qobuz songs selected`
+      : "";
 }
 
 function renderBar(): void {

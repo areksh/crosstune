@@ -37,6 +37,30 @@ describe("verdicts", () => {
     ]);
   });
 
+  it("at 176.4 and 192 kHz, calls content within the CD band a CD master and above it a lower-rate master", () => {
+    for (const claimedRate of [176400, 192000]) {
+      const at = (hz: number) => verdicts(clean({ sampleRate: claimedRate, cutoff: { hz, cliff: false } }), { claimedRate, claimedBits: 24 });
+      expect(at(20000)).toEqual(["Content stops at 20.0 kHz: likely a CD master"]);
+      expect(at(24000)).toEqual(["Content stops at 24.0 kHz: likely a CD master"]);
+      expect(at(30000)).toEqual(["Content stops at 30.0 kHz: likely a lower-rate master"]);
+      expect(at(40000)).toEqual(["Content stops at 40.0 kHz: likely a lower-rate master"]);
+      expect(at(claimedRate / 4 + 100)).toEqual([]);
+      expect(at(16000).length).toBe(1);
+    }
+  });
+
+  it("at 88.2 kHz says nothing about content above a quarter of the rate", () => {
+    const at = (hz: number) => verdicts(clean({ sampleRate: 88200, cutoff: { hz, cliff: false } }), { claimedRate: 88200, claimedBits: 24 });
+    expect(at(21000)).toEqual(["Content stops at 21.0 kHz: likely a CD master"]);
+    expect(at(23000)).toEqual([]);
+  });
+
+  it("calls a cliff below 20 kHz at 192 kHz a lossy source, and only that", () => {
+    expect(verdicts(clean({ cutoff: { hz: 16000, cliff: true } }), { claimedRate: 192000, claimedBits: 24 })).toEqual([
+      "Cliff at 16.0 kHz: a lossy source",
+    ]);
+  });
+
   it("does not call a 44.1 or 48 kHz file a CD master", () => {
     const cd = clean({ sampleRate: 44100, cutoff: { hz: 10000, cliff: false } });
     expect(verdicts(cd, { claimedRate: 44100, claimedBits: 16 })).toEqual([]);
