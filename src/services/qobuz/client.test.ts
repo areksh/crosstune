@@ -1681,6 +1681,40 @@ describe("QobuzClient audio calls", () => {
     );
   });
 
+  it("startCmafSession refuses an answer without infos or expires_at", async () => {
+    for (const body of [
+      { session_id: "s", expires_at: 1 },
+      { session_id: "s", infos: "a.b" },
+    ]) {
+      const { client } = await audioClient((r) =>
+        sessionResponse(r) ??
+        (r.url.pathname.endsWith("/session/start") ? new Response(JSON.stringify(body), { status: 200 }) : undefined),
+      );
+      const error = await client.startCmafSession().catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(QobuzError);
+      expect((error as QobuzError).kind).toBe("api-response");
+    }
+  });
+
+  it("a 400 from file/url does not blame the cached app secret", async () => {
+    const rejected: string[] = [];
+    const client = new QobuzClient({
+      fetchImpl: (async (input: string | URL | Request) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith("/user/login")) {
+          return new Response(JSON.stringify(validSessionBody()), { status: 200 });
+        }
+        return new Response("{}", { status: 400 });
+      }) as typeof fetch,
+      now: () => NOW,
+      sleep: async () => {},
+    });
+    client.initFromCache({ appId: "1", secret: "good" }, () => rejected.push("x"));
+    await client.loginWithToken("tok").catch(() => undefined);
+    await expect(client.cmafFileUrl(1, 7, "sid")).rejects.toBeInstanceOf(QobuzError);
+    expect(rejected).toEqual([]);
+  });
+
   it("fetchCdn sends no app id or token, with the range, and never logs the URL", async () => {
     const lines: string[] = [];
     const recorded: RecordedRequest[] = [];

@@ -1169,10 +1169,13 @@ export class QobuzClient {
     this.#ensureAudioOk(response, "session/start");
     const body = asRecord(await response.json());
     const expiresAt = body["expires_at"];
+    if (typeof expiresAt !== "number") {
+      throw new QobuzError("api-response", "session/start answered without expires_at");
+    }
     return {
       sessionId: requireString(body["session_id"], "session/start", "session_id"),
-      expiresAt: typeof expiresAt === "number" ? expiresAt : 0,
-      infos: typeof body["infos"] === "string" ? body["infos"] : "",
+      expiresAt,
+      infos: requireString(body["infos"], "session/start", "infos"),
     };
   }
 
@@ -1191,6 +1194,7 @@ export class QobuzClient {
         request_sig: cmafRequestSig("fileurl", args, timestamp, this.cmafSeed),
       },
       headers: { ...this.#userHeaders(), "X-Session-Id": sessionId },
+      judgesSecret: false,
     });
     this.#ensureAudioOk(response, "file/url");
     const body = asRecord(await response.json());
@@ -1386,6 +1390,11 @@ export class QobuzClient {
       body?: string;
       /** Retry an HTTP 400 with exponential backoff (default true). */
       retryOn400?: boolean;
+      /**
+       * Whether the answer says anything about the app secret (default true).
+       * False for a request signed with another key, such as the CMAF seed.
+       */
+      judgesSecret?: boolean;
     },
   ): Promise<Response> {
     const url = new URL(buildUrl(path));
@@ -1413,7 +1422,7 @@ export class QobuzClient {
         await this.#sleep(delay);
         continue;
       }
-      if (options.query?.["request_sig"] !== undefined) {
+      if (options.query?.["request_sig"] !== undefined && options.judgesSecret !== false) {
         this.#judgeCachedSecret(response.status);
       }
       return response;
