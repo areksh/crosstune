@@ -115,6 +115,14 @@ export class QobuzService implements MusicService {
     this.#client = client;
   }
 
+  /**
+   * The Qobuz client itself, for the player glue only (which builds its
+   * `QobuzAudio` over it); everything else goes through the service's methods.
+   */
+  audioClient(): QobuzClient {
+    return this.#client;
+  }
+
   account(): Account | undefined {
     const session = this.#client.session;
     return session === undefined

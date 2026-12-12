@@ -349,6 +349,8 @@ describe("recordingClient", () => {
       "service",
       "scoped",
       "all",
+      // Qobuz's client for the player glue only, which reads audio and writes nothing.
+      "audioClient",
     ]);
     const view = new ServiceHub().scoped("qobuz");
     for (const prototype of [QobuzService.prototype, ServiceHub.prototype, Object.getPrototypeOf(view)]) {

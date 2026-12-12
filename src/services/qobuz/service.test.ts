@@ -132,6 +132,11 @@ describe("QobuzService", () => {
     ).toEqual({ id: "qobuz:8", displayName: "Arek", plan: "Studio" });
     expect(adapter({ session: undefined }).account()).toBeUndefined();
   });
+
+  it("hands the player glue its client", () => {
+    const client = { session: undefined };
+    expect(new QobuzService(client as never).audioClient()).toBe(client);
+  });
 });
 
 describe("QobuzService and odd data", () => {
