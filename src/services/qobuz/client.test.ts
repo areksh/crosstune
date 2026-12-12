@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { QobuzClient } from "./client.js";
+import { CMAF_FALLBACK_SEED, cmafRequestSig } from "./audio/cmaf-crypto.js";
 import { QobuzError } from "./errors.js";
+import { signGetFileUrl } from "./signing.js";
 
 // Synthetic bundle whose seed block round-trips to "qobuztestsecret001"
 // (see bundle.test.ts), with an app id and an OAuth private key.
@@ -1509,5 +1511,194 @@ describe("QobuzClient.updatePlaylist", () => {
     const { client } = await initedClient({ loginBody: validSessionBody(), playlistUpdateStatus: 403 });
     await client.loginWithOAuthCode("code");
     await expect(client.updatePlaylist(555, { name: "X" })).rejects.toThrow("playlist/update failed with HTTP 403");
+  });
+});
+
+describe("QobuzClient audio calls", () => {
+  const SEED32 = "0123456789abcdef0123456789abcdef";
+  const NOW = 1700000000;
+
+  async function audioClient(
+    handler: (r: RecordedRequest) => Response | undefined,
+    bundleExtra = "",
+  ) {
+    const recorded: RecordedRequest[] = [];
+    const client = new QobuzClient({
+      fetchImpl: makeFetch({ recorded, bundleJs: BUNDLE_WITH_KEY + bundleExtra, loginBody: validSessionBody() }),
+      now: () => NOW,
+    });
+    await client.init();
+    // Wrap: answer the audio paths from the handler, record them too.
+    const audioRecorded: RecordedRequest[] = [];
+    const audioClient = new QobuzClient({
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(String(input));
+        const r: RecordedRequest = {
+          url,
+          headers: new Headers(init?.headers),
+          method: init?.method ?? "GET",
+          body: typeof init?.body === "string" ? init.body : undefined,
+        };
+        audioRecorded.push(r);
+        return handler(r) ?? new Response("{}", { status: 200 });
+      }) as typeof fetch,
+      now: () => NOW,
+    });
+    audioClient.initFromCache({ ...client.credentials });
+    await audioClient.loginWithToken("tok-session").catch(() => undefined);
+    return { client: audioClient, recorded: audioRecorded };
+  }
+
+  function sessionResponse(r: RecordedRequest): Response | undefined {
+    if (r.url.pathname.endsWith("/user/login")) {
+      return new Response(JSON.stringify(validSessionBody()), { status: 200 });
+    }
+    return undefined;
+  }
+
+  it("uses the bundle's cmaf seed, else the fallback, and caches it", async () => {
+    const withSeed = await initedClient({ bundleJs: BUNDLE_WITH_KEY + `;cmafSeed:"${SEED32}"` });
+    expect(withSeed.client.cmafSeed).toBe(SEED32);
+    expect(withSeed.client.credentials.cmafSeed).toBe(SEED32);
+    const without = await initedClient({});
+    expect(without.client.cmafSeed).toBe(CMAF_FALLBACK_SEED);
+    expect("cmafSeed" in without.client.credentials).toBe(false);
+
+    const cached = new QobuzClient({ fetchImpl: makeFetch({ recorded: [] }), now: () => NOW });
+    cached.initFromCache({ appId: "1", secret: "s", cmafSeed: SEED32 });
+    expect(cached.cmafSeed).toBe(SEED32);
+    expect(cached.credentials.cmafSeed).toBe(SEED32);
+  });
+
+  it("getFileUrl signs the legacy request and parses the answer", async () => {
+    const { client, recorded } = await audioClient((r) =>
+      sessionResponse(r) ??
+      (r.url.pathname.endsWith("/track/getFileUrl")
+        ? new Response(
+            JSON.stringify({
+              url: "https://cdn/x.flac",
+              format_id: 27,
+              mime_type: "audio/flac",
+              bit_depth: 24,
+              sampling_rate: 96,
+              sample: false,
+              restrictions: [{ code: "TrackRestrictedByRightsHolders" }],
+            }),
+            { status: 200 },
+          )
+        : undefined),
+    );
+    const file = await client.getFileUrl(123, 27);
+    expect(file).toEqual({
+      url: "https://cdn/x.flac",
+      formatId: 27,
+      mimeType: "audio/flac",
+      bitDepth: 24,
+      samplingRate: 96,
+      sample: false,
+      restrictions: ["TrackRestrictedByRightsHolders"],
+    });
+    const req = recorded.find((r) => r.url.pathname.endsWith("/track/getFileUrl"))!;
+    expect(req.url.searchParams.get("format_id")).toBe("27");
+    expect(req.url.searchParams.get("intent")).toBe("stream");
+    expect(req.url.searchParams.get("track_id")).toBe("123");
+    expect(req.url.searchParams.get("request_sig")).toBe(
+      signGetFileUrl(123, 27, NOW, "qobuztestsecret001"),
+    );
+    expect(req.headers.get("X-User-Auth-Token")).toBe("tok-session");
+  });
+
+  it("maps 404 to an unavailable api-response, 429 to rate-limited, 401 to authentication", async () => {
+    for (const [status, kind, text] of [
+      [404, "api-response", "unavailable"],
+      [429, "rate-limited", ""],
+      [401, "authentication", ""],
+    ] as const) {
+      const { client } = await audioClient((r) =>
+        sessionResponse(r) ??
+        (r.url.pathname.endsWith("/track/getFileUrl") ? new Response("{}", { status }) : undefined),
+      );
+      const error = await client.getFileUrl(1, 6).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(QobuzError);
+      expect((error as QobuzError).kind).toBe(kind);
+      expect((error as QobuzError).message).toContain(text);
+    }
+  });
+
+  it("startCmafSession posts a form with the sessionstart signature", async () => {
+    const { client, recorded } = await audioClient((r) =>
+      sessionResponse(r) ??
+      (r.url.pathname.endsWith("/session/start")
+        ? new Response(JSON.stringify({ session_id: "sid-1", expires_at: 1700003600, infos: "a.b" }), { status: 200 })
+        : undefined),
+    );
+    const session = await client.startCmafSession();
+    expect(session).toEqual({ sessionId: "sid-1", expiresAt: 1700003600, infos: "a.b" });
+    const req = recorded.find((r) => r.url.pathname.endsWith("/session/start"))!;
+    expect(req.method).toBe("POST");
+    const form = new URLSearchParams(req.body);
+    expect(form.get("profile")).toBe("qbz-1");
+    expect(form.get("request_ts")).toBe(String(NOW));
+    expect(form.get("request_sig")).toBe(
+      cmafRequestSig("sessionstart", { profile: "qbz-1" }, NOW, client.cmafSeed),
+    );
+    expect(req.headers.get("Content-Type")).toContain("application/x-www-form-urlencoded");
+    expect(req.headers.get("X-User-Auth-Token")).toBe("tok-session");
+  });
+
+  it("cmafFileUrl sends the session id and the fileurl signature", async () => {
+    const { client, recorded } = await audioClient((r) =>
+      sessionResponse(r) ??
+      (r.url.pathname.endsWith("/file/url")
+        ? new Response(
+            JSON.stringify({
+              url_template: "https://cdn/$SEGMENT$",
+              key: "k.v",
+              n_segments: 12,
+              format_id: 7,
+              mime_type: "audio/mp4",
+              bit_depth: 24,
+              sampling_rate: 96,
+              sample: false,
+            }),
+            { status: 200 },
+          )
+        : undefined),
+    );
+    const file = await client.cmafFileUrl(5, 7, "sid-1");
+    expect(file).toMatchObject({
+      urlTemplate: "https://cdn/$SEGMENT$",
+      key: "k.v",
+      segmentCount: 12,
+      formatId: 7,
+      sample: false,
+      restrictions: [],
+    });
+    const req = recorded.find((r) => r.url.pathname.endsWith("/file/url"))!;
+    expect(req.headers.get("X-Session-Id")).toBe("sid-1");
+    expect(req.url.searchParams.get("request_sig")).toBe(
+      cmafRequestSig("fileurl", { format_id: "7", intent: "stream", track_id: "5" }, NOW, client.cmafSeed),
+    );
+  });
+
+  it("fetchCdn sends no app id or token, with the range, and never logs the URL", async () => {
+    const lines: string[] = [];
+    const recorded: RecordedRequest[] = [];
+    const client = new QobuzClient({
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        recorded.push({ url: new URL(String(input)), headers: new Headers(init?.headers), method: "GET", body: undefined });
+        return new Response("abc", { status: 206 });
+      }) as typeof fetch,
+      logger: { debug: (m) => lines.push(m) },
+    });
+    const response = await client.fetchCdn("https://cdn.example.com/seg?token=SECRET", { start: 0, end: 99 });
+    expect(response.status).toBe(206);
+    const headers = recorded[0]!.headers;
+    expect(headers.get("X-App-Id")).toBeNull();
+    expect(headers.get("X-User-Auth-Token")).toBeNull();
+    expect(headers.get("Range")).toBe("bytes=0-99");
+    expect(headers.get("User-Agent")).toBeTruthy();
+    expect(lines.join("\n")).toContain("cdn.example.com");
+    expect(lines.join("\n")).not.toContain("SECRET");
   });
 });

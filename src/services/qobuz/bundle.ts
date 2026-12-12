@@ -28,6 +28,8 @@ export interface BundleTokens {
   secrets: string[];
   /** OAuth private key for the `/oauth/callback` exchange; absent on older bundles. */
   privateKey?: string;
+  /** The app seed for CMAF streams; absent when the bundle's shape is not recognised. */
+  cmafSeed?: string;
 }
 
 /**
@@ -149,14 +151,32 @@ export function extractPrivateKey(bundle: string): string | undefined {
   return match?.[1];
 }
 
-/** Parse app id, secrets and (optional) private key out of bundle content. */
+/**
+ * Extract the 32-hex app seed for CMAF streams (`cmafSeed:"<hex>"`, or the same
+ * assigned with `=`). Tolerant by design: the live shape is not yet confirmed,
+ * so anything unrecognised gives `undefined`, never an error, and the client
+ * falls back to the known seed.
+ */
+export function extractCmafSeed(bundle: string): string | undefined {
+  const match = bundle.match(/cmafSeed["']?\s*[:=]\s*["']([a-fA-F0-9]{32})["']/);
+  return match?.[1];
+}
+
+/** Parse app id, secrets and (optional) private key and CMAF seed out of bundle content. */
 export function parseBundle(bundle: string): BundleTokens {
-  const appId = extractAppId(bundle);
-  const secrets = extractSecrets(bundle);
+  const tokens: BundleTokens = {
+    appId: extractAppId(bundle),
+    secrets: extractSecrets(bundle),
+  };
   const privateKey = extractPrivateKey(bundle);
-  return privateKey === undefined
-    ? { appId, secrets }
-    : { appId, secrets, privateKey };
+  if (privateKey !== undefined) {
+    tokens.privateKey = privateKey;
+  }
+  const cmafSeed = extractCmafSeed(bundle);
+  if (cmafSeed !== undefined) {
+    tokens.cmafSeed = cmafSeed;
+  }
+  return tokens;
 }
 
 /**

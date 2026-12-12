@@ -7,6 +7,7 @@
  * without live network access.
  */
 
+import { CMAF_FALLBACK_SEED, cmafRequestSig } from "./audio/cmaf-crypto.js";
 import { parseLoginResponse, type UserSession } from "./auth.js";
 import { fetchBundleTokens, type BundleTokens } from "./bundle.js";
 import { buildUrl, paths, REQUEST_TIMEOUT_MS } from "./endpoints.js";
@@ -67,6 +68,44 @@ const RELEASES_PAGE_SIZE = 100;
 const DEFAULT_MAX_RELEASES = 500;
 
 /** Split an array into consecutive slices of at most `size` items (size >= 1). */
+const CMAF_PROFILE = "qbz-1";
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+function requireString(value: unknown, what: string, field: string): string {
+  if (typeof value !== "string" || value === "") {
+    throw new QobuzError("api-response", `${what} answered without ${field}`);
+  }
+  return value;
+}
+
+/** The fields the two file calls share, read tolerantly. */
+function audioFacts(
+  body: Record<string, unknown>,
+  askedFormat: number,
+): Pick<LegacyFile, "formatId" | "mimeType" | "bitDepth" | "samplingRate" | "sample" | "restrictions"> {
+  const facts: Pick<LegacyFile, "formatId" | "mimeType" | "bitDepth" | "samplingRate" | "sample" | "restrictions"> = {
+    formatId: typeof body["format_id"] === "number" ? body["format_id"] : askedFormat,
+    mimeType: typeof body["mime_type"] === "string" ? body["mime_type"] : "",
+    sample: body["sample"] === true,
+    restrictions: Array.isArray(body["restrictions"])
+      ? body["restrictions"].flatMap((r: unknown) => {
+          const code = asRecord(r)["code"];
+          return typeof code === "string" ? [code] : [];
+        })
+      : [],
+  };
+  if (typeof body["bit_depth"] === "number") {
+    facts.bitDepth = body["bit_depth"];
+  }
+  if (typeof body["sampling_rate"] === "number") {
+    facts.samplingRate = body["sampling_rate"];
+  }
+  return facts;
+}
+
 function chunk<T>(items: readonly T[], size: number): T[][] {
   const chunks: T[][] = [];
   for (let i = 0; i < items.length; i += size) {
@@ -85,6 +124,40 @@ export interface ResolvedCredentials {
   appId: string;
   secret: string;
   privateKey?: string;
+  /** The bundle's CMAF seed, when it carried one. */
+  cmafSeed?: string;
+}
+
+/** What `track/getFileUrl` answers: one whole file at a URL, or a 30-second sample. */
+export interface LegacyFile {
+  url: string;
+  formatId: number;
+  mimeType: string;
+  bitDepth?: number;
+  samplingRate?: number;
+  sample: boolean;
+  restrictions: string[];
+}
+
+/** A started CMAF session; `infos` is the salt and info for the session key. */
+export interface CmafSession {
+  sessionId: string;
+  /** Unix seconds. */
+  expiresAt: number;
+  infos: string;
+}
+
+/** What `file/url` answers: a segment URL template, the wrapped key and the segment count. */
+export interface CmafFile {
+  urlTemplate: string;
+  key: string;
+  segmentCount: number;
+  formatId: number;
+  mimeType: string;
+  bitDepth?: number;
+  samplingRate?: number;
+  sample: boolean;
+  restrictions: string[];
 }
 
 /** The debug logging the client needs (satisfied structurally by the CLI logger). */
@@ -169,10 +242,22 @@ export class QobuzClient {
    */
   get credentials(): ResolvedCredentials {
     const tokens = this.#requireTokens();
-    const secret = this.#requireSecret();
-    return tokens.privateKey === undefined
-      ? { appId: tokens.appId, secret }
-      : { appId: tokens.appId, secret, privateKey: tokens.privateKey };
+    const credentials: ResolvedCredentials = {
+      appId: tokens.appId,
+      secret: this.#requireSecret(),
+    };
+    if (tokens.privateKey !== undefined) {
+      credentials.privateKey = tokens.privateKey;
+    }
+    if (tokens.cmafSeed !== undefined) {
+      credentials.cmafSeed = tokens.cmafSeed;
+    }
+    return credentials;
+  }
+
+  /** The app seed for CMAF streams: the bundle's, else the known one. */
+  get cmafSeed(): string {
+    return this.#tokens?.cmafSeed ?? CMAF_FALLBACK_SEED;
   }
 
   /**
@@ -191,14 +276,14 @@ export class QobuzClient {
    * cause does not discard a good cache.
    */
   initFromCache(credentials: ResolvedCredentials, onRejected?: () => void): void {
-    this.#tokens =
-      credentials.privateKey === undefined
-        ? { appId: credentials.appId, secrets: [credentials.secret] }
-        : {
-            appId: credentials.appId,
-            secrets: [credentials.secret],
-            privateKey: credentials.privateKey,
-          };
+    const tokens: BundleTokens = { appId: credentials.appId, secrets: [credentials.secret] };
+    if (credentials.privateKey !== undefined) {
+      tokens.privateKey = credentials.privateKey;
+    }
+    if (credentials.cmafSeed !== undefined) {
+      tokens.cmafSeed = credentials.cmafSeed;
+    }
+    this.#tokens = tokens;
     this.#validatedSecret = credentials.secret;
     this.#onCachedSecretRejected = onRejected;
   }
@@ -1038,6 +1123,136 @@ export class QobuzClient {
         return all;
       }
     }
+  }
+
+  /**
+   * The stream URL of one song in one format (`track/getFileUrl`, the legacy
+   * whole-file route). `sample` is true when Qobuz offers only its 30-second
+   * sample, as it does to an account without the rights.
+   */
+  async getFileUrl(trackId: number, formatId: number): Promise<LegacyFile> {
+    const timestamp = this.#now();
+    const response = await this.#request("GET", paths.trackGetFileUrl, {
+      query: {
+        track_id: String(trackId),
+        format_id: String(formatId),
+        intent: "stream",
+        request_ts: String(timestamp),
+        request_sig: signGetFileUrl(trackId, formatId, timestamp, this.#requireSecret()),
+      },
+      headers: this.#userHeaders(),
+    });
+    this.#ensureAudioOk(response, "track/getFileUrl");
+    const body = asRecord(await response.json());
+    return {
+      url: requireString(body["url"], "track/getFileUrl", "url"),
+      ...audioFacts(body, formatId),
+    };
+  }
+
+  /** Start a CMAF session (`session/start`), whose `infos` the session key is derived from. */
+  async startCmafSession(): Promise<CmafSession> {
+    const timestamp = this.#now();
+    const args = { profile: CMAF_PROFILE };
+    const form = new URLSearchParams({
+      ...args,
+      request_ts: String(timestamp),
+      request_sig: cmafRequestSig("sessionstart", args, timestamp, this.cmafSeed),
+    });
+    const response = await this.#request("POST", paths.sessionStart, {
+      headers: {
+        ...this.#userHeaders(),
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: form.toString(),
+    });
+    this.#ensureAudioOk(response, "session/start");
+    const body = asRecord(await response.json());
+    const expiresAt = body["expires_at"];
+    return {
+      sessionId: requireString(body["session_id"], "session/start", "session_id"),
+      expiresAt: typeof expiresAt === "number" ? expiresAt : 0,
+      infos: typeof body["infos"] === "string" ? body["infos"] : "",
+    };
+  }
+
+  /** The segmented, encrypted file of one song (`file/url`), within a started session. */
+  async cmafFileUrl(trackId: number, formatId: number, sessionId: string): Promise<CmafFile> {
+    const timestamp = this.#now();
+    const args = {
+      format_id: String(formatId),
+      intent: "stream",
+      track_id: String(trackId),
+    };
+    const response = await this.#request("GET", paths.fileUrl, {
+      query: {
+        ...args,
+        request_ts: String(timestamp),
+        request_sig: cmafRequestSig("fileurl", args, timestamp, this.cmafSeed),
+      },
+      headers: { ...this.#userHeaders(), "X-Session-Id": sessionId },
+    });
+    this.#ensureAudioOk(response, "file/url");
+    const body = asRecord(await response.json());
+    const segments = body["n_segments"];
+    if (typeof segments !== "number") {
+      throw new QobuzError("api-response", "file/url answered without a segment count");
+    }
+    return {
+      urlTemplate: requireString(body["url_template"], "file/url", "url_template"),
+      key: requireString(body["key"], "file/url", "key"),
+      segmentCount: segments,
+      ...audioFacts(body, formatId),
+    };
+  }
+
+  /**
+   * A plain GET of a CDN address (a stream URL or a segment): the User-Agent
+   * only, no app id and no token, and a `Range` when given. The address carries
+   * tokens, so only its host is logged. The caller judges the status.
+   */
+  async fetchCdn(url: string, range?: { start: number; end: number }): Promise<Response> {
+    const headers: Record<string, string> = { "User-Agent": this.#userAgent };
+    if (range !== undefined) {
+      headers["Range"] = `bytes=${range.start}-${range.end}`;
+    }
+    let host = "the CDN";
+    try {
+      host = new URL(url).host;
+    } catch {
+      // An unparseable address fails in fetch below, still without being logged.
+    }
+    try {
+      const response = await this.#fetch(url, {
+        method: "GET",
+        headers,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      this.#logger.debug(`GET ${host} -> ${response.status}`);
+      return response;
+    } catch (cause) {
+      this.#logger.debug(`GET ${host} -> no answer`);
+      throw new QobuzError("network", "The Qobuz audio server could not be reached", { cause });
+    }
+  }
+
+  /** The user's token with the app id; the audio calls need a signed-in user. */
+  #userHeaders(): Record<string, string> {
+    return {
+      ...this.#appIdHeaders(),
+      "X-User-Auth-Token": this.#requireSession().userAuthToken,
+    };
+  }
+
+  /** {@link #ensureOk}, with a 404 meaning the song is unavailable and a 429 meaning slow down. */
+  #ensureAudioOk(response: Response, what: string): void {
+    if (response.status === 404) {
+      throw new QobuzError("api-response", `Qobuz says this song is unavailable (${what} failed with HTTP 404)`);
+    }
+    if (response.status === 429) {
+      throw new QobuzError("rate-limited", "Qobuz is getting too many requests; try again later");
+    }
+    this.#ensureOk(response, what);
   }
 
   /**

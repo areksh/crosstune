@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   bundleVersionFromUrl,
   extractAppId,
+  extractCmafSeed,
   extractBundleUrl,
   extractPrivateKey,
   extractSecrets,
@@ -120,5 +121,24 @@ describe("fetchBundleTokens", () => {
     const fakeFetch = (async () =>
       new Response("nope", { status: 503 })) as typeof fetch;
     await expect(fetchBundleTokens(fakeFetch)).rejects.toBeInstanceOf(QobuzError);
+  });
+});
+
+describe("extractCmafSeed", () => {
+  const SEED32 = "0123456789abcdef0123456789abcdef";
+
+  it("finds a 32-hex seed in a bundle-shaped string", () => {
+    expect(extractCmafSeed(`a:1,cmafSeed:"${SEED32}",b:2`)).toBe(SEED32);
+  });
+
+  it("returns undefined, never throws, when the bundle has none", () => {
+    expect(extractCmafSeed(`production:{api:{appId:"100200300"}}`)).toBeUndefined();
+    expect(extractCmafSeed(`cmafSeed:"tooshort"`)).toBeUndefined();
+  });
+
+  it("is carried by parseBundle when present", () => {
+    const bundle = `production:{api:{appId:"100200300"}` + SEED_BLOCK + `;cmafSeed:"${SEED32}"`;
+    expect(parseBundle(bundle).cmafSeed).toBe(SEED32);
+    expect("cmafSeed" in parseBundle(`production:{api:{appId:"100200300"}` + SEED_BLOCK)).toBe(false);
   });
 });

@@ -18,6 +18,10 @@ export const paths = {
   oauthCallback: "/oauth/callback",
   trackGet: "/track/get",
   trackGetFileUrl: "/track/getFileUrl",
+  // The CMAF streaming pair (session, then the segmented file), signed with
+  // the app seed rather than the secret; see audio/cmaf-crypto.ts.
+  sessionStart: "/session/start",
+  fileUrl: "/file/url",
   favoriteGetUserFavorites: "/favorite/getUserFavorites",
   trackSearch: "/track/search",
   artistSearch: "/artist/search",
