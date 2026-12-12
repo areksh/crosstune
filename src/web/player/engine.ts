@@ -8,7 +8,7 @@
 
 import { playerConfig, playerTicket, type Track } from "../api.js";
 import { artworkOn } from "../artwork.js";
-import { endedNext, giveUpAfterErrors, shownTimes, skipNext, skipPrevious } from "../../ui/player/controls.js";
+import { endedNext, giveUpAfterErrors, holdsForInterruption, shownTimes, skipNext, skipPrevious } from "../../ui/player/controls.js";
 import { playable } from "../../ui/player/playable.js";
 import {
   clearUpcoming,
@@ -59,6 +59,8 @@ let pendingStart: number | undefined;
 let restoreDone = false;
 /** Whether the song being opened is to play once open: a reload meanwhile still resumes playing. */
 let playIntended = false;
+/** An interruption (a preview) is holding the song being opened: it opens, but does not start until given back. */
+let holdOpening = false;
 const listeners: Array<(view: PlayerView) => void> = [];
 
 function el(): HTMLAudioElement {
@@ -163,6 +165,7 @@ async function loadCurrent(startAt: number, play: boolean): Promise<void> {
   lazyPosition = undefined;
   pendingStart = startAt;
   playIntended = play;
+  holdOpening = false;
   format = undefined;
   error = undefined;
   setSession();
@@ -183,7 +186,7 @@ async function loadCurrent(startAt: number, play: boolean): Promise<void> {
       },
       { once: true },
     );
-    if (play) {
+    if (play && !holdOpening) {
       await a.play().catch(() => {
         // The browser wants a click first (autoplay rules): paused at the position.
       });
@@ -319,13 +322,19 @@ export function removePlaying(): void {
 export function pauseForInterruption(): () => void {
   if (audio === undefined) return () => undefined;
   const a = audio;
-  const wasPlaying = !a.paused;
+  const opening = pendingStart !== undefined && playIntended;
+  const wasPlaying = holdsForInterruption(!a.paused, opening);
+  const token = loadToken;
+  if (opening) holdOpening = true;
   a.pause();
   let resumed = false;
   return () => {
     if (resumed) return;
     resumed = true;
-    if (wasPlaying && a.getAttribute("src") !== null) void a.play().catch(() => undefined);
+    if (token !== loadToken || !wasPlaying) return;
+    holdOpening = false;
+    // Still waiting for the ticket: the load plays by itself now. Otherwise play from here.
+    if (a.getAttribute("src") !== null) void a.play().catch(() => undefined);
   };
 }
 

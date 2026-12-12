@@ -197,9 +197,11 @@ function renderArtistGroup(resolvedArtist: ResolvedArtist): HTMLElement {
   );
 
   // In popularity order, the excluded tracks unticked where they ranked.
-  for (const { track, exclusion } of inRankOrder(resolvedArtist.tracks, resolvedArtist.excluded)) {
+  const ranked = inRankOrder(resolvedArtist.tracks, resolvedArtist.excluded);
+  const rankedTracks = (): Track[] => ranked.map((entry) => entry.track);
+  for (const { track, exclusion } of ranked) {
     group.appendChild(
-      trackRow(track, { ...rowOptions(track), ...(exclusion !== undefined && { exclusion }) }),
+      trackRow(track, { ...rowOptions(track), list: rankedTracks, ...(exclusion !== undefined && { exclusion }) }),
     );
   }
   return group;

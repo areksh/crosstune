@@ -13,7 +13,7 @@ import { formatDuration } from "../features/playlist-shape.js";
 import { api, type Track } from "./api.js";
 import { artworkInto, coverSlot, tintFromCover } from "./artwork.js";
 import { el } from "./dom.js";
-import { clockTime, qualityPill, titleOf, trackText } from "./tracks.js";
+import { clockTime, qualityPill, titleOf, trackText, withSongButtons } from "./tracks.js";
 import { songCount } from "./views/playlist-actions.js";
 import { routeHash } from "../ui/routes.js";
 import { toolLabel, toolsFor } from "../ui/tools.js";
@@ -95,7 +95,7 @@ async function readFavourites(service: ServiceName): Promise<void> {
       tracks.length === 0
         ? "No favourite songs yet."
         : `${songCount(tracks.length)}${seconds > 0 ? ` · ${formatDuration(seconds)}` : ""}`;
-    list.replaceChildren(...tracks.map(favouriteRow));
+    list.replaceChildren(...tracks.map((track) => favouriteRow(track, () => tracks)));
   } catch (error) {
     if (mine === favouritesRequest) {
       status.textContent = `Could not read your favourites: ${(error as Error).message}`;
@@ -103,11 +103,13 @@ async function readFavourites(service: ServiceName): Promise<void> {
   }
 }
 
-function favouriteRow(track: Track): HTMLLIElement {
+function favouriteRow(track: Track, list: () => Track[]): HTMLLIElement {
   const row = document.createElement("li");
   row.className = "fav-row";
   const by = [track.artist, track.album].filter((part): part is string => part !== undefined && part !== "").join(" · ");
-  row.append(coverSlot(track.image, track.album ?? track.title), trackText(titleOf(track), by === "" ? undefined : by));
+  row.append(coverSlot(track.image, track.album ?? track.title),
+    withSongButtons(trackText(titleOf(track), by === "" ? undefined : by), track, list),
+  );
   row.append(qualityPill(track) ?? document.createElement("span"));
   const time = document.createElement("span");
   time.className = "fav-time";

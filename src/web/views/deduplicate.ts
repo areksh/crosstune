@@ -12,10 +12,10 @@
  */
 
 import type { EntryId, PlaylistId, TrackId } from "../../services/ids.js";
-import { api, type Playlist } from "../api.js";
+import { api, type Playlist, type Track } from "../api.js";
 import { el, setStep, showError } from "../dom.js";
 import { coverSlot } from "../artwork.js";
-import { groupHead, qualityPill, titleOf, trackText } from "../tracks.js";
+import { groupHead, qualityPill, titleOf, trackText, withSongButtons } from "../tracks.js";
 
 interface DedupTrack {
   id: TrackId;
@@ -319,7 +319,13 @@ function renderSong(song: AcrossSong, index: number): HTMLElement {
     row.appendChild(box);
     row.appendChild(coverSlot(tracks[0]?.image ?? song.track.image, song.track.album ?? song.track.title));
     const copies = tracks.length > 1 ? `${tracks.length} copies` : undefined;
-    row.appendChild(trackText(playlist.name, [copies, tracks[0]?.album].filter(Boolean).join(", ") || undefined));
+    row.appendChild(
+      withSongButtons(
+        trackText(playlist.name, [copies, tracks[0]?.album].filter(Boolean).join(", ") || undefined),
+        tracks[0] ?? song.track,
+        // The song is the same in every playlist: it plays alone.
+      ),
+    );
     const pill = tracks[0] === undefined ? undefined : qualityPill(tracks[0]);
     if (pill !== undefined) {
       row.appendChild(pill);
@@ -371,6 +377,7 @@ function renderGroup(group: ResolvedGroup, index: number): HTMLElement {
         position,
         group.keepId === undefined || position === keep,
         scannedGroups[index]?.playlistId,
+        () => group.tracks,
       ),
     );
   });
@@ -406,7 +413,13 @@ function syncEntry(box: HTMLInputElement): void {
   }
 }
 
-function renderGroupTrack(track: DedupTrack, position: number, keep: boolean, playlistId?: PlaylistId): HTMLElement {
+function renderGroupTrack(
+  track: DedupTrack,
+  position: number,
+  keep: boolean,
+  playlistId?: PlaylistId,
+  list?: () => Track[],
+): HTMLElement {
   const row = document.createElement("label");
   row.className = "track dedup-track";
   row.dataset["entry"] = `${playlistId ?? ""}:${track.playlistTrackId ?? `t${track.id}`}`;
@@ -426,7 +439,7 @@ function renderGroupTrack(track: DedupTrack, position: number, keep: boolean, pl
   row.appendChild(coverSlot(track.image, track.album ?? track.title));
 
   row.appendChild(
-    trackText(`${track.artist ? `${track.artist} - ` : ""}${titleOf(track)}`, trackMeta(track)),
+    withSongButtons(trackText(`${track.artist ? `${track.artist} - ` : ""}${titleOf(track)}`, trackMeta(track)), track, list),
   );
   const pill = qualityPill(track);
   if (pill !== undefined) {

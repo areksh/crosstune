@@ -11,12 +11,12 @@ import { removalsDone, removedArtists, type ArtistHit, type ManagerPlaylist, typ
 import { formatDuration } from "../../features/playlist-shape.js";
 import { labelOf } from "../../services/errors.js";
 import { connectedServices } from "../service.js";
-import { api } from "../api.js";
+import { api, type Track } from "../api.js";
 import { dialogChoice, dialogField, openDialog, textInput } from "../dialog.js";
 import { addArtistsToNever, saveSettings, settings } from "../never.js";
 import { neverOffer, offerLines, type RemovedArtists } from "../../ui/never-offer.js";
 import { el, showError } from "../dom.js";
-import { groupHead, titleOf, trackText } from "../tracks.js";
+import { groupHead, titleOf, trackText, withSongButtons } from "../tracks.js";
 import { confirmDelete, editDetails, managedNotice, playlistHash, songCount } from "./playlist-actions.js";
 import { closeEditor, initPlaylistEditor, onDeleted, openEditor } from "./playlist-editor.js";
 import { knownLinks, LINKS_CHANGED } from "./links.js";
@@ -419,14 +419,14 @@ function renderPlan(found: RemoveArtistsPlan): void {
             count: error === undefined ? `${hits.length} of ${trackCount}` : "",
           }),
         );
-        hits.forEach((hit) => section.append(renderHit(hit, playlist.id)));
+        hits.forEach((hit) => section.append(renderHit(hit, playlist.id, () => hits.map((h) => h.entry))));
         return section;
       }),
   );
   updateRemoveButton();
 }
 
-function renderHit({ entry, as, names }: ArtistHit, playlistId: PlaylistId): HTMLElement {
+function renderHit({ entry, as, names }: ArtistHit, playlistId: PlaylistId, list: () => Track[]): HTMLElement {
   const row = document.createElement("label");
   row.className = "track no-cover";
   const box = document.createElement("input");
@@ -436,7 +436,7 @@ function renderHit({ entry, as, names }: ArtistHit, playlistId: PlaylistId): HTM
   box.dataset["playlist"] = String(playlistId);
   box.dataset["entry"] = String(entry.playlistTrackId);
   wireRangeTick(box, String(entry.playlistTrackId), () => row.parentElement, () => {}, updateRemoveButton);
-  row.append(box,trackText(titleOf(entry), [entry.artist, entry.album].filter(Boolean).join(" · ")));
+  row.append(box, withSongButtons(trackText(titleOf(entry), [entry.artist, entry.album].filter(Boolean).join(" · ")), entry, list));
   if (as === "guest") {
     const note = document.createElement("span");
     note.className = "reason";

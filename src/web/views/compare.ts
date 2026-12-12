@@ -30,6 +30,7 @@ import { artistGroups, reviewLines, songGroups, summaryLine, swapped, TickMemory
 import { parseRoute } from "../../ui/routes.js";
 import { api } from "../api.js";
 import { openDialog } from "../dialog.js";
+import { songButtons } from "../player/buttons.js";
 import { el, showError } from "../dom.js";
 import { refreshLibrary } from "../library.js";
 import { settings } from "../never.js";
@@ -321,7 +322,7 @@ interface Column {
   /** Whether a row starts ticked. */
   ticked: boolean;
   title: string;
-  rows: Array<{ value: string; text: string; count: string; flag?: string }>;
+  rows: Array<{ value: string; text: string; count: string; flag?: string; track?: Track }>;
   actions: Array<{ text: string; act: (ticked: string[]) => void }>;
 }
 
@@ -340,6 +341,7 @@ function column(spec: Column): HTMLElement {
   }
   const tickable = spec.actions.length > 0;
   const list = document.createElement("ul");
+  const columnTracks = (): Track[] => spec.rows.flatMap((r) => (r.track === undefined ? [] : [r.track]));
   for (const row of spec.rows) {
     const item = document.createElement("li");
     const label = document.createElement("label");
@@ -365,6 +367,10 @@ function column(spec: Column): HTMLElement {
     count.textContent = row.count;
     label.appendChild(count);
     item.appendChild(label);
+    if (row.track !== undefined) {
+      const buttons = songButtons(row.track, columnTracks);
+      if (buttons !== undefined) item.appendChild(buttons);
+    }
     list.appendChild(item);
   }
   col.appendChild(list);
@@ -457,7 +463,11 @@ function songText(shown: ComparePlan, index: number): string {
 function renderSongs(shown: ComparePlan): void {
   const [a, b] = shown.labels;
   const groups = songGroups(shown);
-  const rows = (indexes: number[]) => indexes.map((i) => ({ value: String(i), text: songText(shown, i), count: "" }));
+  const rows = (indexes: number[]) =>
+    indexes.map((i) => {
+      const track = shown.songs[i]?.a[0] ?? shown.songs[i]?.b[0];
+      return { value: String(i), text: songText(shown, i), count: "", ...(track !== undefined && { track }) };
+    });
   el("compare-song-lists").replaceChildren(
     column({ key: "songs-a", ticked: true, title: `Only in ${a}`, rows: rows(groups.onlyA), actions: differenceActions("a", "songs") }),
     column({ key: "songs-b", ticked: true, title: `Only in ${b}`, rows: rows(groups.onlyB), actions: differenceActions("b", "songs") }),
@@ -477,6 +487,14 @@ function renderVersions(shown: ComparePlan): void {
     return;
   }
   const list = document.createElement("ul");
+  /** The two songs a line speaks of: one set of buttons each (none for a song Qobuz cannot play). */
+  const addButtons = (item: HTMLElement, ...tracks: Array<Track | undefined>): void => {
+    const shownTracks = tracks.filter((t): t is Track => t !== undefined);
+    for (const track of shownTracks) {
+      const buttons = songButtons(track, () => shownTracks);
+      if (buttons !== undefined) item.appendChild(buttons);
+    }
+  };
   const quality = (track: Track | undefined): string =>
     track?.bitDepth === undefined ? "" : `${track.bitDepth}-bit/${track.samplingRate ?? "?"} kHz`;
   for (const pair of shown.versions) {
@@ -484,9 +502,11 @@ function renderVersions(shown: ComparePlan): void {
     if (pair.kind === "quality") {
       const song = shown.songs[pair.song]!;
       item.textContent = `${songText(shown, pair.song)}: ${quality(song.a[0])} in ${a}, ${quality(song.b[0])} in ${b} (better in ${pair.better === "a" ? a : b})`;
+      addButtons(item, song.a[0], song.b[0]);
     } else {
       const version = (index: number, side: Which): string => shown.songs[index]![side][0]?.version ?? "original";
       item.textContent = `${songText(shown, pair.a)}: ${version(pair.a, "a")} in ${a}, ${version(pair.b, "b")} in ${b}`;
+      addButtons(item, shown.songs[pair.a]?.a[0], shown.songs[pair.b]?.b[0]);
     }
     list.appendChild(item);
   }

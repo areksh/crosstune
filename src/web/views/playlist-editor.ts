@@ -71,10 +71,13 @@ import { coverSlot } from "../artwork.js";
 import { dialogChoice, dialogField, openDialog, textInput } from "../dialog.js";
 import { el, showError } from "../dom.js";
 import { enableDrag } from "../drag-list.js";
-import { clockTime, qualityPill, titleOf, trackText } from "../tracks.js";
+import { clockTime, qualityPill, titleOf, trackText, withSongButtons } from "../tracks.js";
 import { confirmDelete, editDetails, managedNotice, playlistHash, songCount } from "./playlist-actions.js";
 import { knownPlaylist, refreshLibrary } from "../library.js";
 import { actionButton, actionLink, renderPlaylistHeader } from "../playlist-page.js";
+import { openCompare } from "./compare-songs.js";
+import { playable } from "../../ui/player/playable.js";
+import { MAX_COMPARE } from "../../ui/player/compare-tray.js";
 import { routeHash } from "../../ui/routes.js";
 import { toolLabel, type SourceTool } from "../../ui/tools.js";
 import { createLink, knownLinks, LINKS_CHANGED } from "./links.js";
@@ -492,7 +495,14 @@ function createRow(entry: Entry): HTMLElement {
   row.append(handle, box, span("pl-number", ""), coverSlot(entry.image, entry.album ?? entry.title));
 
   const artists = [entry.artist, ...(entry.jointArtists ?? [])].filter((name) => name !== undefined).join(", ");
-  row.append(trackText(titleOf(entry), [artists, entry.album].filter((part) => part !== undefined && part !== "").join(" · ")));
+  row.append(
+    withSongButtons(
+      trackText(titleOf(entry), [artists, entry.album].filter((part) => part !== undefined && part !== "").join(" · ")),
+      entry,
+      // The playlist as it is ordered now.
+      kept,
+    ),
+  );
 
   const badges = span("pl-badges", "");
   badges.append(
@@ -554,7 +564,29 @@ function renderSelection(): void {
       (seconds > 0 ? `, ${formatDuration(seconds)}` : "") +
       (hidden > 0 ? ` (${hidden} hidden by the search)` : "");
   }
+  renderCompareButton();
   renderBar();
+}
+
+/** The selected Qobuz songs, in playlist order. */
+function selectedPlayable(): Entry[] {
+  const { entries } = current();
+  return selectedInOrder()
+    .map((id) => entries.get(id))
+    .filter((entry): entry is Entry => entry !== undefined && playable(entry));
+}
+
+function compareSelected(): void {
+  openCompare(selectedPlayable());
+}
+
+/** Compare takes 2 to 6 Qobuz songs. */
+function renderCompareButton(): void {
+  const node = document.getElementById("pl-compare-selected") as HTMLButtonElement | null;
+  if (node === null) return;
+  const count = selectedPlayable().length;
+  node.disabled = count < 2 || count > MAX_COMPARE;
+  node.title = node.disabled ? `Select 2 to ${MAX_COMPARE} Qobuz songs to compare them` : "";
 }
 
 function renderBar(): void {
@@ -791,7 +823,9 @@ function renderMenus(): void {
       button("Move to place...", () => void moveToPlace()),
     );
   }
-  actions.push(button("Clear", () => selectOnly([])));
+  const compare = button("Compare selected", compareSelected);
+  compare.id = "pl-compare-selected";
+  actions.push(compare, button("Clear", () => selectOnly([])));
   el("pl-selection-actions").replaceChildren(...actions);
 
   renderSelectMenu();

@@ -15,7 +15,7 @@ import { api, type Playlist, type Track } from "../api.js";
 import { coverSlot } from "../artwork.js";
 import { el, setStep, showError } from "../dom.js";
 import { ignoreNever } from "../never.js";
-import { qualityPill, readTerms, titleOf, trackText } from "../tracks.js";
+import { qualityPill, readTerms, titleOf, trackText, withSongButtons } from "../tracks.js";
 import { Destination } from "../transfer.js";
 
 type Mode = "contains" | "exact" | "sentence" | "acrostic" | "a-to-z";
@@ -351,7 +351,12 @@ function renderCard(slotIndex: number): HTMLElement {
   const by = [candidate.track.artist, candidate.track.album].filter(
     (part): part is string => part !== undefined && part.length > 0,
   );
-  song.appendChild(trackText(titleOf(candidate.track), by.length > 0 ? by.join(", ") : undefined));
+  const cardTracks = (): Track[] =>
+    plan!.splits[splitIndex]!.slots.flatMap((_, i) => {
+      const picked = pickedCandidate(i)?.track;
+      return picked === undefined ? [] : [picked];
+    });
+  song.appendChild(withSongButtons(trackText(titleOf(candidate.track), by.length > 0 ? by.join(", ") : undefined), candidate.track, cardTracks));
   const pill = qualityPill(candidate.track);
   if (pill !== undefined) {
     song.appendChild(pill);

@@ -54,3 +54,8 @@ export function shownTimes(
   if (pendingStart === undefined) return actual;
   return { position: pendingStart, duration: knownDuration ?? 0 };
 }
+
+/** Whether an interruption (a preview) must give the player back afterwards: it was playing, or its song was still opening to play. */
+export function holdsForInterruption(audioPlaying: boolean, openingToPlay: boolean): boolean {
+  return audioPlaying || openingToPlay;
+}

@@ -316,8 +316,9 @@ function render(result: CombinePlan, mode: string): void {
   }
   const list = el("combine-tracks");
   list.textContent = "";
+  const shownTracks = (): Track[] => result.tracks.map((entry) => entry.track);
   for (const { track, inputs } of result.tracks) {
-    list.appendChild(trackRow(track, { meta: trackMeta(track, inputs, result.labels), onChange: updateCount }));
+    list.appendChild(trackRow(track, { meta: trackMeta(track, inputs, result.labels), onChange: updateCount, list: shownTracks }));
   }
 
   const name = el<HTMLInputElement>("combine-playlist-name");

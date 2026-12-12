@@ -38,6 +38,7 @@ import {
   type FindState,
 } from "../../ui/suggest-songs.js";
 import { api } from "../api.js";
+import { songButtons } from "../player/buttons.js";
 import { coverSlot } from "../artwork.js";
 import { el, showError } from "../dom.js";
 import { VIEW_SHOWN } from "../route-state.js";
@@ -380,6 +381,8 @@ function append(suggestions: readonly SongSuggestion[]): void {
       .map((seed) => songLine({ title: seed.title, artist: seed.artist }))
       .join(", ")}`;
     text.append(song, because);
+    const buttons = songButtons(suggestion.track, () => suggestions.map((s) => s.track));
+    if (buttons !== undefined) text.appendChild(buttons);
     const item = document.createElement("li");
     item.className = "suggest-row";
     item.append(tick, coverSlot(suggestion.track.image, suggestion.track.title), text);

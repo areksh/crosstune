@@ -4507,3 +4507,50 @@ button[aria-pressed="true"].secondary {
 .is-dragging .q-handle {
   cursor: grabbing;
 }
+
+/* Play, Preview and "+ Compare" on a song row: under the text, quiet until the row is hovered or focused. */
+.song-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+  opacity: 0.55;
+  transition: opacity 0.12s;
+}
+
+.track:hover .song-btns,
+.song-btns:focus-within,
+.song-btns:hover {
+  opacity: 1;
+}
+
+button.song-btn {
+  min-height: 26px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+button.song-btn.song-play,
+button.song-btn.song-preview {
+  min-width: 30px;
+  padding: 0 6px;
+}
+
+.song-btns:has([aria-pressed="true"]) {
+  opacity: 1;
+}
+
+button.secondary.song-btn[aria-pressed="true"],
+button.secondary.song-btn[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+button.song-btn.song-btn-note {
+  outline: 1px solid var(--accent);
+}
+
+/* The compare tray chip in the player bar. */
+.pb-compare {
+  white-space: nowrap;
+}

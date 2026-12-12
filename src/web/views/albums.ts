@@ -600,6 +600,7 @@ function markGroupReady(
   list.className = "album-tracks";
   const discs = new Set(tracks.map(({ track }) => track.discNumber));
   let currentDisc: number | undefined;
+  const albumTracks = (): Track[] => tracks.map((entry) => entry.track);
   for (const { track, exclusion } of tracks) {
     fetchedTracks.set(track.id, track);
     if (discs.size > 1 && track.discNumber !== currentDisc) {
@@ -615,6 +616,7 @@ function markGroupReady(
         ...(exclusion !== undefined && { exclusion }),
         onChange: updateSelectedCount,
         noCover: true,
+        list: albumTracks,
       }),
     );
   }

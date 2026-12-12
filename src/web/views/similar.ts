@@ -541,9 +541,11 @@ function appendTracks(
   parent: HTMLElement,
   entry: { tracks: Track[]; excluded: ExcludedTrack[] },
 ): void {
-  for (const { track, exclusion } of inRankOrder(entry.tracks, entry.excluded)) {
+  const ranked = inRankOrder(entry.tracks, entry.excluded);
+  const rankedTracks = (): Track[] => ranked.map((item) => item.track);
+  for (const { track, exclusion } of ranked) {
     parent.appendChild(
-      trackRow(track, { ...rowOptions(track), ...(exclusion !== undefined && { exclusion }) }),
+      trackRow(track, { ...rowOptions(track), list: rankedTracks, ...(exclusion !== undefined && { exclusion }) }),
     );
   }
 }

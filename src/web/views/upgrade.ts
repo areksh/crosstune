@@ -12,7 +12,7 @@ import type { EntryId, PlaylistId, TrackId } from "../../services/ids.js";
 import { api, type Playlist, type Track } from "../api.js";
 import { coverSlot } from "../artwork.js";
 import { el, setStep, showError } from "../dom.js";
-import { qualityPill, titleOf, trackText } from "../tracks.js";
+import { qualityPill, titleOf, trackText, withSongButtons } from "../tracks.js";
 import { isViewShown } from "../route-state.js";
 
 type Source =
@@ -142,16 +142,18 @@ function render(plan: Plan): void {
 
   const upgradeList = el("upgrade-list");
   upgradeList.textContent = "";
+  const upgradeTracks = (): Track[] => upgrades.map((item) => item.track);
   for (const item of upgrades) {
-    upgradeList.appendChild(upgradeRow(item));
+    upgradeList.appendChild(upgradeRow(item, upgradeTracks));
   }
   if (upgrades.length === 0) {
     upgradeList.appendChild(emptyNote("No better-quality releases found."));
   }
   const brokenList = el("upgrade-broken-list");
   brokenList.textContent = "";
+  const brokenTracks = (): Track[] => broken.map((item) => item.track);
   for (const item of broken) {
-    brokenList.appendChild(brokenRow(item));
+    brokenList.appendChild(brokenRow(item, brokenTracks));
   }
   if (broken.length === 0) {
     brokenList.appendChild(emptyNote("Every track is playable."));
@@ -211,7 +213,7 @@ function chosen(item: Item): Candidate | undefined {
 }
 
 /** A better-quality row: tick to swap, old pill -> new pill, candidate picker. */
-function upgradeRow(item: Item): HTMLElement {
+function upgradeRow(item: Item, list: () => Track[]): HTMLElement {
   const row = document.createElement("label");
   row.className = "track upgrade-row";
 
@@ -229,7 +231,7 @@ function upgradeRow(item: Item): HTMLElement {
   const note = document.createElement("span");
   note.className = "match-note";
   text.appendChild(note);
-  row.appendChild(text);
+  row.appendChild(withSongButtons(text, item.track, list));
 
   const pills = document.createElement("span");
   pills.className = "upgrade-pills";
@@ -285,7 +287,7 @@ function arrow(): SVGElement {
 }
 
 /** An unplayable row: what was found, and a replace/remove/leave select. */
-function brokenRow(item: Item): HTMLElement {
+function brokenRow(item: Item, list: () => Track[]): HTMLElement {
   const row = document.createElement("div");
   row.className = "track upgrade-broken";
 
@@ -306,7 +308,7 @@ function brokenRow(item: Item): HTMLElement {
         ? "The same recording is on another release."
         : "Only the same song was found, maybe a different recording.";
   text.appendChild(note);
-  row.appendChild(text);
+  row.appendChild(withSongButtons(text, item.track, list));
 
   const select = document.createElement("select");
   select.setAttribute("aria-label", `What to do with ${item.track.title}`);

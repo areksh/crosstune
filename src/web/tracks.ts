@@ -10,6 +10,7 @@ import { coverSlot } from "./artwork.js";
 import { el } from "./dom.js";
 import { exclusionLabel } from "../ui/exclusion-label.js";
 import { wireRangeTick } from "./range-tick.js";
+import { songButtons } from "./player/buttons.js";
 
 /** The non-blank lines of a textarea, trimmed: one exclude term per line. */
 export function readTerms(id: string): string[] {
@@ -126,6 +127,16 @@ export function trackText(title: string, sub: string | undefined): HTMLElement {
   return text;
 }
 
+/**
+ * Add Play, Preview and "+ Compare" under a row's text (nothing for a song
+ * that cannot play). `list` is the list the song is in, or just the song.
+ */
+export function withSongButtons(text: HTMLElement, track: Track, list?: () => Track[]): HTMLElement {
+  const buttons = songButtons(track, list ?? (() => [track]));
+  if (buttons !== undefined) text.appendChild(buttons);
+  return text;
+}
+
 /** A track's title with its version label, e.g. "Roads (Live)". */
 export function titleOf(track: Pick<Track, "title" | "version">): string {
   return track.version === undefined ? track.title : `${track.title} (${track.version})`;
@@ -142,6 +153,8 @@ export function trackRow(
     onChange: () => void;
     /** Leave out the cover (e.g. under an album that shows its own). */
     noCover?: boolean;
+    /** The list the song is in: Play queues it from this song. */
+    list?: () => Track[];
   },
 ): HTMLElement {
   const row = document.createElement("label");
@@ -164,7 +177,7 @@ export function trackRow(
   if (options.noCover !== true) {
     row.appendChild(coverSlot(track.image, track.album ?? track.title));
   }
-  row.appendChild(trackText(titleOf(track), options.meta));
+  row.appendChild(withSongButtons(trackText(titleOf(track), options.meta), track, options.list));
   const pill = qualityPill(track);
   if (pill !== undefined) {
     row.appendChild(pill);

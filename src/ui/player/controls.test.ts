@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { endedNext, formatTime, giveUpAfterErrors, shownTimes, skipNext, skipPrevious } from "./controls.js";
+import { endedNext, formatTime, giveUpAfterErrors, holdsForInterruption, shownTimes, skipNext, skipPrevious } from "./controls.js";
 import { current, startQueue, type QueueItem, type RepeatMode } from "./queue.js";
 
 const item = (n: number): QueueItem => ({ id: `qobuz:${n}` as QueueItem["id"], title: `T${n}`, artistKey: `a${n}` });
@@ -67,5 +67,13 @@ describe("shownTimes", () => {
   });
   it("shows the audio element's own once the song is open", () => {
     expect(shownTimes(undefined, { position: 7, duration: 99 }, 250)).toEqual({ position: 7, duration: 99 });
+  });
+});
+
+describe("holdsForInterruption", () => {
+  it("counts a song still opening that was to play as playing", () => {
+    expect(holdsForInterruption(false, true)).toBe(true);
+    expect(holdsForInterruption(true, false)).toBe(true);
+    expect(holdsForInterruption(false, false)).toBe(false);
   });
 });

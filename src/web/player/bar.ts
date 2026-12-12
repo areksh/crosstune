@@ -6,6 +6,8 @@
 import { current, upcoming, type RepeatMode, type ShuffleMode } from "../../ui/player/queue.js";
 import { formatTime } from "../../ui/player/controls.js";
 import { coverSlot } from "../artwork.js";
+import { openCompare } from "../views/compare-songs.js";
+import { onTrayChange, trayTracks } from "./tray.js";
 import { el } from "../dom.js";
 import { enableDrag } from "../drag-list.js";
 import {
@@ -36,11 +38,19 @@ let scrubbing = false;
 /** What was last drawn, so a timeupdate does not redraw the cover or the queue. */
 let lastItemId: string | undefined;
 let lastState: unknown;
+let lastView: PlayerView | undefined;
 
 function render(view: PlayerView): void {
   const bar = el("player-bar");
+  lastView = view;
   const item = current(view.state);
-  if (item !== undefined) shown = true;
+  const collected = trayTracks().length;
+  const chip = el("pb-compare");
+  chip.hidden = collected === 0;
+  chip.textContent = `Compare (${collected})`;
+  chip.setAttribute("aria-label", `Compare, ${collected} song${collected === 1 ? "" : "s"} collected`);
+  // The tray alone can show the bar: songs collected before anything plays.
+  if (item !== undefined || collected > 0) shown = true;
   bar.hidden = !shown;
   document.body.classList.toggle("has-player", shown);
   if (!shown) return;
@@ -158,6 +168,10 @@ export async function initPlayer(): Promise<void> {
   });
   el("pb-shuffle").addEventListener("click", () => setShuffle(SHUFFLE_NEXT[shuffle]));
   el("pb-repeat").addEventListener("click", () => setRepeat(REPEAT_NEXT[repeat]));
+  el("pb-compare").addEventListener("click", () => openCompare(trayTracks()));
+  onTrayChange(() => {
+    if (lastView !== undefined) render(lastView);
+  });
   el("pb-queue").addEventListener("click", () => toggleQueue());
   el("pq-close").addEventListener("click", () => toggleQueue(false));
   el("pq-clear").addEventListener("click", clearQueue);
