@@ -3027,6 +3027,43 @@
         </section>
       </main>
     </div>
+    <!-- The player: its bar and queue panel (src/web/player/). Shown once a song is queued. -->
+    <footer id="player-bar" class="player-bar" aria-label="Player" hidden>
+      <section id="player-queue" class="player-queue" aria-label="Queue" hidden>
+        <div class="pq-head">
+          <h2 class="lib-label">Queue</h2>
+          <span id="pq-count" class="hint"></span>
+          <button id="pq-clear" class="secondary small" type="button">Clear</button>
+          <button id="pq-close" class="secondary small" type="button">Close</button>
+        </div>
+        <div id="pq-now" class="pq-now"></div>
+        <ol id="pq-list" class="pq-list"></ol>
+      </section>
+      <div class="pb-row">
+        <div class="pb-transport">
+          <button id="pb-prev" class="player-btn" type="button" aria-label="Previous">&#x23EE;&#xFE0E;</button>
+          <button id="pb-play" class="player-btn pb-play" type="button" aria-label="Play">&#x25B6;&#xFE0E;</button>
+          <button id="pb-next" class="player-btn" type="button" aria-label="Next">&#x23ED;&#xFE0E;</button>
+        </div>
+        <div class="pb-seek">
+          <input id="pb-seek" type="range" min="0" max="1" step="1" value="0" aria-label="Position" />
+          <span id="pb-time" class="pb-time">0:00 / 0:00</span>
+        </div>
+        <div class="pb-now">
+          <span id="pb-cover" class="pb-cover" aria-hidden="true"></span>
+          <div class="pb-text">
+            <b id="pb-title" class="pb-title">Nothing playing</b>
+            <span id="pb-meta" class="pb-meta"></span>
+            <span id="pb-error" class="pb-error" role="status" hidden></span>
+          </div>
+          <span id="pb-format" class="quality" title="The format Qobuz delivered" hidden></span>
+        </div>
+        <input id="pb-volume" class="pb-volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume" />
+        <button id="pb-shuffle" class="secondary small" type="button" aria-pressed="false">Shuffle</button>
+        <button id="pb-repeat" class="secondary small" type="button" aria-pressed="false">Repeat</button>
+        <button id="pb-queue" class="secondary small" type="button" aria-expanded="false" aria-controls="player-queue">Queue</button>
+      </div>
+    </footer>
     <script type="module" src="main.js"></script>
   </body>
 </html>

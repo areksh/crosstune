@@ -204,3 +204,30 @@ export async function apiDownload(
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
+
+export interface PlayerConfig {
+  available: boolean;
+  previewStartSeconds: number;
+  previewLengthSeconds: number;
+}
+
+export interface PlayerTicket {
+  /** `/audio/<ticket>`: the only address the page ever gets for a song. */
+  url: string;
+  format: {
+    label: string;
+    contentType: string;
+    bitDepth?: number;
+    samplingRate?: number;
+    path: string;
+  };
+}
+
+/** Playback is Qobuz's whatever tab the page is on, so these never wait for the page's service. */
+export function playerConfig(): Promise<PlayerConfig> {
+  return api<PlayerConfig>("GET", "/api/player/config", undefined, "qobuz");
+}
+
+export function playerTicket(trackId: TrackId, best?: boolean): Promise<PlayerTicket> {
+  return api<PlayerTicket>("POST", "/api/player/ticket", { trackId, ...(best === true && { best: true }) }, "qobuz");
+}

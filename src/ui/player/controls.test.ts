@@ -1,0 +1,61 @@
+import { describe, expect, it } from "vitest";
+import { endedNext, formatTime, giveUpAfterErrors, skipNext, skipPrevious } from "./controls.js";
+import { current, startQueue, type QueueItem, type RepeatMode } from "./queue.js";
+
+const item = (n: number): QueueItem => ({ id: `qobuz:${n}` as QueueItem["id"], title: `T${n}`, artistKey: `a${n}` });
+const queue = (at: number, repeat: RepeatMode) => startQueue([item(1), item(2), item(3)], at, "off", repeat, Math.random);
+
+describe("formatTime", () => {
+  it("formats minutes, hours and bad input", () => {
+    expect(formatTime(134.9)).toBe("2:14");
+    expect(formatTime(5)).toBe("0:05");
+    expect(formatTime(3725)).toBe("1:02:05");
+    expect(formatTime(NaN)).toBe("0:00");
+    expect(formatTime(-3)).toBe("0:00");
+  });
+});
+
+describe("skipNext", () => {
+  it("advances with repeat one and keeps the mode", () => {
+    const s = skipNext(queue(0, "one"), Math.random);
+    expect(s?.at).toBe(1);
+    expect(s?.repeat).toBe("one");
+  });
+  it("wraps at the end with repeat one", () => {
+    const s = skipNext(queue(2, "one"), Math.random);
+    expect(s?.at).toBe(0);
+    expect(s?.repeat).toBe("one");
+    expect(current(s!)?.title).toBe("T1");
+  });
+  it("stops at the end with repeat off and wraps with queue", () => {
+    expect(skipNext(queue(2, "off"), Math.random)).toBeUndefined();
+    expect(skipNext(queue(2, "queue"), Math.random)?.at).toBe(0);
+  });
+});
+
+describe("endedNext", () => {
+  it("replays with repeat one", () => {
+    const s = queue(1, "one");
+    expect(endedNext(s, Math.random)?.at).toBe(1);
+  });
+});
+
+describe("skipPrevious", () => {
+  it("restarts after 3 s, or at the first song", () => {
+    expect(skipPrevious(queue(1, "off"), 3.5)).toEqual({ restart: true });
+    expect(skipPrevious(queue(0, "off"), 0.5)).toEqual({ restart: true });
+  });
+  it("goes back within the first 3 s", () => {
+    const r = skipPrevious(queue(2, "off"), 3);
+    expect(r.restart).toBe(false);
+    if (!r.restart) expect(r.state.at).toBe(1);
+  });
+});
+
+describe("giveUpAfterErrors", () => {
+  it("gives up once every song failed", () => {
+    expect(giveUpAfterErrors(2, 3)).toBe(false);
+    expect(giveUpAfterErrors(3, 3)).toBe(true);
+    expect(giveUpAfterErrors(1, 0)).toBe(true);
+  });
+});

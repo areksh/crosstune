@@ -407,7 +407,7 @@ button.tab[aria-pressed="true"] {
   flex-shrink: 0;
   position: sticky;
   top: var(--topbar-h);
-  height: calc(100vh - var(--topbar-h));
+  height: calc(100vh - var(--topbar-h) - var(--player-h, 0px));
   overflow-y: auto;
   padding: 14px 12px 24px;
   background: var(--surface-1);
@@ -1771,7 +1771,7 @@ input[type="time"] {
 
 .commit-bar {
   position: sticky;
-  bottom: 0;
+  bottom: var(--player-h, 0px);
   z-index: 5;
   display: flex;
   flex-wrap: wrap;
@@ -4299,4 +4299,211 @@ ul.result .is-failed {
 }
 .filter-grid .field-inline input[type="text"] {
   max-width: 8em;
+}
+
+/* The player bar: fixed along the bottom, the page keeps clear of it (body.has-player; --player-h is its measured height). */
+
+body.has-player {
+  padding-bottom: var(--player-h, 0px);
+}
+
+.player-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  background: var(--inset);
+  border-top: 1px solid var(--line-strong);
+}
+
+.pb-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px 20px;
+}
+
+.pb-transport {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+button.player-btn {
+  min-height: 36px;
+  min-width: 36px;
+  padding: 0;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 15px;
+}
+
+button.player-btn:hover:not(:disabled) {
+  background: var(--surface-3);
+}
+
+button.player-btn.pb-play {
+  min-width: 44px;
+  min-height: 44px;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+button.player-btn.pb-play:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.pb-seek {
+  display: flex;
+  align-items: center;
+  flex: 1 1 260px;
+  gap: 12px;
+  min-width: 200px;
+}
+
+.pb-seek input {
+  flex: 1;
+  min-width: 0;
+}
+
+.pb-time {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pb-now {
+  display: flex;
+  align-items: center;
+  flex: 1 1 280px;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pb-cover {
+  display: block;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+}
+
+.pb-cover .cover {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 6px;
+}
+
+.pb-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.pb-title,
+.pb-meta,
+.pb-error {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pb-meta {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.pb-error {
+  color: var(--error);
+  font-size: 13px;
+}
+
+.player-bar.is-empty .pb-title {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.pb-volume {
+  width: 90px;
+}
+
+.player-bar input[type="range"] {
+  accent-color: var(--accent);
+}
+
+button[aria-pressed="true"].secondary {
+  background: var(--step-on-bg);
+  color: var(--step-on-text);
+}
+
+.player-queue {
+  position: absolute;
+  right: 20px;
+  bottom: 100%;
+  width: min(440px, calc(100vw - 40px));
+  max-height: min(60vh, 520px);
+  display: flex;
+  flex-direction: column;
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
+}
+
+.pq-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pq-head .lib-label {
+  margin: 0 auto 0 0;
+}
+
+.pq-now,
+.q-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+}
+
+.pq-now {
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+}
+
+.pq-list {
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.q-row.dragging {
+  opacity: 0.35;
+}
+
+.q-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.q-handle {
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+}
+
+.is-dragging .q-handle {
+  cursor: grabbing;
 }

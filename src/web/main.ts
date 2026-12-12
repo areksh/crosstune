@@ -38,6 +38,7 @@ import {
 import { serviceToRemember } from "../ui/defaults.js";
 import { initDefaults } from "./defaults.js";
 import { workingNotice } from "../ui/working-service.js";
+import { initPlayer } from "./player/bar.js";
 import { initAccountsView } from "./views/accounts.js";
 import { initBackupView } from "./views/backup.js";
 import { initDoctorView } from "./views/doctor.js";
@@ -280,6 +281,7 @@ initDefaults();
 // a failed read (or a failing listener) leaves the page without the settings, working all the same.
 const settingsRead = loadSettings();
 initLastChange();
+void initPlayer();
 // A new playlist is made on the tab's service: a tab change moves the tool there
 // (staying, if asked, puts the tab back).
 let lastTab: Tab | undefined;
