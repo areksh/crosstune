@@ -28,6 +28,9 @@ export interface Track {
   artist?: string;
   album?: string;
   albumId?: AlbumId;
+  artistId?: ArtistId;
+  /** False when the service says the song cannot be streamed. */
+  streamable?: boolean;
   isrc?: string;
   playlistTrackId?: EntryId;
   bitDepth?: number;
