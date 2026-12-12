@@ -38,6 +38,7 @@ export function initSegment(
   const { withUuid = true, segmentLengths = [100, 100, 100], sampleRate = 96000, bitsPerSample = 24 } = options;
   const streamInfo = Buffer.alloc(38, 7);
   streamInfo[0] = 0; // not yet flagged last
+  streamInfo.writeUIntBE(34, 1, 3); // STREAMINFO block length
   const raw = Buffer.concat([Buffer.from("junk"), Buffer.from("fLaC"), streamInfo]);
   const payload = Buffer.concat([
     u32(0), u32(1), u32(2), // version, track, file
@@ -56,6 +57,7 @@ export function initSegment(
 export function initHeader(): Buffer {
   const header = Buffer.concat([Buffer.from("fLaC"), Buffer.alloc(38, 7)]);
   header[4] = 0x80;
+  header.writeUIntBE(34, 5, 3);
   return header;
 }
 

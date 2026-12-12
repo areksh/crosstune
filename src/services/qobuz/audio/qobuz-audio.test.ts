@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { QobuzError } from "../errors.js";
 import type { CmafFile, CmafSession, LegacyFile } from "../client.js";
 import { ByteCache } from "./byte-cache.js";
+import { withSeekTable } from "./flac-header.js";
 import { b64u, cmafSegment, initHeader, initSegment, wrappedKey } from "./cmaf.test-support.js";
 import { PlaybackError, QobuzAudio, type AudioClient, type OpenedAudio } from "./qobuz-audio.js";
 
@@ -17,7 +18,9 @@ function plainSegment(n: number, length: number): Buffer {
 
 const SEGMENT_LENGTHS = [700, 500, 900, 300];
 const PLAIN = SEGMENT_LENGTHS.map((length, i) => plainSegment(i + 1, length));
-const CMAF_FILE = Buffer.concat([initHeader(), ...PLAIN]);
+/** The served header: STREAMINFO plus a seek table of one point per segment (4096 samples each). */
+const HEADER = Buffer.from(withSeekTable(initHeader(), SEGMENT_LENGTHS.map((byteLength) => ({ byteLength, sampleCount: 4096 }))));
+const CMAF_FILE = Buffer.concat([HEADER, ...PLAIN]);
 /** A legacy file over three 1 MiB chunks. */
 const LEGACY_FILE = Buffer.from(Array.from({ length: 2 * 2 ** 20 + 4321 }, (_, j) => (j * 13) & 0xff));
 
@@ -160,7 +163,7 @@ describe("QobuzAudio.open", () => {
       formatId: 27,
       path: "cmaf",
       contentType: "audio/flac",
-      size: 42 + 700 + 500 + 900 + 300,
+      size: HEADER.length + 700 + 500 + 900 + 300,
       label: "FLAC 24/192",
       bitDepth: 24,
       samplingRate: 192,
@@ -273,6 +276,19 @@ describe("QobuzAudio.open", () => {
 });
 
 describe("QobuzAudio.read (CMAF)", () => {
+  it("serves a seek table after STREAMINFO, one point per segment", async () => {
+    const fake = fakeClient();
+    const audio = audioOver(fake);
+    const opened = await audio.open(TRACK, "24/192");
+    expect(HEADER.length).toBe(42 + 4 + 4 * 18);
+    expect(opened.size).toBe(HEADER.length + 2400);
+    const head = await readAll(audio, opened, 0, HEADER.length - 1);
+    expect(head.equals(HEADER)).toBe(true);
+    expect(head[4]).toBe(0x00);
+    expect(head[42]).toBe(0x83);
+    expect(head.readBigUInt64BE(46 + 18 + 8)).toBe(700n);
+  });
+
   it("reads the whole file: the header and every decrypted segment", async () => {
     const fake = fakeClient();
     const audio = audioOver(fake);
@@ -286,8 +302,8 @@ describe("QobuzAudio.read (CMAF)", () => {
     const audio = audioOver(fake);
     const opened = await audio.open(TRACK, "24/192");
     const before = fake.client.fetchCdn.mock.calls.length;
-    const part = await readAll(audio, opened, 42 + 650, 42 + 1300);
-    expect(part.equals(CMAF_FILE.subarray(42 + 650, 42 + 1301))).toBe(true);
+    const part = await readAll(audio, opened, HEADER.length + 650, HEADER.length + 1300);
+    expect(part.equals(CMAF_FILE.subarray(HEADER.length + 650, HEADER.length + 1301))).toBe(true);
     const fetched = fake.client.fetchCdn.mock.calls.slice(before).map((c) => c[0]);
     expect(fetched.sort()).toEqual(["https://cdn.test/cmaf/123/27/v1/1", "https://cdn.test/cmaf/123/27/v1/2", "https://cdn.test/cmaf/123/27/v1/3"]);
   });
@@ -308,7 +324,8 @@ describe("QobuzAudio.read (CMAF)", () => {
     const audio = audioOver(fake);
     const opened = await audio.open(TRACK, "24/192");
     const before = fake.client.fetchCdn.mock.calls.length;
-    await Promise.all([readAll(audio, opened, 50, 60), readAll(audio, opened, 70, 80)]);
+    const at = HEADER.length;
+    await Promise.all([readAll(audio, opened, at + 50, at + 60), readAll(audio, opened, at + 70, at + 80)]);
     expect(fake.client.fetchCdn.mock.calls.length - before).toBe(1);
   });
 
@@ -334,7 +351,7 @@ describe("QobuzAudio.read (CMAF)", () => {
     const fake = fakeClient();
     const audio = audioOver(fake);
     const opened = await audio.open(TRACK, "24/192");
-    await readAll(audio, opened, 0, 42 + 10);
+    await readAll(audio, opened, 0, HEADER.length + 10);
     fake.expireAll();
     const whole = await readAll(audio, opened, 0, opened.size - 1);
     expect(whole.equals(CMAF_FILE)).toBe(true);
@@ -345,7 +362,7 @@ describe("QobuzAudio.read (CMAF)", () => {
     const fake = fakeClient({ initLengths: [700, 501, 900, 300] });
     const audio = audioOver(fake);
     const opened = await audio.open(TRACK, "24/192");
-    const error = await rejection(readAll(audio, opened, 42 + 700, 42 + 800));
+    const error = await rejection(readAll(audio, opened, HEADER.length + 700, HEADER.length + 800));
     expect(error.kind).toBe("failed");
   });
 

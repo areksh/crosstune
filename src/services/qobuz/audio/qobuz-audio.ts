@@ -19,6 +19,7 @@ import { QobuzError } from "../errors.js";
 import type { ByteCache } from "./byte-cache.js";
 import { deriveSessionKey, unwrapContentKey } from "./cmaf-crypto.js";
 import { decryptSegment, parseInitSegment, type SegmentEntry } from "./cmaf-parser.js";
+import { withSeekTable } from "./flac-header.js";
 import { deliveredLabel, stepDown, type PlayerQuality } from "./formats.js";
 import { slicesFor } from "./segment-map.js";
 
@@ -311,7 +312,8 @@ export class QobuzAudio {
     }
     const init = parseInitSegment(await bytesOf(response));
     if (init.segments.length === 0) throw new PlaybackError("failed", "Qobuz init segment lists no segments");
-    const size = init.segments.reduce((sum, s) => sum + s.byteLength, init.flacHeader.length);
+    const header = withSeekTable(init.flacHeader, init.segments);
+    const size = init.segments.reduce((sum, s) => sum + s.byteLength, header.length);
     const bitDepth = file.bitDepth ?? init.bitsPerSample;
     const samplingRate = file.samplingRate ?? init.sampleRate / 1000;
     const delivered = file.formatId;
@@ -329,7 +331,7 @@ export class QobuzAudio {
         samplingRate,
       },
       openedAt: this.#now(),
-      header: init.flacHeader,
+      header,
       segments: init.segments,
       urlTemplate: file.urlTemplate,
       contentKey,
