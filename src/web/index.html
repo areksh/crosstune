@@ -3029,6 +3029,25 @@
     </div>
     <!-- The player: its bar and queue panel (src/web/player/). Shown once a song is queued. -->
     <footer id="player-bar" class="player-bar" aria-label="Player" hidden>
+      <!-- The preview bar (src/web/player/preview-player.ts): shown only while songs are previewed. -->
+      <div id="preview-bar" class="preview-bar" role="region" aria-label="Preview" hidden>
+        <div class="pv-transport">
+          <button id="pv-prev" class="player-btn pv-btn" type="button" aria-label="Previous song" title="Previous song">&#x23EE;&#xFE0E;</button>
+          <button id="pv-play" class="player-btn pv-btn" type="button" aria-label="Pause preview" title="Pause preview">&#x23F8;&#xFE0E;</button>
+          <button id="pv-stop" class="player-btn pv-btn" type="button" aria-label="Stop preview" title="Stop preview">&#x23F9;&#xFE0E;</button>
+          <button id="pv-next" class="player-btn pv-btn" type="button" aria-label="Next song" title="Next song">&#x23ED;&#xFE0E;</button>
+        </div>
+        <div class="pv-text">
+          <span class="pv-kicker">Preview</span>
+          <b id="pv-title" class="pv-title"></b>
+          <span id="pv-meta" class="pv-meta"></span>
+          <span id="pv-note" class="pv-note" role="status" hidden></span>
+        </div>
+        <div class="pv-decide">
+          <button id="pv-keep" class="secondary small" type="button" title="Keep this song and go to the next" hidden>Keep</button>
+          <button id="pv-remove" class="danger small" type="button" title="Take this song out of the draft and go to the next" hidden>Remove</button>
+        </div>
+      </div>
       <section id="player-queue" class="player-queue" aria-label="Queue" hidden>
         <div class="pq-head">
           <h2 class="lib-label">Queue</h2>
@@ -3039,7 +3058,7 @@
         <div id="pq-now" class="pq-now"></div>
         <ol id="pq-list" class="pq-list"></ol>
       </section>
-      <div class="pb-row">
+      <div id="pb-row" class="pb-row">
         <div class="pb-transport">
           <button id="pb-prev" class="player-btn" type="button" aria-label="Previous">&#x23EE;&#xFE0E;</button>
           <button id="pb-play" class="player-btn pb-play" type="button" aria-label="Play">&#x25B6;&#xFE0E;</button>

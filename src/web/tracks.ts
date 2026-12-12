@@ -11,6 +11,7 @@ import { el } from "./dom.js";
 import { exclusionLabel } from "../ui/exclusion-label.js";
 import { wireRangeTick } from "./range-tick.js";
 import { songButtons } from "./player/buttons.js";
+import type { PreviewItem } from "./player/preview-player.js";
 
 /** The non-blank lines of a textarea, trimmed: one exclude term per line. */
 export function readTerms(id: string): string[] {
@@ -131,8 +132,8 @@ export function trackText(title: string, sub: string | undefined): HTMLElement {
  * Add Play, Preview and "+ Compare" under a row's text (nothing for a song
  * that cannot play). `list` is the list the song is in, or just the song.
  */
-export function withSongButtons(text: HTMLElement, track: Track, list?: () => Track[]): HTMLElement {
-  const buttons = songButtons(track, list ?? (() => [track]));
+export function withSongButtons(text: HTMLElement, track: Track, list?: () => Track[], origin?: Omit<PreviewItem, "track">): HTMLElement {
+  const buttons = songButtons(track, list ?? (() => [track]), origin);
   if (buttons !== undefined) text.appendChild(buttons);
   return text;
 }

@@ -8,6 +8,7 @@ import { formatTime } from "../../ui/player/controls.js";
 import { coverSlot } from "../artwork.js";
 import { openCompare } from "../views/compare-songs.js";
 import { onTrayChange, trayTracks } from "./tray.js";
+import { onPreviewChange, previewRunning } from "./preview-player.js";
 import { el } from "../dom.js";
 import { enableDrag } from "../drag-list.js";
 import {
@@ -40,6 +41,15 @@ let lastItemId: string | undefined;
 let lastState: unknown;
 let lastView: PlayerView | undefined;
 
+/** The bar shows once it has had a song, or while songs are previewed (then only the preview bar, if nothing else). */
+function showBar(): void {
+  const previewing = previewRunning();
+  const on = shown || previewing;
+  el("player-bar").hidden = !on;
+  el("pb-row").hidden = !shown;
+  document.body.classList.toggle("has-player", on);
+}
+
 function render(view: PlayerView): void {
   const bar = el("player-bar");
   lastView = view;
@@ -51,8 +61,7 @@ function render(view: PlayerView): void {
   chip.setAttribute("aria-label", `Compare, ${collected} song${collected === 1 ? "" : "s"} collected`);
   // The tray alone can show the bar: songs collected before anything plays.
   if (item !== undefined || collected > 0) shown = true;
-  bar.hidden = !shown;
-  document.body.classList.toggle("has-player", shown);
+  showBar();
   if (!shown) return;
   bar.classList.toggle("is-empty", item === undefined);
 
@@ -172,6 +181,7 @@ export async function initPlayer(): Promise<void> {
   onTrayChange(() => {
     if (lastView !== undefined) render(lastView);
   });
+  onPreviewChange(showBar);
   el("pb-queue").addEventListener("click", () => toggleQueue());
   el("pq-close").addEventListener("click", () => toggleQueue(false));
   el("pq-clear").addEventListener("click", clearQueue);

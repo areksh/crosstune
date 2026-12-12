@@ -4432,6 +4432,70 @@ button.player-btn.pb-play:hover:not(:disabled) {
   width: 90px;
 }
 
+/* The preview bar: a smaller strip above the player's row, only while songs are previewed. */
+
+.preview-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 6px 20px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.pv-transport,
+.pv-decide {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+button.player-btn.pv-btn {
+  min-width: 30px;
+  min-height: 30px;
+  font-size: 13px;
+}
+
+.pv-text {
+  display: flex;
+  align-items: baseline;
+  flex: 1 1 260px;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.pv-kicker {
+  color: var(--accent);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 11px;
+}
+
+.pv-title,
+.pv-meta,
+.pv-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pv-meta {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pv-note {
+  color: var(--error);
+}
+
+/* The playlist row whose song is being previewed. */
+.pl-row.previewing {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
 .player-bar input[type="range"] {
   accent-color: var(--accent);
 }

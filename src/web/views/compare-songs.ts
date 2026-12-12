@@ -10,7 +10,7 @@
 import { fetchAudio, playerConfig, playerTicket, type Track } from "../api.js";
 import { openDialog } from "../dialog.js";
 import { el } from "../dom.js";
-import { endPreview } from "../player/buttons.js";
+import { endPreview } from "../player/preview-player.js";
 import { pauseForInterruption } from "../player/engine.js";
 import { titleOf } from "../tracks.js";
 import type { DifferenceResult, SongAnalysis } from "../../ui/audio-analysis/analyse.js";
