@@ -20,6 +20,7 @@ import * as http from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { AUDIO_PREFIX, audioResponse, type AudioResponse, type PlayerDeps } from "./audio-route.js";
 import { hostAllowed } from "./security.js";
 import {
   handleApi,
@@ -62,6 +63,7 @@ export const SECURITY_HEADERS = {
   "Content-Security-Policy":
     "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; " +
     "img-src 'self' https: data: blob:; connect-src 'self'; " +
+    "media-src 'self' blob:; worker-src 'self'; " +
     "base-uri 'none'; object-src 'none'; form-action 'none'; frame-ancestors 'none'",
 } as const;
 
@@ -103,6 +105,8 @@ export interface StartServerOptions {
   /** For the playlist manager (see ApiDeps). */
   ownerId?: ApiDeps["ownerId"];
   acquireWriteLock?: ApiDeps["acquireWriteLock"];
+  /** Playback: the Qobuz audio and the tickets `/audio/<ticket>` redeems. */
+  player?: PlayerDeps;
   /** The most a request body may be; defaults to {@link MAX_BODY_BYTES}. */
   maxBodyBytes?: number;
   /** Port to bind; 0 (default) picks an ephemeral free port. */
@@ -264,12 +268,74 @@ async function handle(
     return;
   }
 
+  if (path.startsWith(AUDIO_PREFIX)) {
+    if (options.player === undefined) {
+      res.writeHead(404, { ...SECURITY_HEADERS, "Content-Type": "text/plain" });
+      res.end("Not found");
+      return;
+    }
+    const range = single(req.headers.range);
+    const response = await audioResponse(
+      {
+        path,
+        method: req.method ?? "GET",
+        port: address,
+        ...(extractHeaders(req.headers).host !== undefined && { host: extractHeaders(req.headers).host as string }),
+        ...(range !== undefined && { range }),
+      },
+      options.player,
+    );
+    await writeAudio(res, response);
+    return;
+  }
+
   if (!hostAllowed(extractHeaders(req.headers).host, address)) {
     res.writeHead(403, { ...SECURITY_HEADERS, "Content-Type": "text/plain" });
     res.end("Forbidden");
     return;
   }
   serveStatic(res, path, staticDir, nonce);
+}
+
+/**
+ * Write an audio response, one chunk at a time with backpressure. When the
+ * client goes away the iterator is closed; an error in the body after the
+ * headers are out ends the connection and nothing else (no address is logged).
+ */
+async function writeAudio(res: http.ServerResponse, response: AudioResponse): Promise<void> {
+  res.writeHead(response.status, { ...SECURITY_HEADERS, ...response.headers });
+  if (response.body === undefined) {
+    res.end();
+    return;
+  }
+  const iterator = response.body[Symbol.asyncIterator]();
+  let closed = false;
+  res.on("close", () => {
+    closed = true;
+    void Promise.resolve(iterator.return?.()).catch(() => undefined);
+  });
+  try {
+    for (;;) {
+      const next = await iterator.next();
+      if (next.done === true || closed) break;
+      if (!res.write(next.value)) {
+        await new Promise<void>((resume) => {
+          const done = (): void => {
+            res.off("drain", done);
+            res.off("close", done);
+            resume();
+          };
+          res.once("drain", done);
+          res.once("close", done);
+        });
+      }
+      if (closed) break;
+    }
+    if (!closed) res.end();
+  } catch (error) {
+    console.error(`audio stream ended early: ${error instanceof Error ? error.name : "error"}`);
+    res.destroy();
+  }
 }
 
 function serveStatic(
